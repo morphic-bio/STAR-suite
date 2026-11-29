@@ -19,6 +19,15 @@ Licence facts, verified 2026-09-27 against Wayback Machine copies (the live 10x 
 - The source on GitHub (`10XGenomics/spaceranger`, `10XGenomics/cellranger`) has a separate licence: use, copying and modification solely for internal use with 10x products; no redistribution; derivative works bound by the same terms. It has no reverse-engineering clause.
 - In writing: describe vendor output neutrally (what it does; never "bug" or imputed intent), and never call the software "closed".
 
+## Manuscript-versus-code review before any preprint or submission (settled 2026-11-27)
+
+Before a preprint is posted or a manuscript submitted, check every statement about what this software does against the released code. This applies to every paper that describes this repository.
+
+- For each sentence in Methods or Implementation, find the function that does it at the tagged release, following the call chain from the public entry point. Comments, flag names, READMEs, handoff notes and earlier drafts are not evidence; they go stale.
+- Run the released binary on a benchmark input and read what it records about its own run (stage notes, logs). Compare that with the archived benchmark runs.
+- Every reported number must come from the version the text describes. Every statement of why something is faster must rest on a comparison that isolates it.
+- Record the result as a table of claim, file, function and commit in the paper's provenance notes, and report every mismatch to the author before anything is posted.
+
 ## Scope and Goals
 
 - STAR-suite reorganizes STAR into modules while keeping `core/legacy` as the
