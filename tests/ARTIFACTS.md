@@ -2297,6 +2297,14 @@ products and external validation logs are untracked.
 - These prefix checks qualify development behaviour. The matched comparison
   for PIP is the GSE295097 entry above; there is none yet for split-seq.
 
+### Cross-assay GRC mask and overlapping gene assignment comparisons
+
+- The 2026-11-26 pikachu run stores paired native results, sampled BAMs, and
+  per-read, per-gene and spatial tables under
+  `/mnt/pikachu/cc-count-discrepancy-20261122/20261126T005105Z_cross_assay_masks/`.
+  The internal runbook and results are retained in the private research
+  provenance repository.
+
 ## Split-pool internal sample routing validation (2026-11-21)
 
 - General synthetic fixture and real-data functional outputs: `/mnt/pikachu/splitseq-internal-demux-20261121/`. Large reads, native binaries and generated matrices remain untracked.
