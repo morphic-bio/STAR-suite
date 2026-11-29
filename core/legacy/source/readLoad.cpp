@@ -86,12 +86,12 @@ int readLoad(istream& readInStream, Parameters& P, uint& Lread, uint& LreadOrigi
     };
 
     // ClipMate clipping (skip if trimCutadapt is enabled)
-    if (P.trimCutadapt != "Yes") {
+    if (P.trimCutadapt != "Yes" && P.pSolo.splitseqTrimLength == 0) {
         convertNucleotidesToNumbers(Seq,SeqNum,Lread);
         clipOneMate[0].clip(Lread, SeqNum); //5p clip
         clipOneMate[1].clip(Lread, SeqNum); //3p clip
     } else {
-        // When trimCutadapt is enabled, trimming happens in oneRead() after both mates are loaded
+        // Mate-derived adapter trimming also waits until both reads are loaded.
         // Just convert to numeric for now (will be re-converted after trimming if needed)
         convertNucleotidesToNumbers(Seq,SeqNum,Lread);
     };

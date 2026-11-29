@@ -1,4 +1,5 @@
 #include "SoloFeature.h"
+#include "SplitSeq.h"
 #include "streamFuns.h"
 #include "TimeFunctions.h"
 #include "serviceFuns.cpp"
@@ -16,7 +17,7 @@ double soloElapsedSeconds(const std::chrono::steady_clock::time_point &start)
 }
 }
 
-void SoloFeature::outputResults(bool cellFilterYes, string outputPrefixMat)
+void SoloFeature::outputResults(bool cellFilterYes, string outputPrefixMat, const vector<uint32>* columns)
 {    
     const auto outputStart = std::chrono::steady_clock::now();
 
@@ -75,20 +76,29 @@ void SoloFeature::outputResults(bool cellFilterYes, string outputPrefixMat)
     ofstream &cbStr=ofstrOpen(outputPrefixMat+pSolo.outFileNames[2],ERROR_OUT, P);
     const vector<string>& cbWLout =
         (pSolo.cbWLstrOut.size() == pSolo.cbWLstr.size()) ? pSolo.cbWLstrOut : pSolo.cbWLstr;
+    vector<uint32> columnIndex;
+    if (columns) {
+        columnIndex.assign(pSolo.cbWLsize, UINT32_MAX);
+        for (size_t i = 0; i < columns->size(); ++i) columnIndex[(*columns)[i]] = i;
+    }
+    const auto included = [&](uint32 c) { return !columns || columnIndex[indCB[c]] != UINT32_MAX; };
+    uint64 outputCellCount = 0;
     uint64 nCellGeneEntries=0;//total number of non-zero cell/gene combinations (entries in the output matrix)
     if (cellFilterYes) {//filtered cells
         for (uint32 icb=0; icb<nCB; icb++) {
-            if (filteredCells.filtVecBool[icb]) {
+            if (filteredCells.filtVecBool[icb] && included(icb)) {
                 cbStr << cbWLout[indCB[icb]] <<'\n';
+                ++outputCellCount;
                 nCellGeneEntries += nGenePerCB[icb];
             };
         };
     } else {//unfiltered cells
-        for (uint64 ii=0; ii<pSolo.cbWLsize; ii++) {
-             cbStr << cbWLout[ii] <<'\n';
+        outputCellCount = columns ? columns->size() : pSolo.cbWLsize;
+        for (uint64 ii=0; ii<outputCellCount; ii++) {
+             cbStr << cbWLout[columns ? (*columns)[ii] : ii] <<'\n';
         };
         for (uint32 icb=0; icb<nCB; icb++) {
-            nCellGeneEntries += nGenePerCB[icb];
+            if (included(icb)) nCellGeneEntries += nGenePerCB[icb];
         };
     };
     cbStr.flush();   
@@ -117,18 +127,19 @@ void SoloFeature::outputResults(bool cellFilterYes, string outputPrefixMat)
         //header
         countMatrixStream <<"%%MatrixMarket matrix coordinate integer general\n";
         countMatrixStream <<"%\n";
-        countMatrixStream << featuresNumber <<' '<< (cellFilterYes ? filteredCells.nCells : pSolo.cbWLsize) <<' '<< nCellGeneEntries << '\n';
+        countMatrixStream << featuresNumber <<' '<< outputCellCount <<' '<< nCellGeneEntries << '\n';
         
         uint32  cbInd1=0;
         for (uint32 icb=0; icb<nCB; icb++) {
             if (cellFilterYes) {
-                if (filteredCells.filtVecBool[icb]) {
+                if (filteredCells.filtVecBool[icb] && included(icb)) {
                     ++cbInd1;
                 } else {
                     continue;
                 };
             } else {
-                cbInd1=indCB[icb]+1;
+                if (!included(icb)) continue;
+                cbInd1=(columns ? columnIndex[indCB[icb]] : indCB[icb])+1;
             };
             for (uint32 ig=0; ig<nGenePerCB[icb]; ig++) {
                 
@@ -169,7 +180,8 @@ void SoloFeature::outputResults(bool cellFilterYes, string outputPrefixMat)
                     
                 uint32  cbInd1=0;
                 for (uint32 icb=0; icb<nCB; icb++) {
-                    cbInd1=indCB[icb]+1;
+                    if (!included(icb)) continue;
+                cbInd1=(columns ? columnIndex[indCB[icb]] : indCB[icb])+1;
                     
                     /* just unique
                     for (uint32 igm=countCellGeneUMIindex[icb]; igm<countCellGeneUMIindex[icb+1]; igm+=countMatStride) {
@@ -252,3 +264,41 @@ void SoloFeature::outputResults(bool cellFilterYes, string outputPrefixMat)
     P.inOut->logMain << "Solo timing: outputResults(" << (cellFilterYes ? "filtered" : "raw") << ") "
                      << soloElapsedSeconds(outputStart) << " s" << endl;
 };
+
+void SoloFeature::outputSplitseqSamples()
+{
+    const auto& sampleMap = *pSolo.splitseqSampleMap;
+    auto names = sampleMap.samples();
+    names.push_back("unassigned");
+    vector<vector<uint32>> columns(names.size());
+    for (uint32 i = 0; i < pSolo.cbWLsize; ++i)
+        columns[sampleMap.sampleForCell(pSolo.cbWLstr[i])].push_back(i);
+    vector<uint64> umis(names.size(), 0), called(names.size(), 0), counted(names.size(), 0);
+    vector<uint32> calledUMIs;
+    for (uint32 c = 0; c < nCB; ++c) {
+        const auto s = sampleMap.sampleForCell(pSolo.cbWLstr[indCB[c]]);
+        umis[s] += nUMIperCB[c];
+        ++counted[s];
+        if (pSolo.cellFilter.type[0] != "None" && filteredCells.filtVecBool[c]) {
+            ++called[s];
+            calledUMIs.push_back(nUMIperCB[c]);
+        }
+    }
+    // Independent sample calls need not be the top N pooled cells. Compute the
+    // union median from called cells, excluding unassigned/high-count ambient.
+    if (!calledUMIs.empty()) {
+        std::sort(calledUMIs.begin(), calledUMIs.end(), std::greater<uint32>());
+        filteredCells.medianUMIperCell = calledUMIs[calledUMIs.size() / 2];
+    }
+    ofstream& summary = ofstrOpen(outputPrefix + "Sample.stats.tsv", ERROR_OUT, P);
+    summary << "sample\traw_barcodes\tcounted_barcodes\traw_umis\tcalled_cells\n";
+    for (size_t s = 0; s < names.size(); ++s) {
+        const string dir = outputPrefix + "samples/" + names[s] + "/";
+        outputResults(false, dir + "raw/", &columns[s]);
+        if (s < sampleMap.samples().size() && pSolo.cellFilter.type[0] != "None")
+            outputResults(true, dir + "filtered/", &columns[s]);
+        summary << names[s] << '\t' << columns[s].size() << '\t' << counted[s] << '\t'
+                << umis[s] << '\t' << called[s] << '\n';
+    }
+    summary.close();
+}

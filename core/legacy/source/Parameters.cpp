@@ -634,6 +634,9 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoVector<string>(-1, -1, "soloSplitseqWhitelist", &pSolo.splitseqWhitelist));
     parArray.push_back(new ParameterInfoVector<string>(-1, -1, "soloSplitseqCBposition", &pSolo.splitseqCBposition));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "soloSplitseqUMIposition", &pSolo.splitseqUMIposition));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "soloSplitseqSampleMap", &pSolo.splitseqSampleMapFile));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "soloSplitseqTrimAdapter", &pSolo.splitseqTrimAdapter));
+    parArray.push_back(new ParameterInfoScalar<uint32>(-1, -1, "soloSplitseqTrimMinOverlap", &pSolo.splitseqTrimMinOverlap));
     parArray.push_back(new ParameterInfoVector <string>   (-1, -1, "soloCellFilter",&pSolo.cellFilter.type));
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "soloEmptyDropsLegacy",&pSolo.emptyDropsLegacyStr));
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "soloEmptyDropsLegacyKnee",&pSolo.emptyDropsLegacyKneeStr));

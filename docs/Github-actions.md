@@ -130,6 +130,7 @@ documented Make commands instead.
     `tests/run_scrna_sidecar_off_golden.sh`,
     `tests/run_spatial_r1_tap_guard.sh`,
     `tests/test_visium_hd_gex_sidecar_concurrency.py`,
+    `tests/run_slam_bulk_regression.sh`,
     `tests/slam/test_snp_mask_build_smoke.sh`,
     `tests/run_molecule_first_native_smoke.sh`,
     `tests/run_adapter_clip_synthetic_test.sh`,
@@ -140,11 +141,13 @@ documented Make commands instead.
     `make -C core/legacy/source test_MultiGeneUmiCr`, a deterministic
     20,000-case comparison of the shared resolver with both pre-refactor
     conventional-Solo and bridge rules
-  - Docker image construction also runs `test_PipSeq` and `test_SplitSeq`,
-    the decoder and counting unit tests of the experimental split-pool and PIP
-    RNA modes; `tests/run_perturb_addons_contract.sh` then runs both modes from
-    FASTQ to matrices on generated inputs and checks the bundled barcode lists
-    of the image against their source files
+  - Docker image construction also runs `test_PipSeq`, `test_SplitSeq` and
+    `test_SplitSeqTrim`, the decoder, counting and read-through trimming unit
+    tests of the experimental split-pool and PIP RNA modes;
+    `tests/run_perturb_addons_contract.sh` then runs both modes from FASTQ to
+    matrices on generated inputs (including split-pool sample routing and
+    read-through trimming) and checks the bundled barcode lists of the image
+    against their source files
   - `tests/run_solo_cell_filtering_contract.sh` checks cell filtering of a raw
     matrix (`--runMode soloCellFiltering`) and `--soloCellFilter TopCells` on
     generated matrices

@@ -14,8 +14,22 @@
 #include <unordered_map>
 #include <unordered_set>
 
-void SoloFeature::emptyDrops_libscrna()
+void SoloFeature::emptyDrops_libscrna(const vector<uint32>* selected, const string& sampleFilteredDir)
 {
+    // Borrow the same sparse count words, selecting only this sample's columns.
+    // Keep caller parameters and statistics identical to the ordinary GEX path.
+    const uint32 nCB = selected ? selected->size() : this->nCB;
+    vector<uint32> subsetUMIs, subsetOffsets, subsetEntries;
+    if (selected) {
+        for (uint32 c : *selected) {
+            subsetUMIs.push_back(this->nUMIperCB[c]);
+            subsetOffsets.push_back(this->countCellGeneUMIindex[c]);
+            subsetEntries.push_back(this->nGenePerCB[c]);
+        }
+    }
+    auto& nUMIperCB = selected ? subsetUMIs : this->nUMIperCB;
+    const auto& countCellGeneUMIindex = selected ? subsetOffsets : this->countCellGeneUMIindex;
+    const auto& nGenePerCB = selected ? subsetEntries : this->nGenePerCB;
     const bool forceUnionMode = (pSolo.emptyDropsMode == ParametersSolo::EmptyDropsUnion);
     const bool bootstrapEnabled = !pSolo.emptyDropsLegacyKnee;
     if (nCB <= pSolo.cellFilter.eDcr.indMin && !forceUnionMode && !bootstrapEnabled) {
@@ -45,7 +59,7 @@ void SoloFeature::emptyDrops_libscrna()
     vector<string> barcodes;
     barcodes.reserve(nCB);
     for (uint32 icb = 0; icb < nCB; icb++) {
-        barcodes.push_back(pSolo.cbWLstr[indCB[icb]]);
+        barcodes.push_back(pSolo.cbWLstr[indCB[selected ? (*selected)[icb] : icb]]);
     }
     vector<char*> barcode_ptrs;
     barcode_ptrs.reserve(barcodes.size());
@@ -78,6 +92,7 @@ void SoloFeature::emptyDrops_libscrna()
     input.features = nullptr;
     scrna_ed_config *config = scrna_ed_config_create();
     if (config == nullptr) {
+        if (selected) exitWithError("ERROR: split-seq EmptyDrops config allocation failed\n", std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         P.inOut->logMain << "emptyDrops_CR (libscrna) failed: could not allocate config\n";
         return;
     }
@@ -145,17 +160,21 @@ void SoloFeature::emptyDrops_libscrna()
                          << (result.error_message ? result.error_message : "unknown error") << "\n";
         scrna_ed_result_free(&result);
         scrna_ed_config_destroy(config);
+        if (selected) exitWithError("ERROR: split-seq per-sample EmptyDrops failed; see Log.out\n", std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         return;
     }
 
     // Overwrite filteredCells based on libscrna results
-    filteredCells.filtVecBool.assign(nCB, false);
-    filteredCells.nCellsSimple = result.n_simple_cells;
+    if (!selected) {
+        filteredCells.filtVecBool.assign(nCB, false);
+        filteredCells.nCellsSimple = 0;
+    }
+    filteredCells.nCellsSimple += result.n_simple_cells;
 
     unordered_map<string, uint32_t> bcIndex;
     bcIndex.reserve(nCB * 1.3);
     for (uint32_t i = 0; i < nCB; i++) {
-        bcIndex.emplace(barcodes[i], i);
+        bcIndex.emplace(barcodes[i], selected ? (*selected)[i] : i);
     }
 
     uint32_t passCount = 0;
@@ -178,8 +197,9 @@ void SoloFeature::emptyDrops_libscrna()
                      << ", ED rescues=" << result.n_ed_passers << ")\n";
 
     // Write EmptyDrops outputs for audit
-    string edOutDir = outputPrefixFiltered + "EmptyDrops";
+    string edOutDir = (selected ? sampleFilteredDir : outputPrefixFiltered) + "EmptyDrops";
     if (scrna_emptydrops_write_outputs(&result, edOutDir.c_str()) != 0) {
+        if (selected) exitWithError("ERROR: could not write per-sample EmptyDrops outputs: " + edOutDir + "\n", std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         P.inOut->logMain << "emptyDrops_CR (libscrna) WARNING: failed to write outputs to " << edOutDir << "\n";
     }
 

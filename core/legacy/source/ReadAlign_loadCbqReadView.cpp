@@ -11,7 +11,7 @@ int ReadAlign::loadCbqReadView(const star::input::CbqReadView& view) {
     options.read_nends = P.readNends;
     options.out_sam_read_id_number = P.outSAMreadIDnumber;
     options.out_qs_conversion_add = P.outQSconversionAdd;
-    options.trim_cutadapt_enabled = (P.trimCutadapt == "Yes");
+    options.trim_cutadapt_enabled = (P.trimCutadapt == "Yes" || P.pSolo.splitseqTrimLength != 0);
     options.preserve_read_name_extra = false;
 
     star::input::CbqStarReadBuffers buffers;

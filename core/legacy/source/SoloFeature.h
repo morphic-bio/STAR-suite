@@ -175,7 +175,8 @@ public:
     uint32_t getPackedUMI(uint32_t readId) const;
     uint8_t  getPackedStatus(uint32_t readId) const;
 
-    void outputResults(bool cellFilterYes, string outputPrefixMat);
+    void outputResults(bool cellFilterYes, string outputPrefixMat, const vector<uint32>* columns = nullptr);
+    void outputSplitseqSamples();
     // Legacy: extracts iRead from trailing 8 bytes at bam0+size0 (includes Y-bit encoding)
     void addBAMtags(char *&bam0, uint32 &size0, char *bam1);
     // New: explicit readId for samtools sorter (uint32 readId, no shifting needed)
@@ -185,7 +186,7 @@ public:
     
     void cellFiltering();
     void emptyDrops_CR();
-    void emptyDrops_libscrna();
+    void emptyDrops_libscrna(const vector<uint32>* selected = nullptr, const string& sampleFilteredDir = "");
     void loadRawMatrix();
     
     void writeTagTableIfRequested(bool) {} // stub - tag table not used in flex path

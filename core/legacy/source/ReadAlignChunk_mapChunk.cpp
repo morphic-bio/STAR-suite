@@ -293,7 +293,7 @@ void ReadAlignChunk::mapCbqChunk() {//map one owned CBQ chunk through STAR read 
     cbqOptions.read_nends = P.readNends;
     cbqOptions.out_sam_read_id_number = P.outSAMreadIDnumber;
     cbqOptions.out_qs_conversion_add = P.outQSconversionAdd;
-    cbqOptions.trim_cutadapt_enabled = (P.trimCutadapt == "Yes");
+    cbqOptions.trim_cutadapt_enabled = (P.trimCutadapt == "Yes" || P.pSolo.splitseqTrimLength != 0);
     cbqOptions.preserve_read_name_extra = false;
 
     star::input::CbqStarReadBuffers cbqBuffers;

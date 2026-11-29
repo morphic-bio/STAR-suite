@@ -10,6 +10,7 @@
 #include "FlexHashScreen.h"
 #include "SpatialGex.h"
 #include "libtrim/trim.h"
+#include "SplitSeqTrim.h"
 #include <cstdlib>
 #include <atomic>
 #include <chrono>
@@ -120,6 +121,30 @@ int ReadAlign::oneRead() {//process one read: load, map, write
 int ReadAlign::oneReadLoaded(const int readStatus0) {
     hasYAlignment_ = false;
     residualAnchorGeneIdx15_ = 0;
+
+    if (P.pSolo.splitseqTrimLength != 0) {
+        // R1 is cDNA and R2 is a separate barcode read (validated by the mode).
+        // readLoad deferred ClipMate so the construct is removed first. Keep
+        // Read0/Qual0 and original lengths intact; only the numeric alignment
+        // sequence and its effective length are shortened.
+        const auto result = splitseq::trimReadThrough(
+            Read0[0], Qual0[0], readLength[0], Read0[1], readLengthOriginal[1],
+            P.pSolo.splitseqTrimOffset, P.pSolo.splitseqTrimLength,
+            P.pSolo.splitseqTrimMinOverlap);
+        readLength[0] = result.new_length;
+        if (P.outFilterBySJoutStage != 2) {// a held read was counted in stage 1
+            statsRA.trimReadsProcessed++;
+            statsRA.trimReadsTrimmed += result.adapter_trimmed != 0;
+            statsRA.trimBasesAdapterTrimmed += result.adapter_trimmed;
+        }
+        for (uint32 im = 0; im < P.readNends; ++im) {
+            convertNucleotidesToNumbers(Read0[im], Read1[im], readLength[im]);
+            clipMates[im][0].clip(readLength[im], Read1[im]);
+            clipMates[im][1].clip(readLength[im], Read1[im]);
+        }
+        // Record all 3p removal so downstream QC remains in raw coordinates.
+        clipMates[0][1].clippedN += result.adapter_trimmed;
+    }
 
     // Increment read counters BEFORE trimming (so dropped reads are counted)
     hasProcessedRead = true;
@@ -261,16 +286,19 @@ int ReadAlign::oneReadLoaded(const int readStatus0) {
         trim_stats_add(&trimStats, &result1);  // R1
         trim_stats_add(&trimStats, &result2);  // R2
         
-        // Copy accumulated stats to STAR's Stats class
-        statsRA.trimReadsProcessed += trimStats.reads_processed;
-        statsRA.trimReadsTrimmed += trimStats.reads_trimmed;
-        statsRA.trimReadsTooShort += trimStats.reads_too_short;
-        statsRA.trimBasesQualityTrimmed += trimStats.bases_quality_trimmed;
-        statsRA.trimBasesAdapterTrimmed += trimStats.bases_adapter_trimmed;
-        
-        // Pair-level counters (for direct comparison with Trim Galore)
-        statsRA.trimPairsProcessed++;
-        
+        // Copy accumulated stats to STAR's Stats class. A read held by
+        // --outFilterType BySJout was counted in stage 1; its replay is not.
+        const bool countTrimStats = (P.outFilterBySJoutStage != 2);
+        if (countTrimStats) {
+            statsRA.trimReadsProcessed += trimStats.reads_processed;
+            statsRA.trimReadsTrimmed += trimStats.reads_trimmed;
+            statsRA.trimReadsTooShort += trimStats.reads_too_short;
+            statsRA.trimBasesQualityTrimmed += trimStats.bases_quality_trimmed;
+            statsRA.trimBasesAdapterTrimmed += trimStats.bases_adapter_trimmed;
+            // Pair-level counters (for direct comparison with Trim Galore)
+            statsRA.trimPairsProcessed++;
+        }
+
             // Debug logging (guarded by STAR_TRIM_DEBUG_N env var)
         // Use same counter value from start of function (already incremented)
         if (debugMax > 0 && debugCount < (uint64_t)debugMax) {
@@ -311,7 +339,7 @@ int ReadAlign::oneReadLoaded(const int readStatus0) {
         }
         
         // Pair kept after trimming
-        statsRA.trimPairsKept++;
+        if (countTrimStats) statsRA.trimPairsKept++;
         
         // Update original lengths after trimming
         readLengthOriginal[0] = readLength[0];
@@ -341,13 +369,15 @@ int ReadAlign::oneReadLoaded(const int readStatus0) {
             struct TrimStats trimStats = {0, 0, 0, 0, 0};
             trim_stats_add(&trimStats, &result);
             
-            // Copy accumulated stats to STAR's Stats class
-            statsRA.trimReadsProcessed += trimStats.reads_processed;
-            statsRA.trimReadsTrimmed += trimStats.reads_trimmed;
-            statsRA.trimReadsTooShort += trimStats.reads_too_short;
-            statsRA.trimBasesQualityTrimmed += trimStats.bases_quality_trimmed;
-            statsRA.trimBasesAdapterTrimmed += trimStats.bases_adapter_trimmed;
-            
+            // Copy accumulated stats to STAR's Stats class (once per read under BySJout)
+            if (P.outFilterBySJoutStage != 2) {
+                statsRA.trimReadsProcessed += trimStats.reads_processed;
+                statsRA.trimReadsTrimmed += trimStats.reads_trimmed;
+                statsRA.trimReadsTooShort += trimStats.reads_too_short;
+                statsRA.trimBasesQualityTrimmed += trimStats.bases_quality_trimmed;
+                statsRA.trimBasesAdapterTrimmed += trimStats.bases_adapter_trimmed;
+            }
+
             // Handle dropped reads
             if (result.dropped) {
                 readFilter = 'Y';

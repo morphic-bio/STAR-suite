@@ -77,7 +77,8 @@ RUN make -j"${MAKE_JOBS}" core \
 RUN make -C core/legacy/source test_MultiGeneUmiCr \
     && make -C core/legacy/source test_SpatialR1FastqTap \
     && make -C core/legacy/source test_PipSeq \
-    && make -C core/legacy/source test_SplitSeq
+    && make -C core/legacy/source test_SplitSeq \
+    && make -C core/legacy/source test_SplitSeqTrim
 
 # Pre-build SLAM SNP EM test helper so Tier A can run without a compiler.
 RUN g++ -std=c++11 -O2 \
