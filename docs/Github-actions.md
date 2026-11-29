@@ -127,6 +127,7 @@ documented Make commands instead.
     `tests/test_scrna_gex_counts.py`,
     `tests/run_solo_cell_filtering_contract.sh`,
     `tests/run_perturb_addons_contract.sh`,
+    `tests/test_runtime_alignment_exclusion.py`,
     `tests/run_scrna_sidecar_off_golden.sh`,
     `tests/run_spatial_r1_tap_guard.sh`,
     `tests/test_visium_hd_gex_sidecar_concurrency.py`,
