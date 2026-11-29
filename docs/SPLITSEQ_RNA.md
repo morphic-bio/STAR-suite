@@ -17,6 +17,11 @@ priority. The default `--soloMultiMappers Unique` counts reads resolved to one
 gene before UMI collapse. For the v1.13.0 split-pool behavior, specify
 `--soloCrMultimapRescue no`.
 
+The current development baseline retains this CR-compatible gene-assignment
+strategy. Experimental rRNA exclusion and alternative multimapper-resolution
+policies are deferred. Keep assay-specific barcode handling, UMI collapse and
+cell calling configured independently of this gene-assignment decision.
+
 ## Invocation
 
 Supply a layout and allowlists for the actual library. Coordinates below are
