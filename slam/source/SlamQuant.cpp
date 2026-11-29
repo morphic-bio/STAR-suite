@@ -1108,8 +1108,9 @@ void SlamQuant::writeDebug(const Transcriptome& tr, double errorRate, double con
                     << geneName << "\t"
                     << stats.readCount << "\t"
                     << stats.conversions << "\t"
-                    << stats.coverage << "\t"
-                    << ntr << "\t"
+                    << stats.coverage << "\t";
+                if (fits[i].converged) out << ntr; else out << "NA";
+                out << "\t"
                     << kOverNT << "\t"
                     << dbg.exonicWeight << "\t"
                     << dbg.intronicWeight << "\t"

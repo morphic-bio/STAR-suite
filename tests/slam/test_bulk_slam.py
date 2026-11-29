@@ -4,7 +4,9 @@ import csv
 import gzip
 import random
 import re
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 
@@ -136,16 +138,38 @@ def check_per_file_by_sjout(star, root, genome):
         trials += ref[start:100-end].count("T") / 2
     assert counts(directory)["sj_copy"] == (8, 5, trials), (trims, trials, counts(directory))
 
+    # A mask built from control lanes must count the reads held for stage two.
+    # Here only held reads cover the planted site in the exonic copy.
+    fofn = root/"junction-control.fofn"
+    fofn.write_text("".join(f"{path}\n" for path in paths))
+    outbed = root/"junction-control.bed.gz"
+    directory = root/"junction-mask-build"
+    run(directory, [*options, "--slamSnpMaskBuildFastqs", fofn, "--slamSnpMaskBedOut", outbed,
+                    "--slamSnpMaskKMode", "conv", "--slamSnpMaskMinCov", 10, "--slamSnpMaskMinAlt", 3,
+                    "--slamSnpMaskMinMapQ", 0, "--slamSnpMaskMinBaseQ", 0, "--slamSnpMaskMode", "position"])
+    check_junction(directory)
+    rows = [line.rstrip().split("\t") for line in gzip.open(outbed, "rt") if not line.startswith("#")]
+    site = 7200 + 75 + 4
+    assert [row[1:7] for row in rows] == [[str(site), str(site+1), "T", "C", "16", "10"]], rows
+    assert counts(directory)["sj_copy"] == (8, 0, 167), counts(directory)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("star", type=Path)
-    parser.add_argument("directory", type=Path, help="fresh output directory")
+    parser.add_argument("directory", type=Path, nargs="?",
+                        help="fresh output directory; without it the test uses a scratch directory "
+                             "that it removes after a pass and keeps after a failure")
     parser.add_argument("--requant", type=Path)
     parser.add_argument("--memcheck", action="store_true")
     parser.add_argument("--deep", action="store_true", help="exercise both mask callers at 140,000-fold depth")
     args = parser.parse_args()
     star = args.star.resolve()
+    scratch = None
+    if args.directory is None:
+        scratch = Path(tempfile.mkdtemp(prefix="star-slam-bulk."))
+        args.directory = scratch/"bulk"
+        print(f"Bulk SLAM regression scratch outputs in {args.directory}", flush=True)
     root = args.directory.resolve()
     root.mkdir()
     index = root / "index"
@@ -203,6 +227,27 @@ def main():
         expected = {g: val for g,val in truth.items() if mode == "Unspecific" or
                     g.endswith("_sense" if mode=="Sense" else "_anti")}
         assert counts(result) == expected, (mode,counts(result),expected)
+
+    # A single-cell run assigns genes on either strand, so the SLAM strand filter
+    # acts per gene. The debug tables must show each gene it removed.
+    barcodes = root/"barcodes.fq"
+    fastq(barcodes, [(name, "ACGTACGTTTGGCCAA") for name, _ in reads])
+    listed = root/"debug-genes.txt"
+    listed.write_text("".join(gene+"\n" for gene in truth))
+    d = align("debug-strand", ["--slamStrandness","Sense","--soloType","CB_UMI_Simple","--soloCBwhitelist","None",
+                               "--soloCBstart",1,"--soloCBlen",8,"--soloUMIstart",9,"--soloUMIlen",8,
+                               "--soloStrand","Unstranded","--soloFeatures","Gene","--slamDebugGeneList",listed],
+              (fq, barcodes))
+    assert counts(d) == {g: val for g,val in truth.items() if g.endswith("_sense")}, counts(d)
+    with (d/"SlamQuant.debug.gene.tsv").open() as f:
+        drops = {row["Gene"]: int(row["DropsStrandness"]) for row in csv.DictReader(f, delimiter="\t")}
+    assert drops == {g: 0 if g.endswith("_sense") else 12 for g in truth}, drops
+    with (d/"SlamQuant.debug.reads.tsv").open() as f:
+        logged = [(row["Gene"], row["Status"], row["OppositeStrand"]) for row in csv.DictReader(f, delimiter="\t")]
+    for gene in truth:
+        expected = (gene, "PASS", "0") if gene.endswith("_sense") else (gene, "DROP_STRANDNESS", "1")
+        assert logged.count(expected) == 12 and sum(row[0] == gene for row in logged) == 12, (gene, logged)
+
     qc = align("overdisp", ["--slamVbOverdisp", 1, "--slamVbOverdispPhi", 50, "--slamQcReport", "report"])
     for ext in ("json", "html"):
         assert not (root/"Sense"/f"-.slam_qc.{ext}").exists()
@@ -407,12 +452,23 @@ def main():
         row, = csv.DictReader(f, delimiter="\t")
         for name in ("0.05 quantile", "Mean", "MAP", "0.95 quantile", "alpha", "beta"):
             assert next(v for k, v in row.items() if k.endswith(" " + name)) == "NA"
+    debugged = align("weak-auto-debug", ["--slamConvRateMode", "auto", "--slamDebugGeneList", listed],
+                     (root/"blank.fq",))
+    with (debugged/"SlamQuant.debug.gene.tsv").open() as f:
+        fitted = {row["Gene"]: row["NTR"] for row in csv.DictReader(f, delimiter="\t")}
+    assert fitted["plus_sense"] == "NA", fitted
     if args.requant:
         replay = root/"weak-auto-replay"
         requant = [args.requant.resolve(), "--dump", dump, "--out", "./"]
         run(replay, [*requant, "--convRate", "auto", "--slamQcReport", "-"])
         assert not list(replay.glob("-.slam_qc.*"))
         assert table(replay) == table(d)
+        # The dump holds no usable rate. Replay without one must say so and still write the counts.
+        stored = root/"weak-stored-replay"
+        run(stored, requant)
+        message = (stored/"console.log").read_text()
+        assert "stores no conversion rate" in message and "--convRate" in message, message
+        assert table(stored) == table(d)
         bad = root/"bad-mask-mode"
         run(bad, [*requant, "--slamSnpMaskMode", "invalid-unit"], success=False)
         message = (bad/"console.log").read_text()
@@ -461,6 +517,8 @@ def main():
     if args.deep:
         check_deep_pileup(star,root,genome)
     print("PASS bulk strands, paired overlaps, two-pass SNP masks, controls, trim windows and sample-specific rates")
+    if scratch is not None:
+        shutil.rmtree(scratch)
 
 
 if __name__ == "__main__":
