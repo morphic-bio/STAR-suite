@@ -28,6 +28,17 @@ alignments are rejected rather than clipped to the boundary. Ordinary STAR
 seeding, window and score limits still apply. The reference sequence and suffix
 array must not be edited in memory: their ordering must remain consistent.
 
+Two consequences of placement exclusion. First, run time grows with the number
+of excluded placements a seed has: every suffix-array hit is checked, and a
+seed whose hits are all excluded is searched again at shorter lengths, so a
+mask that covers large high-copy repeat arrays can slow alignment markedly;
+time a pilot before masking such regions. Second, the mask is checked on the
+aligned genomic blocks only. With `--quantMode TranscriptomeSAM` and the default
+`--quantTranscriptomeBan IndelSoftclipSingleend`, soft-clipped ends are extended
+in `Aligned.toTranscriptome.out.bam`, so a read soft-clipped next to an excluded
+interval can cover excluded bases there. Solo counts come from the genomic
+blocks and are not affected.
+
 The initial implementation supports ordinary short-read genomic alignment.
 Flex, chimeric alignment, long-read builds and transformed/supertranscriptome
 indexes are rejected when the option is supplied. Flex half-probe caches do not

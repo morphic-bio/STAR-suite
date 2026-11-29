@@ -138,9 +138,9 @@ transcripts that contain the alignment. A concordant exon can take priority
 over its same-strand intronic host. For a partially exonic alignment, the
 exonic priority requires **more than half** of the aligned bases in exons.
 Illumina describes 50% exon overlap and 20% gene-body overlap. Its mapping
-section includes equality at both thresholds, while its read-matching metrics
-use strict inequalities. The fixture below records STAR's behavior at both
-boundaries. [Illumina read classification](https://help.dragen.illumina.com/dragen-v4.6/product-guides/dragen-v4.6/dragen-single-cell-pipeline/dragen-scrna-illumina#mapping)
+section states both thresholds as inclusive and its read-matching metrics
+section states them as strict. The gene-assignment test under "Tests in the
+repository" below records STAR's behavior at both boundaries. [Illumina read classification](https://help.dragen.illumina.com/dragen-v4.6/product-guides/dragen-v4.6/dragen-single-cell-pipeline/dragen-scrna-illumina#mapping)
 
 ### BAM output
 
