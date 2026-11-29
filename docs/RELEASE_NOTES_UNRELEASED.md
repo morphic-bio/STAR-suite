@@ -16,6 +16,7 @@ On the shallow Sense fixture, all 7,532 genes had identical read, conversion and
 
 ## Changes affecting existing commands
 
+- The default `--slamQcReport -` disables the optional comprehensive report. Supply a prefix to write its JSON and HTML files.
 - Bulk Sense, Antisense and Unspecific count conversions on each assigned gene’s annotated strand. All three skip genes whose strand is unknown.
 - Paired-end calibration with an external `--trimSource` requires its mate via `--trimSourceMate2`. Flat profiles yield zero inferred artifact trim and 3′ windows follow each read’s length.
 - `--slamSnpDetect 1` performs a sample-wide discovery alignment followed by quantification with the detected sites excluded from both conversions and trials. Allow for the extra input read and alignment. SNP depth and mismatch counters now support up to 4,294,967,295 observations per site.

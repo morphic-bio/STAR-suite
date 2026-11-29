@@ -133,7 +133,10 @@ def main():
         expected = {g: val for g,val in truth.items() if mode == "Unspecific" or
                     g.endswith("_sense" if mode=="Sense" else "_anti")}
         assert counts(result) == expected, (mode,counts(result),expected)
-    align("overdisp", ["--slamVbOverdisp", 1, "--slamVbOverdispPhi", 50])
+    qc = align("overdisp", ["--slamVbOverdisp", 1, "--slamVbOverdispPhi", 50, "--slamQcReport", "report"])
+    for ext in ("json", "html"):
+        assert not (root/"Sense"/f"-.slam_qc.{ext}").exists()
+        assert (qc/f"report.slam_qc.{ext}").stat().st_size > 0
     if args.memcheck:
         d = root/"memcheck"
         run(d, ["valgrind","--tool=memcheck","--error-exitcode=99","--leak-check=no","--track-origins=yes",
@@ -337,7 +340,8 @@ def main():
     if args.requant:
         replay = root/"weak-auto-replay"
         requant = [args.requant.resolve(), "--dump", dump, "--out", "./"]
-        run(replay, [*requant, "--convRate", "auto"])
+        run(replay, [*requant, "--convRate", "auto", "--slamQcReport", "-"])
+        assert not list(replay.glob("-.slam_qc.*"))
         assert table(replay) == table(d)
         bad = root/"bad-mask-mode"
         run(bad, [*requant, "--slamSnpMaskMode", "invalid-unit"], success=False)

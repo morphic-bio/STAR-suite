@@ -442,7 +442,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (!args.qcReportPrefix.empty()) {
+    if (!args.qcReportPrefix.empty() && args.qcReportPrefix != "-") {
         std::string jsonPath = args.qcReportPrefix + ".slam_qc.json";
         std::string htmlPath = args.qcReportPrefix + ".slam_qc.html";
         SlamVarianceTrimResult* trimPtr = nullptr;
