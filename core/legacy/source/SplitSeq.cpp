@@ -396,6 +396,53 @@ void TieWriter::write(const std::string& readName, unsigned fileIndex, const Dec
     out_ << row.str() << '\n';
 }
 
+std::string Decoder::canonicalFirstRound(const std::string& sequence) const {
+    uint64_t key;
+    if (sequence.size() != regions_.front().length || !pack(sequence, key))
+        throw std::runtime_error("sample-map barcode has wrong length or non-ACGT bases: " + sequence);
+    const auto& tier = tiers_.front();
+    auto it = tier.exact.find(key);
+    if (it != tier.exact.end()) return unpack(it->second, regions_.front().length);
+    for (const auto& entry : tier.exact)
+        if (entry.second == key) return sequence;
+    throw std::runtime_error("sample-map barcode absent from round-1 allowlist: " + sequence);
+}
+
+SampleMap::SampleMap(const std::string& path, const Decoder& decoder)
+    : length_(decoder.regions().front().length) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("cannot open split-seq sample map: " + path);
+    std::string line;
+    bool firstRow = true;
+    while (std::getline(in, line)) {
+        std::istringstream row(line);
+        std::string barcode, sample;
+        if (!(row >> barcode) || barcode[0] == '#') continue;
+        if (!(row >> sample)) throw std::runtime_error("sample map requires barcode and sample columns");
+        if (firstRow && (barcode == "barcode" || barcode == "sequence" || barcode == "round1_sequence") && sample == "sample") {
+            firstRow = false; continue;
+        }
+        firstRow = false;
+        if (sample.empty() || sample.size() > 128 || sample == "unassigned" ||
+            sample.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") != std::string::npos ||
+            sample.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") != 0)
+            throw std::runtime_error("invalid or reserved split-seq sample name: " + sample);
+        const auto canonical = decoder.canonicalFirstRound(barcode);
+        auto it = std::find(samples_.begin(), samples_.end(), sample);
+        if (it == samples_.end()) { samples_.push_back(sample); it = samples_.end() - 1; }
+        size_t index = it - samples_.begin();
+        auto added = assignment_.emplace(canonical, index);
+        if (!added.second && added.first->second != index)
+            throw std::runtime_error("conflicting sample assignments for canonical round-1 barcode: " + canonical);
+    }
+    if (in.bad() || assignment_.empty()) throw std::runtime_error("empty or unreadable split-seq sample map: " + path);
+}
+
+size_t SampleMap::sampleForCell(const std::string& cell) const {
+    auto it = assignment_.find(cell.substr(0, length_));
+    return it == assignment_.end() ? samples_.size() : it->second;
+}
+
 void writeMetrics(std::ostream& out, const std::array<uint64_t, 13>& stats) {
     const char* names[] = {"reads_total", "barcode_exact", "barcode_corrected", "read_too_short",
         "barcode_non_acgt", "barcode_no_match", "barcode_ambiguous", "umi_non_acgt",

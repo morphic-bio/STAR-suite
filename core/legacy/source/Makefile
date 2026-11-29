@@ -606,6 +606,12 @@ test_SplitSeq:
 	$(CXX) $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS) -I./ ../test/test_splitseq.cpp SplitSeq.cpp -o ../test/test_splitseq
 	@mkdir -p ../test/test_splitseq_work && ../test/test_splitseq ../test/test_splitseq_work
 
+.PHONY: test_SplitSeqTrim
+test: test_SplitSeqTrim
+test_SplitSeqTrim: libtrim
+	$(CXX) $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS) -I./ -I$(VBEM_SRC_DIR) ../test/test_splitseq_trim.cpp $(LIBTRIM_LIB) -o ../test/test_splitseq_trim
+	../test/test_splitseq_trim
+
 .PHONY: test_complex_barcode_whitelist_lookup
 test_complex_barcode_whitelist_lookup:
 	$(CXX) $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS) -I./ ../test/test_complex_barcode_whitelist_lookup.cpp $(LDFLAGS_shared) -o ../test/test_complex_barcode_whitelist_lookup

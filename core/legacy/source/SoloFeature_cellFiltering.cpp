@@ -1,4 +1,6 @@
 #include "SoloFeature.h"
+#include "SplitSeq.h"
+#include "streamFuns.h"
 #include "serviceFuns.cpp"
 #include <math.h>
 
@@ -26,7 +28,24 @@ void SoloFeature::cellFiltering()
         return;
     };
     
-    switch(featureType) {
+    if (pSolo.splitseqSampleMap) {
+        filteredCells.reset(nCB);
+        nUMIperCBsorted = nUMIperCB;
+        std::sort(nUMIperCBsorted.begin(), nUMIperCBsorted.end(), std::greater<uint32>());
+        const auto& names = pSolo.splitseqSampleMap->samples();
+        vector<vector<uint32>> groups(names.size());
+        for (uint32 c = 0; c < nCB; ++c) {
+            const auto sample = pSolo.splitseqSampleMap->sampleForCell(pSolo.cbWLstr[indCB[c]]);
+            if (sample < groups.size()) groups[sample].push_back(c);
+        }
+        for (size_t s = 0; s < names.size(); ++s) {
+            if (groups[s].empty()) continue;
+            const string dir = outputPrefix + "samples/" + names[s] + "/filtered/";
+            createDirectory(dir, P.runDirPerm, "split-seq sample filtered directory", P);
+            P.inOut->logMain << "[SPLIT sample] " << names[s] << " counted_barcodes=" << groups[s].size() << '\n';
+            emptyDrops_libscrna(&groups[s], dir);
+        }
+    } else switch(featureType) {
         default:
             return; //filtering not done for other features
             

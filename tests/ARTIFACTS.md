@@ -17,6 +17,23 @@ update this file with its output location.
 - Both write only to the fresh directory passed as `--out`. Use `/tmp/` or
   `tests/*_output*/`, and keep the outputs out of git.
 
+## Local split-pool multiplex inspection (2026-11-21)
+
+- `/mnt/pikachu/parse-multiplex-prototype-20261121/` holds bounded public IGVF
+  FASTQ prefixes, paired 50K-read Parse RNA/guide fixtures, a freshly compiled
+  standalone STAR split-pool decoder probe and read-level diagnostic outputs.
+- The CC sample-routing assessment uses first-10K barcode-read heads from
+  sample-demultiplexed files; the Parse survey uses first-10K heads from 14
+  RNA sublibraries. Prefix files ending `.fastq.gz.prefix` are intentionally
+  incomplete gzip streams. Complete source files were not MD5-verified.
+- Keep these files untracked. Dataset-specific scripts and execution receipts
+  are retained in private provenance. This is a barcode/layout assessment,
+  not a timing benchmark, gene-count comparison or cell-calling validation.
+- The `*_warning_fixture/` directories hold bounded single-sample CC heads
+  and round-robin recombinations used to assess the sample-code preflight.
+  `tests/test_preflight_sample_multiplexing.py` creates its generated FASTQs
+  and maps in automatically removed temporary directories.
+
 ## Public PIPseq v3 input download (2026-11-13)
 
 - Dataset: PRJNA1170298 / SRR30911721, wild-type mouse brain single-cell
@@ -2258,3 +2275,25 @@ products and external validation logs are untracked.
   provenance repository under the host's provenance policy.
 - These prefix checks qualify development behaviour. The matched comparison
   for PIP is the GSE295097 entry above; there is none yet for split-seq.
+
+## Split-pool internal sample routing validation (2026-11-21)
+
+- General synthetic fixture and real-data functional outputs: `/mnt/pikachu/splitseq-internal-demux-20261121/`. Large reads, native binaries and generated matrices remain untracked.
+- Dataset-specific sources, exact commands, frozen source patch, manifests and execution receipts are retained in the private research provenance repository under the host's provenance policy.
+- General synthetic coverage lives in `tests/test_splitseq_smoke.py`: aliases, multiple wells per sample, distinct full CBs, unassigned/empty groups, raw conservation, independent default EmptyDrops equivalence, and invalid map/caller guards.
+
+## Full split-pool RNA comparison (2026-11-21)
+
+- `/mnt/pikachu/cc-full-internal-demux-20261121/`: original pooled RNA FASTQs, supplied count matrices, matched reference index, pinned binary, full processing outputs and comparison matrices. These artifacts remain untracked.
+- Dataset-specific scripts, reference provenance, exact commands, source snapshots, transfer records, failed attempts and completion receipts remain in the private research provenance repository.
+- Processing uses one sublibrary per invocation and retains internal sample assignments. Completion and comparison status must be read from wrapper receipts; a transfer or launch receipt alone does not establish completed parity.
+
+- `/mnt/pikachu/cc-count-discrepancy-20261122/`: bounded independent pre-demultiplexed versus internally routed RNA controls and alignment-length diagnostic outputs. Dataset-specific analysis, original-count audits and receipts remain in private provenance. Diagnostic settings do not replace the full-run results or production defaults.
+
+## SPLiT-seq read-through validation
+
+- `tests/test_splitseq_readthrough.py --out <directory>` creates a synthetic
+  reference, paired FASTQs, STAR logs, sample MEX matrices, `commands.json`, and
+  `PASS.json`. Use `/tmp/` or an ignored test-output directory.
+- Real-data read-through comparison outputs stay in the already registered
+  `/mnt/pikachu/cc-count-discrepancy-20261122/` artifact root.

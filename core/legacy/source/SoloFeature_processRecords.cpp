@@ -227,6 +227,8 @@ void SoloFeature::processRecords()
         outputResults(true, outputPrefixFiltered);
     P.inOut->logMain << "Solo timing: cellFiltering " << soloElapsedSeconds(cellFilterStart) << " s" << endl;
     
+    if (pSolo.splitseqSampleMap) outputSplitseqSamples();
+
     //summary stats output
     statsOutput();
     

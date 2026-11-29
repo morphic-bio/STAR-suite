@@ -61,6 +61,7 @@ public:
     Region umiRegion() const { return umi_; }
     unsigned cellLength() const { return cellLength_; }
     unsigned minimumReadLength() const { return minimumReadLength_; }
+    std::string canonicalFirstRound(const std::string& sequence) const;
     size_t tierSize(size_t tier) const { return tiers_.at(tier).exact.size(); }
 
 private:
@@ -102,6 +103,18 @@ private:
     uint64_t rows_ = 0;
     std::vector<uint64_t> decisions_;
     std::mutex mutex_;
+};
+
+// A sample groups first-round wells; it never replaces the cell barcode.
+class SampleMap {
+public:
+    SampleMap(const std::string& path, const Decoder& decoder);
+    const std::vector<std::string>& samples() const { return samples_; }
+    size_t sampleForCell(const std::string& cell) const; // samples().size() = unassigned
+private:
+    unsigned length_;
+    std::vector<std::string> samples_;
+    std::unordered_map<std::string, size_t> assignment_;
 };
 
 // Splitseq.metrics.tsv from the summed per-thread counters of

@@ -316,6 +316,88 @@ def main():
     assert matrix(target / "Solo.out/GeneFull/raw") == {}
     assert matrix(target / "Solo.out/GeneFull/filtered") == {}
 
+    # Internal routing: aliases, multiple wells per sample, an absent sample,
+    # and an unassigned well. Preserve full CBs even when suffixes are identical.
+    extra_wells = ["AACCGGTT", "TTGGCCAA", "AGCTAGCT"]
+    demux_list = out / "demux_round1.tsv"
+    demux_list.write_text(lists[0].read_text())
+    with demux_list.open("a") as f:
+        for well in extra_wells:
+            f.write(well + "\n")
+    sample_map = out / "samples.tsv"
+    sample_map.write_text("round1_sequence\tsample\nACGTACGT\tS1\nTGCATGCA\tS1\n"
+                          "AACCGGTT\tS1\nGCTAGCTA\tS2\nAGCTAGCT\tAbsent\n")
+    extra_cells = [well + "GACTGACTCTAGCTAG" for well in extra_wells[:2]]
+    demux_rows = [r for r in records if r[2]] + [
+        (plus, barcode(first=w), c, u1) for w, c in zip(extra_wells, extra_cells)]
+    # Different UMI depths plus a high-count unassigned cell expose an
+    # aggregate median incorrectly computed from the pooled rank order.
+    extra_umis = ["CCCAAACCCG", "GGGAAAGGGT", "TTTAAATTTG", "CCCGGGAAAC", "GGGTTTAAAC"]
+    for cell, well in zip(extra_cells, extra_wells):
+        demux_rows += [(plus, barcode(first=well, umi=u), cell, u) for u in extra_umis]
+    demux_rna, demux_cb = fastqs("demux", demux_rows)
+    demux_split = [demux_list if x == lists[0] else x for x in split]
+    demux_args = base + ["--readFilesIn", demux_rna, demux_cb] + demux_split
+    for label, opts in (("demux", []), ("demux_none", ["--soloCellFilter", "None"])):
+        target = out / label
+        target.mkdir()
+        run(label, demux_args + ["--soloSplitseqSampleMap", sample_map, "--runThreadN", "2",
+                                 "--outFileNamePrefix", str(target) + "/"] + opts)
+        root = target / "Solo.out/GeneFull"
+        pooled = matrix(root / "raw")
+        assert pooled == expected | {(c, "PLUS"): 6 for c in extra_cells}
+        groups = {"S1": {cell_a, extra_cells[0]}, "S2": {cell_b, cell_c}, "Absent": set(),
+                  "unassigned": {extra_cells[1]}}
+        all_counts = {}
+        all_filtered = {}
+        for sample, cells in groups.items():
+            sample_root = root / "samples" / sample
+            raw = matrix(sample_root / "raw")
+            assert raw == {k: v for k, v in pooled.items() if k[0] in cells}
+            assert not (all_counts.keys() & raw.keys())
+            all_counts.update(raw)
+            if sample == "unassigned" or label == "demux_none":
+                assert not (sample_root / "filtered").exists()
+            else:
+                filtered = matrix(sample_root / "filtered")
+                assert all(raw[k] == v for k, v in filtered.items())
+                all_filtered.update(filtered)
+        assert all_counts == pooled
+        if label == "demux":
+            assert all_filtered == matrix(root / "filtered")
+            totals = {}
+            for (cell, gene), n in all_filtered.items():
+                totals[cell] = totals.get(cell, 0) + n
+            summary = dict(csv.reader((root / "Summary.csv").open()))
+            assert int(summary["Median UMI per Cell"]) == sorted(totals.values(), reverse=True)[len(totals) // 2]
+        else:
+            assert not (root / "filtered").exists()
+        stats = list(csv.DictReader((root / "Sample.stats.tsv").open(), delimiter="\t"))
+        assert sum(int(r["raw_umis"]) for r in stats) == sum(pooled.values())
+        results[label] = {"raw_umis": sum(pooled.values()), "samples": stats}
+    # Independent complete single-sample processing must give identical raw and
+    # default EmptyDrops calls. This detects accidental use of a pooled ambient.
+    for name, cells in (("S1", {cell_a, extra_cells[0]}), ("S2", {cell_b, cell_c})):
+        a, b = fastqs("separate_" + name, [r for r in demux_rows if r[2] in cells])
+        target = out / ("separate_" + name)
+        target.mkdir()
+        run("separate_" + name, base + ["--readFilesIn", a, b] + demux_split +
+            ["--runThreadN", "2", "--outFileNamePrefix", str(target) + "/"])
+        for kind in ("raw", "filtered"):
+            assert matrix(target / "Solo.out/GeneFull" / kind) == matrix(out / "demux/Solo.out/GeneFull/samples" / name / kind)
+    for label, text, error in (
+        ("alias_conflict", "ACGTACGT S1\nTGCATGCA S2\n", "conflicting sample assignments"),
+        ("unsafe_sample", "ACGTACGT ../escape\n", "invalid or reserved"),
+        ("unknown_well", "CCCCCCCC S1\n", "absent from round-1 allowlist"),
+    ):
+        bad_map = out / (label + ".tsv")
+        bad_map.write_text(text)
+        run(label, demux_args + ["--soloSplitseqSampleMap", bad_map,
+            "--outFileNamePrefix", str(out / (label + "_"))], error=error)
+    run("demux_unsupported_caller", demux_args + ["--soloSplitseqSampleMap", sample_map,
+        "--soloCellFilter", "TopCells", "1", "--outFileNamePrefix", str(out / "badcaller_")],
+        error="supports default libscrna")
+
     for label, extra, error in (
         ("bad_cb_mode", ["--soloCBmatchWLtype", "1MM"], "conflicts with split-seq mode"),
         ("both_modes", ["--soloPipseqMode", "Illumina"], "mutually exclusive"),

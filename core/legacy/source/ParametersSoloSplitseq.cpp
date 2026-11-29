@@ -18,11 +18,18 @@ void ParametersSolo::initializeSplitseq() {
                 fail("--" + param->nameString + " requires --soloSplitseqMode FixedEdit2");
     }
     if (splitseqMode == "None") {
+        if (splitseqTrimAdapter != "-" || splitseqTrimMinOverlap != 21)
+            fail("--soloSplitseqTrimAdapter/TrimMinOverlap require --soloSplitseqMode Fixed");
+        if (splitseqSampleMapFile != "-")
+            fail("--soloSplitseqSampleMap requires --soloSplitseqMode Fixed");
         if (splitseqWhitelist != vector<string>{"-"} || splitseqCBposition != vector<string>{"-"} || splitseqUMIposition != "-")
             fail("--soloSplitseqWhitelist/CBposition/UMIposition require --soloSplitseqMode Fixed or FixedEdit2");
         return;
     }
     if (splitseqMode != "Fixed" && !edit2) fail("--soloSplitseqMode must be None, Fixed or FixedEdit2");
+    // Sample routing and read-through trimming were validated with the Hamming-1 decoder only.
+    if (edit2 && (splitseqTrimAdapter != "-" || splitseqTrimMinOverlap != 21 || splitseqSampleMapFile != "-"))
+        fail("--soloSplitseqTrimAdapter/TrimMinOverlap/SampleMap require --soloSplitseqMode Fixed; FixedEdit2 is not supported with them yet");
     if (edit2) {
         if (splitseqFrequencyBackup != "yes" && splitseqFrequencyBackup != "no")
             fail("--soloSplitseqFrequencyBackup must be yes or no");
@@ -42,6 +49,30 @@ void ParametersSolo::initializeSplitseq() {
     if (flexModeStr != "no" || pP->twoPass.yes || pP->runRestart.type != 0 ||
         (!pP->pfMulti.pfMultiConfig.empty() && pP->pfMulti.pfMultiConfig != "-"))
         fail("Flex, two-pass, restart and pfMulti guide integration are not supported with split-seq RNA mode");
+
+    if (splitseqTrimAdapter != "-") {
+        if (pP->trimCutadapt == "Yes")
+            fail("--soloSplitseqTrimAdapter uses adapter-only libtrim followed by clip*; do not combine with --trimCutadapt Yes");
+        const auto sep = splitseqTrimAdapter.find('_');
+        if (sep == string::npos || sep == 0 || sep + 1 == splitseqTrimAdapter.size() ||
+            splitseqTrimAdapter.find('_', sep + 1) != string::npos ||
+            splitseqTrimAdapter.find_first_not_of("0123456789_") != string::npos)
+            fail("--soloSplitseqTrimAdapter must be zero-based R2 offset_length");
+        try {
+            const auto offset = std::stoul(splitseqTrimAdapter.substr(0, sep));
+            const auto length = std::stoul(splitseqTrimAdapter.substr(sep + 1));
+            if (offset >= DEF_readSeqLengthMax || length == 0 || length > DEF_readSeqLengthMax - offset ||
+                splitseqTrimMinOverlap == 0 || splitseqTrimMinOverlap > length)
+                fail("invalid R2 trim-template bounds or minimum adapter overlap");
+            splitseqTrimOffset = offset;
+            splitseqTrimLength = length;
+        } catch (const std::exception&) { fail("invalid R2 trim-template coordinates"); }
+        pP->inOut->logMain << "[SPLIT] R1 construct trimming: reverse complement of raw R2 "
+            << splitseqTrimAdapter << "; libtrim adapter-only, min overlap=" << splitseqTrimMinOverlap
+            << ", error rate=0.1; then existing clip*; R2 unchanged; alignment filters unchanged\n";
+    } else if (splitseqTrimMinOverlap != 21) {
+        fail("--soloSplitseqTrimMinOverlap requires --soloSplitseqTrimAdapter");
+    }
 
     try { splitseqDecoder = std::make_shared<splitseq::Decoder>(splitseqCBposition, splitseqUMIposition, splitseqWhitelist,
                     edit2 ? splitseq::Policy::Edit2 : splitseq::Policy::Hamming1); }
@@ -78,6 +109,17 @@ void ParametersSolo::initializeSplitseq() {
     // The shared GEX resolver uses the GEX feature to select automatic intronic fallback.
     parameter("soloCrGexFeature", featureIn.front() == "Gene" ? "Gene" : "GeneFull", false);
     parameter("soloCrMultimapRescue", "yes", false);
+    if (splitseqSampleMapFile != "-") {
+        if (multiMap.typesIn != vector<string>{"Unique"} || umiDedup.typesIn.size() != 1)
+            fail("--soloSplitseqSampleMap requires soloMultiMappers Unique and one soloUMIdedup method");
+        if ((cellFilter.type[0] != "EmptyDrops_CR" && cellFilter.type[0] != "None") ||
+            emptyDropsLegacyStr != "no" || emptyDropsLegacyKneeStr != "no" || emptyDropsModeStr == "simple")
+            fail("--soloSplitseqSampleMap supports default libscrna EmptyDrops_CR or None (no legacy/simple backend)");
+        try { splitseqSampleMap = std::make_shared<splitseq::SampleMap>(splitseqSampleMapFile, *splitseqDecoder); }
+        catch (const std::exception& e) { fail(e.what()); }
+        pP->inOut->logMain << "[SPLIT] internal sample demultiplexing: " << splitseqSampleMap->samples().size()
+                          << " groups; unassigned retained raw; cell calling independently per sample\n";
+    }
     cbWLsize = 0;
     for (size_t i = 0; i < splitseqDecoder->regions().size(); ++i)
         pP->inOut->logMain << "[SPLIT] round " << i + 1 << " entries=" << splitseqDecoder->tierSize(i) << '\n';

@@ -10,6 +10,7 @@
 #include "FlexHashScreen.h"
 #include "SpatialGex.h"
 #include "libtrim/trim.h"
+#include "SplitSeqTrim.h"
 #include <cstdlib>
 #include <atomic>
 #include <chrono>
@@ -120,6 +121,28 @@ int ReadAlign::oneRead() {//process one read: load, map, write
 int ReadAlign::oneReadLoaded(const int readStatus0) {
     hasYAlignment_ = false;
     residualAnchorGeneIdx15_ = 0;
+
+    if (P.pSolo.splitseqTrimLength != 0) {
+        // R1 is cDNA and R2 is a separate barcode read (validated by the mode).
+        // readLoad deferred ClipMate so the construct is removed first. Keep
+        // Read0/Qual0 and original lengths intact; only the numeric alignment
+        // sequence and its effective length are shortened.
+        const auto result = splitseq::trimReadThrough(
+            Read0[0], Qual0[0], readLength[0], Read0[1], readLengthOriginal[1],
+            P.pSolo.splitseqTrimOffset, P.pSolo.splitseqTrimLength,
+            P.pSolo.splitseqTrimMinOverlap);
+        readLength[0] = result.new_length;
+        statsRA.trimReadsProcessed++;
+        statsRA.trimReadsTrimmed += result.adapter_trimmed != 0;
+        statsRA.trimBasesAdapterTrimmed += result.adapter_trimmed;
+        for (uint32 im = 0; im < P.readNends; ++im) {
+            convertNucleotidesToNumbers(Read0[im], Read1[im], readLength[im]);
+            clipMates[im][0].clip(readLength[im], Read1[im]);
+            clipMates[im][1].clip(readLength[im], Read1[im]);
+        }
+        // Record all 3p removal so downstream QC remains in raw coordinates.
+        clipMates[0][1].clippedN += result.adapter_trimmed;
+    }
 
     // Increment read counters BEFORE trimming (so dropped reads are counted)
     hasProcessedRead = true;

@@ -39,6 +39,31 @@ allowlist orientations and any well replacement mapping for the target data.
 There is no seqspec runtime dependency. Linkers are skipped at the supplied
 coordinates; no linker alignment or variable-phase search is performed.
 
+### Optional read-through trimming
+
+`--soloSplitseqTrimAdapter offset_length` enables adapter-only trimming of the
+cDNA read with the existing Cutadapt-style `libtrim` engine. The template is the
+reverse complement of that zero-based region of the **raw barcode read**. Choose
+a region containing the primer-proximal barcode plus sufficient adjacent linker
+sequence, so the trim boundary removes the barcode rather than only the linker.
+For a layout with this construct at R2 positions 56–85, the geometry is `56_30`.
+This is assay-specific geometry, not an automatically inferred kit preset.
+
+`--soloSplitseqTrimMinOverlap` defaults to 21 bases; the matching error rate is
+0.1. This is an adapter-match requirement, not a minimum cDNA alignment length.
+A template that is too short or contains a non-ACGT base is skipped. Raw R2,
+barcode correction, and primer aliases are unchanged. No quality filter or new
+minimum insert length is applied; the normal alignment filters decide whether
+the remaining cDNA is usable, and barcode metrics include empty inserts.
+
+Construct removal happens **before** existing `clip*` processing, allowing
+CellRanger4 TSO and poly-A/poly-G clipping to remain enabled. Do not combine this
+option with `--trimCutadapt Yes`, whose existing general-purpose path bypasses
+ClipMate. The option is disabled by default and requires fixed SPLiT-seq mode.
+Trimming totals are included in `Log.final.out`. Generic validation:
+`tests/test_splitseq_readthrough.py` (synthetic trim/count/routing cases) and
+`core/legacy/test/test_splitseq_trim.cpp` (direct boundary and mate checks).
+
 ### v3 chemistry (short linkers)
 
 The barcode read of the v3 chemistry holds the UMI at bases 0-9, round 3 at
@@ -87,7 +112,89 @@ further replaces the tool's own files: it removes `summary.json` first and
 writes it last. If that step fails, the directory can hold files of both runs
 and has no `summary.json`; use a directory only when `summary.json` is there.
 
+## Internal sample demultiplexing
+
+Add `--soloSplitseqSampleMap samples.tsv` to process pooled biological samples
+within **one sublibrary** directly from the paired FASTQs. The first two TSV
+columns are a round-1 barcode sequence and a sample name; an optional header is
+`round1_sequence` and `sample`. Extra metadata columns are ignored. For example:
+
+```text
+round1_sequence sample
+ACGTACGT        control
+TGCATGCA        control
+GCTAGCTA        treated
+```
+
+Use the experiment's well-to-sample table and matching allowlists. Sample-map
+barcodes are resolved through the round-1 allowlist's exact observed-to-canonical
+replacement. Canonical sequences absent from the observed column are accepted
+as well. Aliases of a canonical well must agree on the sample; conflicting
+assignments fail before alignment. Names must begin with an ASCII letter or
+number, contain only letters, numbers, `_`, `-`, or `.`, and be at most 128
+characters. `unassigned` is reserved.
+
+Reads are decoded and counted once with the **complete canonical cell barcode**.
+Grouping wells into one sample does not merge those wells. The default shared
+GEX `EmptyDrops_CR` caller receives only that sample's count columns, with a
+separate ambient profile and bootstrap. No pooled cell call is used to decide
+sample-level calls.
+
+Under `Solo.out/<feature>/`, outputs include:
+
+- `raw/`: complete pooled raw counts, retained for auditing.
+- `samples/<sample>/raw/` and `filtered/`: per-sample MEX matrices; nonempty
+  sample inputs also have `filtered/EmptyDrops/` diagnostics.
+- `samples/unassigned/raw/`: decoded cells whose round-1 well has no sample
+  assignment. These counts are retained and excluded from cell calling.
+- `filtered/`: union of the independently called sample cells.
+- `Sample.stats.tsv`: observed raw barcodes, counted barcodes, raw UMIs, and
+  called cells per group. All sample groups plus `unassigned` conserve pooled
+  raw columns and counts, including columns with zero counts.
+
+Empty configured groups receive complete empty MEX matrices. `--soloCellFilter
+None` retains routing and raw outputs while omitting all filtered outputs. This
+initial implementation requires one UMI deduplication method,
+`--soloMultiMappers Unique`, and the standard libscrna EmptyDrops backend with
+bootstrap (no legacy knee/backend or simple-only mode). Gene assignment retains
+the usual `--soloCrMultimapRescue` behavior. Separate sublibraries still need
+separate invocations and distinct downstream namespaces.
+
+The advisory preflight below remains useful when demultiplexing has not been
+configured. Its accepted 50% threshold does not infer a biological sample table;
+internal demultiplexing requires the explicit sample map.
+
 ## Barcode contract
+
+### Advisory sample-code check
+
+`scripts/preflight_sample_multiplexing.py` checks whether known sample codes
+suggest a pooled input. It accepts a TSV whose first two columns are barcode
+sequence and sample label; several sequences may belong to the same sample.
+Use a map belonging to the experiment and the correct barcode-read offset.
+The script samples 10,000 reads by default and uses exact matches only.
+
+```bash
+python3 scripts/preflight_sample_multiplexing.py \
+  --fastq barcode_R2.fastq.gz --barcode-offset 78 \
+  --sample-map sample_codes.tsv --json-out sample_preflight.json
+```
+
+With at least 1,000 sampled reads, a warning requires at least 50% of reads to
+match the map and less than 95% of matching reads to belong to the largest
+sample group. Grouping happens by sample label, so several well/primer codes
+for one sample do not trigger a multiplex warning. Both fractions are
+configurable (`--min-compatible-fraction`, `--single-sample-fraction`).
+`--demultiplex-configured` suppresses the warning while retaining its evidence.
+
+This is a standalone advisory preflight; STAR startup does not invoke it
+automatically. A warning does not change processing or return a failing exit
+status. Bad FASTQ/map inputs do fail. A negative result describes only the
+sampled reads and supplied map; it does not establish the identity of unmatched
+reads or infer a biological loading table. Sample-code overlap between
+experiments can be appreciable, so a weak match is not enough to assign labels.
+
+### Cell and UMI representation
 
 - Supply 2–4 nonoverlapping CB segments and one nonoverlapping UMI region.
   Total CB length is at most 31 bases; UMI length is 1–16 bases.

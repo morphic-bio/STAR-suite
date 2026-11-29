@@ -19,7 +19,7 @@ class ParametersSolo;
 namespace flex_decision_sidecar { class Writer; }
 namespace star { namespace solo { class CbBucketStore; } }
 namespace pipseq { class Decoder; }
-namespace splitseq { class Decoder; class TieWriter; }
+namespace splitseq { class Decoder; class TieWriter; class SampleMap; }
 
 class UMIdedup {
 public:
@@ -99,6 +99,11 @@ public:
     string splitseqMinPosteriorInput;
     string splitseqFrequencyBackup;
     double splitseqMinPosterior;
+    string splitseqSampleMapFile = "-";
+    string splitseqTrimAdapter = "-";
+    uint32 splitseqTrimMinOverlap = 21;
+    uint32 splitseqTrimOffset = 0, splitseqTrimLength = 0;
+    std::shared_ptr<splitseq::SampleMap> splitseqSampleMap;
     std::shared_ptr<splitseq::Decoder> splitseqDecoder;
     std::shared_ptr<splitseq::TieWriter> splitseqTieWriter;
     void initializeSplitseq();

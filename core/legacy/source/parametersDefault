@@ -1675,6 +1675,18 @@ soloSplitseqCBposition       -
 soloSplitseqUMIposition      -
     string: zero-based offset_length for the UMI (length 1-16); standard STAR UMI counting. Coordinates must not overlap barcode rounds.
 
+soloSplitseqTrimAdapter      -
+    string: opt-in R1 read-through trimming using reverse complement of raw R2 offset_length (zero-based).
+            - disables. Uses built-in libtrim with error rate 0.1, no quality/length filtering;
+            then applies existing clip* settings. R2 remains unchanged. Requires Fixed mode.
+            Do not combine with trimCutadapt Yes. Set template geometry for the assay.
+
+soloSplitseqTrimMinOverlap   21
+    int: minimum adapter overlap for soloSplitseqTrimAdapter, not minimum cDNA alignment length.
+
+soloSplitseqSampleMap        -
+    string: optional round-1 barcode/sample TSV (header optional). Routes corrected full cell barcodes internally; raw MEX per sample, independent default EmptyDrops_CR, unassigned raw output. One biological sublibrary per invocation.
+
 soloPipseqMode               None
     string: None or Illumina. Newer PIP RNA BI/IMI counting; requires R2 then R1 FASTQs. Defaults to GeneFull and EmptyDrops_CR, and sets --alignIntronMax 25000, unless given. BAM output may carry CR, CB, UR, sS, GX, GN and sF; UB is not defined.
 
