@@ -10,13 +10,21 @@ SlamVarianceAnalyzer::SlamVarianceAnalyzer(uint32_t maxReads, uint32_t minReads,
       smoothWindow_(smoothWindow), minSegLen_(minSegLen), maxTrim_(maxTrim) {
 }
 
-bool SlamVarianceAnalyzer::recordRead() {
+bool SlamVarianceAnalyzer::recordRead(uint32_t length0, uint32_t length1) {
     // Check if we've reached max reads
     if (maxReads_ > 0 && readsAnalyzed_ >= maxReads_) {
         return false; // Stop collecting
     }
+    currentLengths_ = {{length0, length1, length0 + length1}};
     readsAnalyzed_++;
     return true; // Continue collecting
+}
+
+void SlamVarianceAnalyzer::recordTrial(size_t profile, uint32_t cycle, bool conversion) {
+    const uint64_t key = (uint64_t(currentLengths_[profile]) << 32) | cycle;
+    auto& counts = lengthCounts_[profile][key];
+    ++counts[0];
+    counts[1] += conversion;
 }
 
 void SlamVarianceAnalyzer::recordPosition(uint32_t readPos, uint8_t qual, bool isT, bool isTc) {
@@ -37,6 +45,7 @@ void SlamVarianceAnalyzer::recordPosition(uint32_t readPos, uint8_t qual, bool i
     stats.qualSumSq += q * q;
 
     if (isT) {
+        recordTrial(2, readPos, isTc);
         stats.tCount++;
         if (isTc) {
             stats.tcCount++;
@@ -68,6 +77,7 @@ void SlamVarianceAnalyzer::recordPositionMate(uint32_t mateLocalPos, uint8_t mat
     stats.qualSumSq += q * q;
 
     if (isT) {
+        recordTrial(mateIndex, mateLocalPos, isTc);
         stats.tCount++;
         if (isTc) {
             stats.tcCount++;
@@ -80,6 +90,7 @@ void SlamVarianceAnalyzer::recordPositionMate(uint32_t mateLocalPos, uint8_t mat
 }
 
 void SlamVarianceAnalyzer::reset() {
+    for (auto& profile : lengthCounts_) profile.clear();
     positionCombined_.clear();
     positionMate_[0].clear();
     positionMate_[1].clear();
@@ -90,6 +101,13 @@ void SlamVarianceAnalyzer::merge(const SlamVarianceAnalyzer& other) {
     readsAnalyzed_ = std::min(readsAnalyzed_ + other.readsAnalyzed_,
                               static_cast<uint64_t>(maxReads_ > 0 ? maxReads_ : UINT64_MAX));
 
+    for (size_t i = 0; i < lengthCounts_.size(); ++i) {
+        for (const auto& entry : other.lengthCounts_[i]) {
+            auto& counts = lengthCounts_[i][entry.first];
+            counts[0] += entry.second[0];
+            counts[1] += entry.second[1];
+        }
+    }
     auto mergeMap = [](std::unordered_map<uint32_t, SlamPositionVarianceStats>& dst,
                        const std::unordered_map<uint32_t, SlamPositionVarianceStats>& src) {
         for (const auto& kv : src) {
@@ -112,21 +130,15 @@ void SlamVarianceAnalyzer::merge(const SlamVarianceAnalyzer& other) {
     mergeMap(positionMate_[1], other.positionMate_[1]);
 }
 
-static void accumulateTcInMap(const std::unordered_map<uint32_t, SlamPositionVarianceStats>& posMap,
-                               int trim5p, int trim3p, uint32_t readLength,
-                               uint64_t& t_total, uint64_t& tc_total) {
-    for (const auto& kv : posMap) {
-        uint32_t pos = kv.first;
-        const auto& stats = kv.second;
-
-        if (trim5p > 0 && static_cast<int>(pos) < trim5p) {
-            continue;
-        }
-        if (trim3p > 0 && readLength > 0 && static_cast<int>(pos) >= static_cast<int>(readLength) - trim3p) {
-            continue;
-        }
-        t_total += stats.tCount;
-        tc_total += stats.tcCount;
+void SlamVarianceAnalyzer::sumTrials(size_t profile, int left, int right, uint32_t fallbackLength,
+                                     uint64_t& trials, uint64_t& conversions) const {
+    for (const auto& entry : lengthCounts_[profile]) {
+        const auto cycle = static_cast<int64_t>(static_cast<uint32_t>(entry.first));
+        uint32_t length = entry.first >> 32;
+        if (!length) length = fallbackLength;
+        if (cycle < left || (right > 0 && length && cycle >= int64_t(length) - right)) continue;
+        trials += entry.second[0];
+        conversions += entry.second[1];
     }
 }
 
@@ -138,7 +150,7 @@ const std::unordered_map<uint32_t, SlamPositionVarianceStats>& SlamVarianceAnaly
 std::tuple<uint64_t, uint64_t, double> SlamVarianceAnalyzer::computeGlobalTcErrorRate(int trim5p, int trim3p, uint32_t readLength) const {
     uint64_t t_total = 0;
     uint64_t tc_total = 0;
-    accumulateTcInMap(positionCombined_, trim5p, trim3p, readLength, t_total, tc_total);
+    sumTrials(2, trim5p, trim3p, readLength, t_total, tc_total);
 
     double p_est = 0.0;
     if (t_total > 0) {
@@ -154,9 +166,9 @@ std::tuple<uint64_t, uint64_t, double> SlamVarianceAnalyzer::computeGlobalTcErro
     uint32_t mateLen1) const {
     uint64_t t_total = 0;
     uint64_t tc_total = 0;
-    accumulateTcInMap(positionMate_[0], trim5p[0], trim3p[0], mateLen0, t_total, tc_total);
+    sumTrials(0, trim5p[0], trim3p[0], mateLen0, t_total, tc_total);
     if (mateLen1 > 0) {
-        accumulateTcInMap(positionMate_[1], trim5p[1], trim3p[1], mateLen1, t_total, tc_total);
+        sumTrials(1, trim5p[1], trim3p[1], mateLen1, t_total, tc_total);
     }
     double p_est = 0.0;
     if (t_total > 0) {
@@ -388,7 +400,7 @@ SlamVarianceAnalyzer::segmentedRegression(const std::vector<double>& y, uint32_t
 
     auto bic = [](double rss, uint32_t nPoints, uint32_t kParams) {
         const double eps = 1e-12;
-        double rssAdj = (rss <= 0.0) ? eps : rss;
+        double rssAdj = std::max(eps, rss);
         return static_cast<double>(nPoints) * std::log(rssAdj / static_cast<double>(nPoints)) +
                static_cast<double>(kParams) * std::log(static_cast<double>(nPoints));
     };
@@ -448,75 +460,46 @@ SlamVarianceAnalyzer::segmentedRegression(const std::vector<double>& y, uint32_t
     return {bestB1, bestB2, bestB2, bestSSE, bestSeg1, bestSeg2, bestSeg3, {}, 3};
 }
 
-bool SlamVarianceAnalyzer::fillTrimSlice(uint32_t readLength,
-                                         const std::unordered_map<uint32_t, SlamPositionVarianceStats>& posMap,
+bool SlamVarianceAnalyzer::fillTrimSlice(uint32_t readLength, size_t profile,
                                          SlamVarianceMateSlice& slice,
                                          std::string& mode) const {
     slice = SlamVarianceMateSlice{};
-
-    if (readsAnalyzed_ < minReads_) {
+    if (readsAnalyzed_ < minReads_ || readLength < 2 || lengthCounts_[profile].empty()) {
         mode = "auto_fallback";
         return false;
     }
-    if (posMap.empty()) {
-        mode = "auto_fallback";
-        return false;
+    // Align the 5-prime half to the start and the 3-prime half to the actual end.
+    std::vector<TrialCounts> cycles(readLength);
+    for (const auto& entry : lengthCounts_[profile]) {
+        const uint32_t cycle = static_cast<uint32_t>(entry.first);
+        uint32_t length = entry.first >> 32;
+        if (!length) length = readLength;
+        if (cycle >= length || length > readLength) continue;
+        const uint32_t index = cycle < length/2 ? cycle : readLength-length+cycle;
+        cycles[index][0] += entry.second[0];
+        cycles[index][1] += entry.second[1];
     }
-    
     std::vector<double> stdevCurve(readLength, std::nan(""));
-    uint32_t maxPos = 0;
-
-    for (const auto& kv : posMap) {
-        uint32_t pos = kv.first;
-        if (pos >= readLength) {
-            continue;
-        }
-        double tcStddev = kv.second.stddevTcRate();
-        stdevCurve[pos] = tcStddev;
-
-        if (pos > maxPos) {
-            maxPos = pos;
-        }
+    for (size_t i=0; i<cycles.size(); ++i) {
+        if (cycles[i][0] < 2) continue;
+        const double rate = double(cycles[i][1])/cycles[i][0];
+        stdevCurve[i] = std::sqrt(rate*(1-rate));
     }
-
-    if (maxPos == 0) {
+    size_t firstObserved = 0, lastObserved = readLength;
+    while (firstObserved < lastObserved && std::isnan(stdevCurve[firstObserved])) ++firstObserved;
+    while (lastObserved > firstObserved && std::isnan(stdevCurve[lastObserved-1])) --lastObserved;
+    if (firstObserved == lastObserved) {
         mode = "auto_fallback";
         return false;
     }
-
-    stdevCurve.resize(maxPos + 1);
-
-    auto isZeroLike = [](double v) {
-        return std::isnan(v) || v == 0.0;
-    };
-    size_t firstNonZero = 0;
-    while (firstNonZero < stdevCurve.size() && isZeroLike(stdevCurve[firstNonZero])) {
-        ++firstNonZero;
-    }
-    size_t lastNonZero = stdevCurve.size();
-    while (lastNonZero > firstNonZero && isZeroLike(stdevCurve[lastNonZero - 1])) {
-        --lastNonZero;
-    }
-    if (firstNonZero >= lastNonZero) {
-        mode = "auto_fallback";
-        return false;
-    }
-
-    std::vector<double> stdevTrimmed(stdevCurve.begin() + firstNonZero, stdevCurve.begin() + lastNonZero);
-
-    for (double& v : stdevTrimmed) {
-        if (isZeroLike(v)) {
-            v = std::nan("");
-        }
-    }
-
+    std::vector<double> stdevTrimmed(stdevCurve.begin()+firstObserved, stdevCurve.begin()+lastObserved);
     std::vector<double> smoothedRaw = smoothMedian(stdevTrimmed, smoothWindow_);
 
     std::vector<double> smoothedOutFull(stdevCurve.size(), 0.0);
     std::vector<double> smoothedFilled = smoothedRaw;
     interpolateMissing(smoothedFilled);
     for (size_t i = 0; i < smoothedFilled.size(); ++i) {
-        smoothedOutFull[firstNonZero + i] = smoothedFilled[i];
+        smoothedOutFull[firstObserved + i] = smoothedFilled[i];
     }
     slice.smoothedCurve = smoothedOutFull;
 
@@ -566,7 +549,7 @@ bool SlamVarianceAnalyzer::fillTrimSlice(uint32_t readLength,
 
         auto bic = [](double rss, uint32_t nPoints, uint32_t kParams) {
             const double eps = 1e-12;
-            double rssAdj = (rss <= 0.0) ? eps : rss;
+            double rssAdj = std::max(eps, rss);
             return static_cast<double>(nPoints) * std::log(rssAdj / static_cast<double>(nPoints)) +
                    static_cast<double>(kParams) * std::log(static_cast<double>(nPoints));
         };
@@ -642,11 +625,11 @@ bool SlamVarianceAnalyzer::fillTrimSlice(uint32_t readLength,
     }
 
     uint32_t n = static_cast<uint32_t>(stdevCurve.size());
-    uint32_t b1Full = static_cast<uint32_t>(firstNonZero + b1);
-    uint32_t b2Full = static_cast<uint32_t>(firstNonZero + mid);
-    uint32_t b3Full = static_cast<uint32_t>(firstNonZero + b3);
-    slice.trim5p = static_cast<int>(std::min(b1Full, maxTrim_));
-    slice.trim3p = static_cast<int>(std::min(n - 1 - b3Full, maxTrim_));
+    uint32_t b1Full = static_cast<uint32_t>(firstObserved + b1);
+    uint32_t b2Full = static_cast<uint32_t>(firstObserved + mid);
+    uint32_t b3Full = static_cast<uint32_t>(firstObserved + b3);
+    slice.trim5p = leftFit.segments == 2 ? static_cast<int>(std::min(b1Full, maxTrim_)) : 0;
+    slice.trim3p = rightFit.segments == 2 ? static_cast<int>(std::min(n - b3Full, maxTrim_)) : 0;
     slice.kneeBin5p = b1Full;
     slice.kneeBinMid = b2Full;
     slice.kneeBin3p = b3Full;
@@ -666,7 +649,7 @@ SlamVarianceTrimResult SlamVarianceAnalyzer::computeTrimCombined(uint32_t readLe
     SlamVarianceTrimResult out{};
     out.readsAnalyzed = readsAnalyzed_;
     std::string md;
-    if (!fillTrimSlice(readLength, positionCombined_, out.mates[0], md)) {
+    if (!fillTrimSlice(readLength, 2, out.mates[0], md)) {
         out.mode = md;
         out.success = false;
         return out;
@@ -682,10 +665,10 @@ SlamVarianceTrimResult SlamVarianceAnalyzer::computeTrimPerMate(uint32_t mateLen
     out.readsAnalyzed = readsAnalyzed_;
 
     std::string mode0, mode1;
-    bool ok0 = fillTrimSlice(mateLen0, positionMate_[0], out.mates[0], mode0);
+    bool ok0 = fillTrimSlice(mateLen0, 0, out.mates[0], mode0);
     bool ok1 = true;
     if (mateLen1 > 0) {
-        ok1 = fillTrimSlice(mateLen1, positionMate_[1], out.mates[1], mode1);
+        ok1 = fillTrimSlice(mateLen1, 1, out.mates[1], mode1);
     }
 
     out.success = ok0 && ok1 && readsAnalyzed_ >= minReads_;

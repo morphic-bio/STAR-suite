@@ -51,7 +51,7 @@ static void simulatePositions(SlamQuant& sq, uint64_t startPos, uint64_t count,
         uint32_t mismatches = misDist(rng);
         // Record observations: coverage times, with mismatches times as mismatch
         for (uint32_t j = 0; j < coverage; ++j) {
-            sq.recordSnpObservation(pos, j < mismatches);
+            sq.recordSnpObservation(pos, j < mismatches, j < mismatches);
         }
     }
 }
@@ -76,14 +76,8 @@ void test_bimodal_distribution() {
     // These represent true SNPs
     simulatePositions(sq, 100000, 2000, 20, 0.45, rng);
     
-    // Buffer some reads to trigger finalization
-    for (uint32_t i = 0; i < 100; ++i) {
-        std::vector<uint32_t> mismatchPos = {i};
-        sq.bufferSnpRead(0, 40, mismatchPos, 1.0);
-    }
-    
-    SlamSnpBufferStats stats;
-    sq.finalizeSnpMask(&stats);
+    SlamSnpDetectionStats stats;
+    sq.detectSnpMask(stats);
     
     check(stats.mismatchFracMode == "auto", "bimodal: mode is auto");
     // With data at 0.02 and 0.45, knee detection finds threshold around 0.4-0.5
@@ -113,14 +107,8 @@ void test_insufficient_data() {
     // Only 500 positions - below the 1000 threshold
     simulatePositions(sq, 0, 500, 15, 0.03, rng);
     
-    // Buffer some reads
-    for (uint32_t i = 0; i < 50; ++i) {
-        std::vector<uint32_t> mismatchPos = {i};
-        sq.bufferSnpRead(0, 40, mismatchPos, 1.0);
-    }
-    
-    SlamSnpBufferStats stats;
-    sq.finalizeSnpMask(&stats);
+    SlamSnpDetectionStats stats;
+    sq.detectSnpMask(stats);
     
     check(stats.mismatchFracMode == "auto_fallback", "insufficient: mode is auto_fallback");
     check(approxEqual(stats.mismatchFracUsed, 0.22, 0.01), "insufficient: fallback to 0.22");
@@ -145,14 +133,8 @@ void test_unimodal_low() {
     // All positions have low mismatch rate - no clear knee expected
     simulatePositions(sq, 0, 5000, 20, 0.03, rng);
     
-    // Buffer reads
-    for (uint32_t i = 0; i < 50; ++i) {
-        std::vector<uint32_t> mismatchPos = {i};
-        sq.bufferSnpRead(0, 40, mismatchPos, 1.0);
-    }
-    
-    SlamSnpBufferStats stats;
-    sq.finalizeSnpMask(&stats);
+    SlamSnpDetectionStats stats;
+    sq.detectSnpMask(stats);
     
     // With unimodal low data, knee detection may succeed or fallback
     // Either way, the threshold should be reasonable
@@ -179,14 +161,8 @@ void test_unimodal_high() {
     // All positions have high mismatch rate - extreme case
     simulatePositions(sq, 0, 3000, 20, 0.70, rng);
     
-    // Buffer reads
-    for (uint32_t i = 0; i < 50; ++i) {
-        std::vector<uint32_t> mismatchPos = {i};
-        sq.bufferSnpRead(0, 40, mismatchPos, 1.0);
-    }
-    
-    SlamSnpBufferStats stats;
-    sq.finalizeSnpMask(&stats);
+    SlamSnpDetectionStats stats;
+    sq.detectSnpMask(stats);
     
     // With all-high data, threshold should be clamped or fallback
     check(stats.mismatchFracUsed >= 0.10 && stats.mismatchFracUsed <= 0.60,
@@ -212,14 +188,8 @@ void test_explicit_threshold() {
     simulatePositions(sq, 0, 5000, 20, 0.02, rng);
     simulatePositions(sq, 100000, 1000, 20, 0.50, rng);
     
-    // Buffer reads
-    for (uint32_t i = 0; i < 50; ++i) {
-        std::vector<uint32_t> mismatchPos = {i};
-        sq.bufferSnpRead(0, 40, mismatchPos, 1.0);
-    }
-    
-    SlamSnpBufferStats stats;
-    sq.finalizeSnpMask(&stats);
+    SlamSnpDetectionStats stats;
+    sq.detectSnpMask(stats);
     
     check(stats.mismatchFracMode == "explicit", "explicit: mode is explicit");
     check(approxEqual(stats.mismatchFracUsed, 0.30, 0.001), "explicit: threshold is 0.30");
@@ -244,14 +214,8 @@ void test_clamp_low() {
     simulatePositions(sq, 0, 9000, 25, 0.005, rng);  // Very low
     simulatePositions(sq, 100000, 1000, 25, 0.08, rng);  // Just above low
     
-    // Buffer reads
-    for (uint32_t i = 0; i < 50; ++i) {
-        std::vector<uint32_t> mismatchPos = {i};
-        sq.bufferSnpRead(0, 40, mismatchPos, 1.0);
-    }
-    
-    SlamSnpBufferStats stats;
-    sq.finalizeSnpMask(&stats);
+    SlamSnpDetectionStats stats;
+    sq.detectSnpMask(stats);
     
     // If knee is detected below 0.10, it should be clamped
     check(stats.mismatchFracUsed >= 0.10, "clamp_low: threshold >= 0.10");
@@ -276,21 +240,15 @@ void test_coverage_filter() {
         uint64_t pos = i;
         // Only 5 observations per position
         for (uint32_t j = 0; j < 5; ++j) {
-            sq.recordSnpObservation(pos, j < 2);  // 40% mismatch
+            sq.recordSnpObservation(pos, j < 2, j < 2);  // 40% mismatch
         }
     }
     
     // Positions with coverage >= 10 (should be counted)
     simulatePositions(sq, 100000, 2000, 15, 0.03, rng);
     
-    // Buffer reads
-    for (uint32_t i = 0; i < 50; ++i) {
-        std::vector<uint32_t> mismatchPos = {i};
-        sq.bufferSnpRead(0, 40, mismatchPos, 1.0);
-    }
-    
-    SlamSnpBufferStats stats;
-    sq.finalizeSnpMask(&stats);
+    SlamSnpDetectionStats stats;
+    sq.detectSnpMask(stats);
     
     // Only the 2000 high-coverage positions should count
     check(stats.eligibleSites >= 1500 && stats.eligibleSites <= 2500,
@@ -315,13 +273,8 @@ void test_determinism() {
         simulatePositions(sq, 0, 5000, 20, 0.02, rng);
         simulatePositions(sq, 100000, 1000, 20, 0.45, rng);
         
-        for (uint32_t i = 0; i < 50; ++i) {
-            std::vector<uint32_t> mismatchPos = {i};
-            sq.bufferSnpRead(0, 40, mismatchPos, 1.0);
-        }
-        
-        SlamSnpBufferStats stats;
-        sq.finalizeSnpMask(&stats);
+        SlamSnpDetectionStats stats;
+        sq.detectSnpMask(stats);
         threshold1 = stats.mismatchFracUsed;
     }
     
@@ -332,13 +285,8 @@ void test_determinism() {
         simulatePositions(sq, 0, 5000, 20, 0.02, rng);
         simulatePositions(sq, 100000, 1000, 20, 0.45, rng);
         
-        for (uint32_t i = 0; i < 50; ++i) {
-            std::vector<uint32_t> mismatchPos = {i};
-            sq.bufferSnpRead(0, 40, mismatchPos, 1.0);
-        }
-        
-        SlamSnpBufferStats stats;
-        sq.finalizeSnpMask(&stats);
+        SlamSnpDetectionStats stats;
+        sq.detectSnpMask(stats);
         threshold2 = stats.mismatchFracUsed;
     }
     
@@ -358,11 +306,11 @@ void test_snp_detect_disabled() {
     
     // Try to record observations (should be ignored)
     for (uint64_t i = 0; i < 100; ++i) {
-        sq.recordSnpObservation(i, true);
+        sq.recordSnpObservation(i, true, true);
     }
     
-    SlamSnpBufferStats stats;
-    sq.finalizeSnpMask(&stats);
+    SlamSnpDetectionStats stats;
+    sq.detectSnpMask(stats);
     
     // With SNP detection disabled, no threshold estimation
     check(stats.mismatchFracUsed == 0.0, "disabled: no threshold computed");
@@ -377,6 +325,26 @@ void test_snp_detect_disabled() {
 // Main
 // ============================================================================
 int main() {
+    SlamQuant left(1, true, .1), right(1, true, .1);
+    const uint64_t high = (uint64_t(1) << 32) + 17;
+    for (unsigned i = 0; i < 160000; ++i) {
+        left.recordSnpObservation(17, i < 80000, i < 80000);
+        (i % 2 ? left : right).recordSnpObservation(high, i < 12000, i < 12000);
+    }
+    left.merge(right);
+    const auto sites = left.getSnpMaskData();
+    check(sites.at(17) == SlamSnpCounts(160000, 80000), "single-worker depth and alternate count above 65535");
+    check(sites.at(high) == SlamSnpCounts(160000, 12000), "merged depth preserves the 0.075 mismatch fraction");
+    SlamSnpDetectionStats merged;
+    const auto mask = left.detectSnpMask(merged);
+    check(merged.saturatedSites == 0, "deep counts below UINT32_MAX are exact");
+    check(mask.contains(17) && !mask.contains(high), "wide positions and exact denominator determine blacklist");
+
+    SlamSnpCounts atLimit(UINT32_MAX - 2, UINT32_MAX - 3);
+    atLimit.add({5, 2});
+    check(atLimit.atLimit() && atLimit.mismatches == UINT32_MAX - 1, "coverage saturates without wrapping");
+    atLimit.add({5, 5});
+    check(atLimit == SlamSnpCounts(UINT32_MAX, UINT32_MAX), "mismatches saturate without wrapping");
     std::cout << "SNP Threshold Auto-Estimation Unit Tests\n";
     std::cout << "=========================================\n";
     

@@ -698,11 +698,11 @@ void Parameters::openReadsFiles()
     }
 
     if (readFilesCommandString=="") {//read from file
-        for (uint ii=0;ii<readFilesIn.size();ii++) {//open readIn files
+        for (uint ii=0;ii<readFilesNames.size();ii++) {//open resolved read files
             readFilesCommandPID[ii]=0;//no command process IDs
             if ( inOut->readIn[ii].is_open() ) inOut->readIn[ii].close();
 
-            string rfName=readFilesPrefixFinal + readFilesIn.at(ii);
+            const string& rfName = readFilesNames.at(ii).at(0);
 
             inOut->readIn[ii].open(rfName.c_str()); //try to open the Sequences file right away, exit if failed
             if (inOut->readIn[ii].fail()) {

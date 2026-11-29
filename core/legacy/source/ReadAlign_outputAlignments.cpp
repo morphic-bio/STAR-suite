@@ -567,6 +567,10 @@ void ReadAlign::outputAlignments() {
             }
         };
         
+        // Control reads supply calibration evidence only. Emitting them here also
+        // sends them into the main sample's BAM/Solo writers before the rewind.
+        if (P.quant.slam.autoTrimDetectionPass || P.quant.slamSnpMask.collecting || P.quant.slam.detectingSnps) return;
+
         // Y-chromosome routing decision: follow emitted-alignment semantics.
         // For mapped reads/pairs, route to Y if any emitted alignment touches Y.
         // For non-BAM failure classes (unmapType 0..3), keep reads in noY.

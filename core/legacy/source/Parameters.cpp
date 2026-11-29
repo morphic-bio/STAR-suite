@@ -524,6 +524,7 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar <int>      (-1, -1, "slamDebugSnpWindow", &quant.slam.debugSnpWindow));
     parArray.push_back(new ParameterInfoScalar <double>   (-1, -1, "slamErrorRate", &quant.slam.errorRate));
     parArray.push_back(new ParameterInfoScalar <double>   (-1, -1, "slamConvRate", &quant.slam.convRate));
+    parArray.push_back(new ParameterInfoScalar <string> (-1, -1, "slamConvRateMode", &quant.slam.convRateMode));
     parArray.push_back(new ParameterInfoScalar <int>      (-1, -1, "slamErrorRateFromBlank", &quant.slam.errorRateFromBlankInt));
     parArray.push_back(new ParameterInfoScalar <int>      (-1, -1, "slamVbOverdisp", &quant.slam.vbOverdispInt));
     parArray.push_back(new ParameterInfoScalar <double>   (-1, -1, "slamVbOverdispPhi", &quant.slam.vbOverdispPhi));
@@ -545,6 +546,7 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "autoTrim", &quant.slam.autoTrimMode));
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "trimScope", &quant.slam.trimScope));
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "trimSource", &quant.slam.trimSource));
+    parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "trimSourceMate2", &quant.slam.trimSourceMate2));
     parArray.push_back(new ParameterInfoScalar <int>      (-1, -1, "autoTrimMaxReads", &quant.slam.autoTrimMaxReads));
     parArray.push_back(new ParameterInfoScalar <int>      (-1, -1, "autoTrimMinReads", &quant.slam.autoTrimMinReads));
     parArray.push_back(new ParameterInfoScalar <int>      (-1, -1, "autoTrimSmoothWindow", &quant.slam.autoTrimSmoothWindow));
@@ -573,6 +575,8 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "slamSnpMaskVcfIn", &quant.slamSnpMask.vcfIn));
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "slamSnpMaskVcfSample", &quant.slamSnpMask.vcfSample));
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "slamSnpMaskVcfMode", &quant.slamSnpMask.vcfMode));
+    parArray.push_back(new ParameterInfoScalar <string> (-1, -1, "slamSnpMaskVcfAlleles", &quant.slamSnpMask.alleles));
+    parArray.push_back(new ParameterInfoScalar <string> (-1, -1, "slamSnpMaskMode", &quant.slamSnpMask.maskMode));
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "slamSnpMaskVcfFilter", &quant.slamSnpMask.vcfFilter));
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "slamSnpMaskBuildFastqs", &quant.slamSnpMask.buildFastqsFofn));
     parArray.push_back(new ParameterInfoScalar <string>   (-1, -1, "slamSnpMaskBuildBam", &quant.slamSnpMask.buildBam));
@@ -2378,6 +2382,14 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
                    << "--slamErrorRate must be in (0,1)\n";
             exitWithError(errOut.str(), std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
         }
+        if (quant.slam.trimSourceMate2 != "-" && (quant.slam.trimSource == "-" || quant.slam.trimSource.empty()))
+            exitWithError("--trimSourceMate2 requires --trimSource R1", std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+        if ((quant.slam.convRateMode != "fixed" && quant.slam.convRateMode != "auto") ||
+            (quant.slamSnpMask.maskMode != "fragment" && quant.slamSnpMask.maskMode != "position") ||
+            (quant.slamSnpMask.alleles != "all" && quant.slamSnpMask.alleles != "conversion")) {
+            exitWithError("Invalid SLAM option: use --slamConvRateMode fixed|auto, --slamSnpMaskMode fragment|position, --slamSnpMaskVcfAlleles all|conversion",
+                          std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+        }
         if (quant.slam.convRate <= 0.0 || quant.slam.convRate >= 1.0) {
             ostringstream errOut;
             errOut << "EXITING because of FATAL PARAMETER ERROR: "
@@ -2733,6 +2745,8 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
         bool hasVcfIn = !quant.slamSnpMask.vcfIn.empty() && quant.slamSnpMask.vcfIn != "-" && quant.slamSnpMask.vcfIn != "None";
         bool hasBuildFastqs = !quant.slamSnpMask.buildFastqsFofn.empty() && quant.slamSnpMask.buildFastqsFofn != "-" && quant.slamSnpMask.buildFastqsFofn != "None";
         
+        if (quant.slamSnpMask.bedOut == "-") quant.slamSnpMask.bedOut.clear();
+        if (quant.slamSnpMask.summaryOut == "-") quant.slamSnpMask.summaryOut.clear();
         if (hasMaskIn && hasVcfIn) {
             inOut->logMain << "WARNING: --slamSnpMaskIn takes precedence over --slamSnpMaskVcfIn. "
                            << "Will load existing mask and skip VCF load.\n";
@@ -2746,11 +2760,11 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
                            << "Will load VCF mask and skip build.\n";
         }
 
-        if (hasVcfIn) {
-            if (quant.slamSnpMask.bedOut.empty()) {
+        if (hasVcfIn && !hasMaskIn) {
+            if (quant.slamSnpMask.buildOnly && quant.slamSnpMask.bedOut.empty()) {
                 ostringstream errOut;
                 errOut << "EXITING because of FATAL PARAMETER ERROR: "
-                       << "--slamSnpMaskVcfIn requires --slamSnpMaskBedOut\n";
+                       << "--slamSnpMaskOnly with VCF input requires --slamSnpMaskBedOut\n";
                 exitWithError(errOut.str(), std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
             }
             string modeLower = quant.slamSnpMask.vcfMode;

@@ -137,9 +137,7 @@ otherwise prefer internal SNP detection for production data.
 
 ### Internal SNP detection (slamSnpDetect 1)
 
-This mode is expected to diverge slightly from the BED-based reference (different
-SNP calling), but still provides strong agreement. This is the recommended
-default when no external SNP set is available.
+The current implementation discovers SNPs in an additional alignment pass over each sample and excludes those positions during quantification. Both reference matches and conversions at these sites are removed from the trial counts. The fixture correlations below describe the historical implementation used for that benchmark.
 
 #### Auto-estimated SNP mismatch threshold
 

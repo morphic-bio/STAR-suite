@@ -25,12 +25,13 @@ struct SlamBufferedRead {
     // Read geometry
     uint32_t readLength0;       // Length of mate 1
     uint32_t readLength1;       // Length of mate 2 (0 if single-end)
-    bool isMinus;               // Strand (for T→C direction)
+    bool isMinus;               // Genomic alignment strand. RNA minus = isMinus != oppositeStrand.
     bool oppositeStrand;        // Opposite to gene strand
     
     // Gene assignments
     std::vector<uint32_t> geneIds;    // Assigned genes
     double weight;                     // Assignment weight
+    bool mixedStrands = false;
     bool isIntronic;                   // Intronic classification
     uint32_t fileIndex = 0;            // Source file index (for trimScope=per-file)
     
@@ -38,7 +39,7 @@ struct SlamBufferedRead {
     std::vector<SlamBufferedPosition> positions;
     
     // SNP detection data (if enabled)
-    std::vector<uint32_t> mismatchGenomicPositions;  // For SNP buffering
+    std::vector<uint64_t> mismatchGenomicPositions;  // For SNP buffering
     uint16_t nT;                // T count (for EM)
     uint16_t k;                 // Conversion count (for EM)
 };

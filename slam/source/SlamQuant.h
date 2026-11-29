@@ -2,6 +2,7 @@
 #define SLAM_QUANT_H
 
 #include "SlamSolver.h"
+#include "SlamSnpCounts.h"
 #include "SlamFit.h"
 #include "SlamVarianceAnalysis.h"
 #include "SlamReadBuffer.h"
@@ -21,6 +22,7 @@ class Transcriptome;
 class SlamCompat;
 
 struct SlamSnpMaskVcfOptions {
+    bool conversionOnly = false;
     std::string sample;     // Sample name (optional; required in GT mode for multi-sample VCF)
     std::string mode;       // "gt" (use genotype) or "any" (ignore genotype)
     std::string filter;     // "pass" (PASS or .) or "all"
@@ -42,6 +44,8 @@ struct SlamSnpMaskVcfStats {
 
 class SlamSnpMask {
 public:
+    bool positionOnly = false;
+    void addPosition(uint64_t pos) { positions_.insert(pos); }
     bool loadBed(const std::string& path, const Genome& genome, std::string* err);
     bool loadBedWithChrMap(const std::string& path,
                            const std::vector<std::string>& chrNames,
@@ -97,16 +101,10 @@ struct SlamDiagnostics {
     uint64_t compatPositionsSkippedTrim = 0;        // Positions skipped due to trim guards
 };
 
-struct SlamSnpBufferStats {
-    uint64_t bufferedReads = 0;
-    uint64_t bufferedMismatches = 0;
-    uint64_t bufferedMismatchesKept = 0;
-    uint64_t bufferEntries = 0;
-    uint64_t bufferBytes = 0;
+struct SlamSnpDetectionStats {
+    uint64_t saturatedSites = 0;
     uint64_t maskEntries = 0;
     uint64_t blacklistEntries = 0;
-    double avgMismatches = 0.0;
-    double avgMismatchesKept = 0.0;
     // SNP threshold estimation stats
     double mismatchFracUsed = 0.0;      // Threshold actually used
     double mismatchFracAuto = 0.0;      // Auto-estimated threshold (0 if not computed)
@@ -180,22 +178,22 @@ public:
 
     void addRead(uint32_t geneId, uint16_t nT, uint16_t tc, double weight);
     void addTransitionBase(SlamMismatchCategory category, uint32_t readPos, bool secondMate,
-                           bool overlap, bool opposite, int genomicBase, int readBase, double weight);
+                           bool overlap, bool opposite, int genomicBase, int readBase, double weight,
+                           bool geneMinus);
     bool snpDetectEnabled() const { return snpDetectEnabled_; }
     // Record an observation for SNP masking. Depending on configuration, "alt" can mean:
     // - conversion mismatch (T->C/A->G) or
     // - any mismatch
+    size_t saturatedSnpSites() const;
     void recordSnpObservation(uint64_t pos, bool anyMismatch, bool convMismatch);
-    void bufferSnpRead(uint32_t geneId, uint16_t nT,
-                       const std::vector<uint32_t>& mismatchPositions, double weight);
-    void finalizeSnpMask(SlamSnpBufferStats* outStats = nullptr);
-    
+    SlamSnpMask detectSnpMask(SlamSnpDetectionStats& stats) const;
+
     // Get raw SNP mask data (for mask build pre-pass)
     // Returns copy of internal snpMask_ map before finalization
-    std::unordered_map<uint64_t, uint32_t> getSnpMaskData() const;
+    SlamSnpPileup getSnpMaskData() const;
     
     // Variance analysis for auto-trim
-    bool recordVarianceRead(); // Returns false if max reads reached
+    bool recordVarianceRead(uint32_t length0 = 0, uint32_t length1 = 0); // Returns false if max reads reached
     void recordVariancePosition(uint32_t mateLocalPos, uint8_t mateIndex,
                                 uint8_t qual, bool isT, bool isTc);
     void recordVariancePosition(uint32_t readPos, uint8_t qual, bool isT, bool isTc);
@@ -222,6 +220,8 @@ public:
     void clearReadBuffer();
     uint64_t readBufferMemoryBytes() const { return readBuffer_ ? readBuffer_->memoryBytes() : 0; }
     
+    static bool collectBufferedVariance(SlamVarianceAnalyzer& analyzer, const SlamBufferedRead& read,
+                                        const SlamSnpMask* mask, int strandness);
     // Replay buffered reads with trim applied
     // Returns number of reads replayed
     uint64_t replayBufferedReads(SlamCompat* compat, const SlamSnpMask* snpMask, int strandness,
@@ -246,6 +246,8 @@ public:
                double errorRate, double convRate,
                bool vbOverdisp, double vbPhi,
                double vbPriorAlpha, double vbPriorBeta) const;
+    void write(const std::vector<std::string>& geneIds, const std::vector<std::string>& geneNames,
+               const std::string& outFile, const SlamFitParameters& parameters) const;
     void writeGrandSlam(const Transcriptome& tr, const std::string& outFile,
                         const std::string& outFileNamePrefix,
                         double errorRate, double convRate,
@@ -266,7 +268,7 @@ public:
     void writeTopMismatches(const Transcriptome& tr, const std::string& refFile,
                            const std::string& mismatchFile, size_t topN) const;
     
-    // Get position transition data for QC (ExonicSense category only)
+    // Get position transition data for QC (gene-oriented exonic observations)
     // Returns map: position -> {tc_cov, tc_mm, ta_cov, ta_mm}
     std::unordered_map<uint32_t, std::tuple<double, double, double, double>> getPositionTransitionData() const;
     void initDebug(const Transcriptome& tr,
@@ -296,6 +298,8 @@ public:
     void setFitWorkers(size_t workers) { fitWorkers_ = workers ? workers : 1; }
     size_t fitPasses() const { return fitPasses_; }
     size_t fitResultBytes() const { return fittedGenes_.capacity() * sizeof(SlamFit); }
+    double selectConversionRate(double error, double fixed, bool automatic, double phi,
+                                std::ostream& log) const;
     const std::vector<SlamGeneStats>& genes() const { return geneStats_; }
     const std::vector<uint8_t>& allowedGenes() const { return allowedGenes_; }
     SlamDiagnostics& diagnostics() { return diag_; }
@@ -314,14 +318,12 @@ private:
     std::array<SlamTransitionStats, kSlamMismatchCategoryCount> transitions_;
     std::array<SlamTransitionStats, kSlamMismatchCategoryCount> transitionsFirst_;
     std::array<SlamTransitionStats, kSlamMismatchCategoryCount> transitionsSecond_;
+    std::vector<std::array<double, 3>> rnaTransitions_; // Trials, T>C and T>A by cycle
     std::array<std::vector<SlamPositionStats>, kSlamMismatchCategoryCount> positionTransitions_;
     bool snpDetectEnabled_ = false;
-    bool snpFinalized_ = false;
     bool snpObsAnyMismatch_ = false; // if true, count any mismatch as alt; otherwise count conversions only
     double snpMismatchFrac_ = -1.0;  // <=0 means auto-estimate
-    std::unordered_map<uint64_t, uint32_t> snpMask_;
-    std::vector<uint32_t> snpReadBuffer_;
-    std::vector<double> snpReadWeights_;
+    SlamSnpPileup snpMask_;
     std::vector<uint8_t> allowedGenes_;
     bool debugEnabled_ = false;
     size_t debugMaxReads_ = 0;
