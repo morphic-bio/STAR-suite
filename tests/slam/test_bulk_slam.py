@@ -3,6 +3,7 @@ import argparse
 import csv
 import gzip
 import random
+import re
 import subprocess
 from pathlib import Path
 
@@ -69,6 +70,73 @@ def check_deep_pileup(star, root, genome):
     print("PASS deep binomial, EM and two-pass masking at 140,000 observations")
 
 
+def check_per_file_by_sjout(star, root, genome):
+    # Each lane is below the support threshold. Together the reads support one
+    # junction. Each has a second, contiguous exonic alignment with weight 1/2.
+    paths = [root/f"junction-lane-{i}.fq" for i in range(2)]
+    held = []
+    for lane, path in enumerate(paths):
+        records = []
+        for j in range(8):
+            left = 46 + lane*4 + j
+            seq = genome[1111-left:1111] + genome[1191:1191+100-left]
+            assert seq[left+4] == "T"
+            if j < 5:
+                seq = seq[:left+4] + "C" + seq[left+5:]
+            records.append((f"junction{lane}_{j}", seq))
+            held.append((lane, left))
+        # Unspliced calibrators have a clean profile in lane 0 and a 5' artifact in lane 1.
+        for j in range(300):
+            start = 6500 + j % 250
+            seq = genome[start:start+100]
+            if lane and j % 3:
+                seq = seq[:9].replace("T", "C") + seq[9:]
+            records.append((f"cal{lane}_{j}", seq))
+        records.append((f"unmapped{lane}", "N"*100))
+        fastq(path, records)
+
+    options = [star, "--genomeDir", root/"index", "--runThreadN", 2, "--slamQuantMode", 1,
+               "--readFilesIn", ",".join(map(str, paths)), "--outSAMtype", "SAM", "--readFilesCommand", "cat",
+               "--outReadsUnmapped", "Fastx", "--outFilterType", "BySJout", "--outSJfilterReads", "All",
+               "--outSJfilterCountUniqueMin", 12, 12, 12, 12, "--outSJfilterCountTotalMin", 12, 12, 12, 12]
+    def check_junction(directory):
+        junctions = (directory/"SJ.out.tab").read_text().splitlines()
+        assert any(row.split("\t")[1:8] == ["1112", "1191", "1", "1", "0", "0", "16"] for row in junctions)
+        sam = (directory/"Aligned.out.sam").read_text().splitlines()
+        assert sum(row.startswith("junction") for row in sam) == 32
+        with (directory/"Unmapped.out.mate1").open() as um:
+            names = sorted(line.split()[0] for line in um if line.startswith("@"))
+        assert names == ["@unmapped0", "@unmapped1"], (directory, names)
+        assert re.search(r"Number of input reads \|\s+618\b", (directory/"Log.final.out").read_text())
+
+    for detect in (False, True):
+        expected = None
+        for scope in ("first", "per-file"):
+            directory = root/f"junction-{scope}-{int(detect)}"
+            run(directory, [*options, "--trimScope", scope, "--slamSnpDetect", int(detect), "--slamSnpDetectFrac", .3])
+            check_junction(directory)
+            observed = counts(directory)
+            if expected is None:
+                expected = observed
+            assert observed == expected, (directory, observed, expected)
+            assert observed["sj_copy"] == (8, 0 if detect else 5, 167 if detect else 175)
+
+    directory = root/"junction-lane-trims"
+    run(directory, [*options, "--trimScope", "per-file", "--autoTrim", "variance",
+                    "--autoTrimMinReads", 10])
+    check_junction(directory)
+    trims = [(int(left), int(right)) for left, right in
+             re.findall(r"mapping phase for file \d+ with trim5p_m1=(\d+) trim3p_m1=(\d+)",
+                        (directory/"Log.out").read_text())]
+    assert len(trims) == 2 and trims[0][0] == 0 and trims[1][0] > 0, trims
+    trials = 0
+    for lane, left in held:
+        ref = genome[1111-left:1111] + genome[1191:1191+100-left]
+        start, end = trims[lane]
+        trials += ref[start:100-end].count("T") / 2
+    assert counts(directory)["sj_copy"] == (8, 5, trials), (trims, trials, counts(directory))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("star", type=Path)
@@ -89,6 +157,8 @@ def main():
         bases[pos] = "T"
     bases[6100:6102] = "GT"
     bases[6298:6300] = "AG"
+    # An exonic copy of this novel splice lets one held alignment contribute to a gene.
+    bases[7200:7350] = bases[1036:1111] + bases[1191:1266]
     genome = "".join(bases)
     (root/"ref.fa").write_text(">chrToy\n"+genome+"\n")
     genes, reads, truth, sites = [], [], {}, {}
@@ -112,7 +182,7 @@ def main():
                            f'transcript_id "t{g}"; gene_name "{g}"; gene_type "protein_coding";\n'
                            for s,d,g in genes))
     with gtf.open("a") as annotations:
-        for start,end,gene in [(6000,6100,"splice"),(6300,6400,"splice"),(6500,6900,"indel")]:
+        for start,end,gene in [(6000,6100,"splice"),(6300,6400,"splice"),(6500,6900,"indel"),(7100,7450,"sj_copy")]:
             annotations.write(f'chrToy\ttest\texon\t{start+1}\t{end}\t.\t+\t.\tgene_id "{gene}"; '
                               f'transcript_id "t{gene}"; gene_name "{gene}"; gene_type "protein_coding";\n')
     run(root/"generate", [star,"--runMode","genomeGenerate","--genomeDir",index,"--genomeFastaFiles",
@@ -387,6 +457,7 @@ def main():
         with path.open() as f:
             row = next(row for row in csv.DictReader(f,delimiter="\t") if row["Gene"] == "plus_sense")
         assert (float(row["Coverage"]),float(row["Conversions"])) == (264 if name=="reads" else 276,0)
+    check_per_file_by_sjout(star, root, genome)
     if args.deep:
         check_deep_pileup(star,root,genome)
     print("PASS bulk strands, paired overlaps, two-pass SNP masks, controls, trim windows and sample-specific rates")
