@@ -1230,6 +1230,22 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             // Run alignment to collect observations
             P.inOut->logMain << timeMonthDayTime() << " ..... aligning reads for mask build\n" << flush;
             RAchunkMask->processChunks();
+            if (P.outFilterBySJoutStage == 1) {
+                // Control reads held by the junction filter belong in the pileup too.
+                // The pre-pass has one chunk; outputSJ scans one chunk per thread.
+                const int sampleThreads = P.runThreadN;
+                P.runThreadN = 1;
+                outputSJ(&RAchunkMask, P);
+                P.runThreadN = sampleThreads;
+                P.readFilesIndex = -1;
+                P.outFilterBySJoutStage = 2;
+                RAchunkMask->processChunks();
+                delete[] P.sjNovelStart;
+                delete[] P.sjNovelEnd;
+                P.sjNovelStart = P.sjNovelEnd = nullptr;
+                P.sjNovelN = 0;
+                P.outFilterBySJoutStage = 1;
+            }
             
             // Extract data from SlamQuant and run EM/filtering
             if (!RAchunkMask->slamQuant)

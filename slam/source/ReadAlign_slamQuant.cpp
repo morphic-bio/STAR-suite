@@ -151,7 +151,28 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
         if (strand != 1 && strand != 2) continue;  // No annotated RNA direction.
         const bool opposite = (strand - 1 != trOut.Str);
         if ((P.quant.slam.strandness == 1 && opposite) ||
-            (P.quant.slam.strandness == 2 && !opposite)) continue;
+            (P.quant.slam.strandness == 2 && !opposite)) {
+            // The strand filter acts per gene, so the debug tables record it per gene.
+            if (debugEnabled && slamQuant->debugGeneEnabled(id)) {
+                slamQuant->debugCountDrop(id, SlamDebugDropReason::Strandness);
+            }
+            if (debugEnabled && (debugReadMatch || slamQuant->debugGeneEnabled(id))) {
+                std::string name(readName ? readName : "");
+                name = name.substr(0, name.find_first_of(" \t"));
+                if (!name.empty() && name[0] == '@') name.erase(0, 1);
+                SlamDebugReadRecord rec;
+                rec.readName = name;
+                rec.readLoc = buildReadLoc(trOut, genOut);
+                rec.geneId = id;
+                rec.intronic = isIntronic;
+                rec.oppositeStrand = opposite;
+                rec.weight = weight;
+                rec.readLength = static_cast<uint32_t>(readLength[0] + readLength[1]);
+                rec.status = SlamDebugDropReason::Strandness;
+                slamQuant->debugLogRead(rec);
+            }
+            continue;
+        }
         groups[strand - 1].insert(id);
     }
     if (groups[0].empty() && groups[1].empty()) {

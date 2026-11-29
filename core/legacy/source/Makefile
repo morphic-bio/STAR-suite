@@ -505,9 +505,9 @@ test_SoloReadInfoBaseline: Depend.list parametersDefault.xxd $(OBJECTS_NO_MAIN)
 	../test/solo_readinfo_baseline
 
 .PHONY: test test-slam-bulk
-test-slam-bulk: STAR
+test-slam-bulk: STAR$(SFX)
 	$(MAKE) -C $(SLAM_DIR)/tools/slam_requant
-	bash $(ROOT_DIR)/tests/run_slam_bulk_regression.sh
+	STAR_BIN="$${STAR_BIN:-$(CURDIR)/STAR$(SFX)}" bash $(ROOT_DIR)/tests/run_slam_bulk_regression.sh
 
 test: test-slam-bulk test_packed_readinfo test_FlexProbeRegion test_FlexDecisionSidecar test_FlexProbeHalfIndex test_ProbeListIndex test_SoloHDMoleculeWriter test_SpatialFeatureSidecar test_SpatialR1FastqTap test_SpatialR1DecoderHotpaths test_SpatialGex test_SpatialGexSpill test_SpatialGexDownstreamSpool test_MultiGeneUmiCr test_CrMultimapRescuePolicy test_complex_barcode_whitelist_lookup test_PipSeq test_SplitSeq
 

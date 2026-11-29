@@ -225,6 +225,11 @@ int main(int argc, char** argv) {
 
     double errorRate = (args.errorRate >= 0.0) ? args.errorRate : meta.errorRate;
     double convRate = (args.convRate >= 0.0) ? args.convRate : meta.convRate;
+    if (!args.autoRate && convRate <= 0.0) {
+        std::cerr << "The dump stores no conversion rate (" << meta.convRate << "): the run that wrote it used "
+                     "--slamConvRateMode auto and could not estimate one. Fitted fields will be NA. "
+                     "Pass --convRate <rate> for a fixed rate or --convRate auto to estimate it from the replay.\n";
+    }
     if (errorRate <= 0.0) errorRate = 0.001;
 
     SlamSnpMask mask;
