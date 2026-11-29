@@ -33,7 +33,7 @@ public:
     // (also counted in exact or corrected), ambiguous tier
     std::array<uint64_t, 8> pipStats{};
     //int64  cbI;
-    int32 cbMatch;//-1: no match, 0: exact, 1: 1 match with 1MM, >1: # of matches with 1MM
+    int32 cbMatch = -1;//-1: no match, 0: exact, 1: 1 match with 1MM, >1: # of matches with 1MM
     int32 umiCheck;//umi check status
     string cbMatchString;//CB matches and qualities
     vector<uint64> cbMatchInd;//matches
@@ -47,7 +47,7 @@ public:
     // UR tag (raw UMI) for clique correction
     string urSeq;        // Raw UMI string from UR:Z tag
     uint32_t urPacked;   // Packed UR (24 bits)
-    bool urValid;        // True if UR tag was present and valid
+    bool urValid = false;        // True if UR tag was present and valid
 
     // Sample/tag detection token (5-bit, 0xFF = not detected)
     uint8_t detectedSampleToken; // Set by ReadAlign::outputAlignments before record()
