@@ -33,7 +33,7 @@ bool isFastqPath(const string& value) {
 }
 }
 
-void Parameters::readFilesInit() 
+void Parameters::readFilesInit(bool useResolvedInputs)
 {//initialize read files - but do not open yet
 
     if (readFilesType.at(0) == "Fastx") {
@@ -84,7 +84,9 @@ void Parameters::readFilesInit()
 
     readFilesPrefixFinal=(readFilesPrefix=="-" ? "" : readFilesPrefix);
     
-    if (readFilesManifest[0]=="-") {//no manifest, file names in readFilesIn
+    if (useResolvedInputs) {
+        readFilesN = readFilesNames.at(0).size();
+    } else if (readFilesManifest[0]=="-") {//no manifest, file names in readFilesIn
         readFilesNames.resize(readFilesIn.size());
         
         for (uint32 imate=0; imate<readFilesNames.size(); imate++) {

@@ -25,6 +25,8 @@ struct Args {
     std::string dumpOut;
     std::string dumpWeightsOut;
     std::string cbOutFile;
+    bool autoRate = false;
+    std::string maskMode = "fragment";
     std::string cbFormat = "star";
     std::array<int, 2> trim5pMate{{0, 0}};
     std::array<int, 2> trim3pMate{{0, 0}};
@@ -53,6 +55,7 @@ static bool parseArgs(int argc, char** argv, Args* args) {
         if (a == "--dump") args->dumpPath = next("--dump");
         else if (a == "--out") args->outPrefix = next("--out");
         else if (a == "--slamSnpMaskIn") args->maskPath = next("--slamSnpMaskIn");
+        else if (a == "--slamSnpMaskMode") args->maskMode = next("--slamSnpMaskMode");
         else if (a == "--trim5p") {
             int v = std::stoi(next("--trim5p"));
             args->trim5pMate[0] = v;
@@ -77,7 +80,11 @@ static bool parseArgs(int argc, char** argv, Args* args) {
         else if (a == "--slamCbFormat") args->cbFormat = next("--slamCbFormat");
         else if (a == "--threads") args->fitThreads = std::stoi(next("--threads"));
         else if (a == "--errorRate") args->errorRate = std::stod(next("--errorRate"));
-        else if (a == "--convRate") args->convRate = std::stod(next("--convRate"));
+        else if (a == "--convRate") {
+            const auto value = next("--convRate");
+            args->autoRate = value == "auto";
+            if (!args->autoRate) args->convRate = std::stod(value);
+        }
         else if (a == "--autoTrimDetectionReads") args->autoTrimMaxReads = static_cast<uint32_t>(std::stoul(next("--autoTrimDetectionReads")));
         else if (a == "--autoTrimMinReads") args->autoTrimMinReads = static_cast<uint32_t>(std::stoul(next("--autoTrimMinReads")));
         else if (a == "--autoTrimSmoothWindow") args->autoTrimSmoothWindow = static_cast<uint32_t>(std::stoul(next("--autoTrimSmoothWindow")));
@@ -97,6 +104,10 @@ static bool parseArgs(int argc, char** argv, Args* args) {
                      "[--dumpOut <path>] [--dumpWeightsOut <path>] "
                      "[--slamCbOut 0|1] [--slamCbOutFile <path>] [--slamCbFormat star|ezbakr] "
                      "[--slamMinCallableLength N] [--threads N]\n";
+        return false;
+    }
+    if (args->maskMode != "fragment" && args->maskMode != "position") {
+        std::cerr << "Invalid --slamSnpMaskMode '" << args->maskMode << "'. Expected fragment or position.\n";
         return false;
     }
     if (args->fitThreads <= 0) { std::cerr << "--threads must be positive\n"; return false; }
@@ -154,41 +165,12 @@ struct WeightKeyEq {
     }
 };
 
-static void writeSlamOut(const std::string& outFile,
-                         const std::vector<std::string>& geneIds,
-                         const std::vector<std::string>& geneNames,
-                         const SlamQuant& quant,
-                         double errorRate,
-                         double convRate) {
-    std::ofstream out(outFile.c_str());
-    if (!out.good()) return;
-    out << "Gene\tSymbol\tReadCount\tConversions\tCoverage\tNTR\tMAP\tSigma\tLogLikelihood\n";
-    const SlamFitParameters parameters{errorRate, convRate, 50, 1, 1, false};
-    const auto& genes = quant.genes();
-    const auto& fits = quant.fits(parameters);
-    for (size_t i = 0; i < genes.size(); ++i) {
-        const SlamGeneStats& stats = genes[i];
-        if (stats.readCount <= 0.0) continue;
-        const auto& res = fits[i];
-        const std::string& gid = (i < geneIds.size()) ? geneIds[i] : std::string("GENE_") + std::to_string(i);
-        const std::string& gname = (i < geneNames.size() && !geneNames[i].empty()) ? geneNames[i] : gid;
-        out << gid << "\t" << gname << "\t"
-            << stats.readCount << "\t"
-            << stats.conversions << "\t"
-            << stats.coverage << "\t"
-            << res.map << "\t"
-            << res.map << "\t"
-            << res.sigma << "\t"
-            << res.likelihood << "\n";
-    }
-}
-
 static SlamVarianceTrimResult computeTrimForReads(const std::vector<SlamBufferedRead>& reads,
                                                   uint32_t maxReads,
                                                   uint32_t minReads,
                                                   uint32_t smoothWindow,
                                                   uint32_t minSegLen,
-                                                  uint32_t maxTrim) {
+                                                  uint32_t maxTrim, const SlamSnpMask* mask, int strandness) {
     uint32_t mateLen0_max = 0;
     uint32_t mateLen1_max = 0;
     for (const auto& r : reads) {
@@ -205,30 +187,7 @@ static SlamVarianceTrimResult computeTrimForReads(const std::vector<SlamBuffered
     analyzer.setSeparateMateHistograms(sep);
 
     for (const auto& r : reads) {
-        if (!analyzer.recordRead()) break;
-        const uint32_t split = r.readLength0;
-        for (const auto& p : r.positions) {
-            bool isT = false;
-            bool isTc = false;
-            if (!r.isMinus) {
-                isT = (p.refBase == 3);
-                isTc = (p.refBase == 3 && p.readBase == 1);
-            } else {
-                isT = (p.refBase == 0);
-                isTc = (p.refBase == 0 && p.readBase == 2);
-            }
-            if (sep) {
-                const uint32_t mateIndex = p.secondMate ? 1u : 0u;
-                uint32_t mateLocalPos = p.readPos;
-                if (mateIndex != 0u) {
-                    mateLocalPos = (p.readPos >= split) ? (p.readPos - split) : 0u;
-                }
-                analyzer.recordPositionMate(mateLocalPos, static_cast<uint8_t>(mateIndex),
-                                            p.qual, isT, isTc);
-            } else {
-                analyzer.recordPosition(p.readPos, p.qual, isT, isTc);
-            }
-        }
+        if (!SlamQuant::collectBufferedVariance(analyzer, r, mask, strandness)) break;
     }
     return analyzer.computeTrimUnified(concatLen, mateLen0_max, mateLen1_max, sep);
 }
@@ -246,6 +205,9 @@ int main(int argc, char** argv) {
         std::cerr << "Failed to read dump: " << err << "\n";
         return 1;
     }
+    if (meta.version < 3)
+        std::cerr << "Older SLAM dump: opposite-strand gene overlaps cannot be disambiguated. "
+                     "Regenerate the dump for strand-correct overlapping genes.\n";
     if (meta.geneIds.empty()) {
         std::cerr << "Dump contains no genes\n";
         return 1;
@@ -266,6 +228,7 @@ int main(int argc, char** argv) {
     if (errorRate <= 0.0) errorRate = 0.001;
 
     SlamSnpMask mask;
+    mask.positionOnly = args.maskMode == "position";
     SlamSnpMask* maskPtr = nullptr;
     if (!args.maskPath.empty()) {
         if (!mask.loadBedWithChrMap(args.maskPath, meta.chrNames, meta.chrStart, &err)) {
@@ -350,7 +313,7 @@ int main(int argc, char** argv) {
                                                            args.autoTrimMinReads,
                                                            args.autoTrimSmoothWindow,
                                                            args.autoTrimSegMinLen,
-                                                           args.autoTrimMaxTrim);
+                                                           args.autoTrimMaxTrim, maskPtr, strandnessToInt(args.strandness));
                 if (!perFileTrim[kv.first].success) {
                     std::cerr << "ERROR: --autoTrim variance requested but insufficient stdev data to compute trims "
                               << "for file_index=" << kv.first
@@ -365,7 +328,7 @@ int main(int argc, char** argv) {
                                              args.autoTrimMinReads,
                                              args.autoTrimSmoothWindow,
                                              args.autoTrimSegMinLen,
-                                             args.autoTrimMaxTrim);
+                                             args.autoTrimMaxTrim, maskPtr, strandnessToInt(args.strandness));
             if (!globalTrim.success) {
                 std::cerr << "ERROR: --autoTrim variance requested but insufficient stdev data to compute trims "
                           << "(reads_analyzed=" << globalTrim.readsAnalyzed
@@ -431,7 +394,9 @@ int main(int argc, char** argv) {
     }
 
     std::string outBase = args.outPrefix;
-    writeSlamOut(outBase + "SlamQuant.out", meta.geneIds, meta.geneNames, merged, errorRate, convRate);
+    convRate = merged.selectConversionRate(errorRate, convRate, args.autoRate, meta.phi, std::cerr);
+    merged.write(meta.geneIds, meta.geneNames, outBase + "SlamQuant.out",
+                 {errorRate, convRate, meta.phi, meta.priorAlpha, meta.priorBeta, meta.phi > 0});
     if (args.cbOut != 0) {
         std::string cbPath = (args.cbOutFile.empty() || args.cbOutFile == "-")
                              ? (outBase + "SlamQuant.cB.tsv")

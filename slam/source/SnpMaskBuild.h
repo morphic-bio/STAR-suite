@@ -58,15 +58,8 @@ private:
     Parameters& P_;
     const Genome& genome_;
     
-    // Per-position counts: genomic position -> (coverage, mismatches)
-    // Packed as uint32_t: (coverage << 16) | mismatches
-    // Cap coverage/mismatches at 65535
-    // This will be populated from SlamQuant's snpMask_ after alignment
-    std::unordered_map<uint64_t, uint32_t> positionCounts_;
-    
-    // Track which positions have been touched (for candidate filtering)
-    std::unordered_set<uint64_t> touchedPositions_;
-    
+    SlamSnpPileup positionCounts_;
+
     // Temporary SlamQuant instance for collecting observations during alignment
     std::unique_ptr<SlamQuant> tempSlamQuant_;
     
@@ -89,9 +82,6 @@ private:
     
     // Helper: build lookup table for given p_err
     void buildBinomialLookup(double p_err);
-    
-    // Helper: record observation at a position
-    void recordObservation(uint64_t pos, bool isMismatch);
     
     // Helper: build histogram from position counts
     SnpHistogram buildHistogram() const;

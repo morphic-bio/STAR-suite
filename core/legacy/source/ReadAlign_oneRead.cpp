@@ -552,6 +552,10 @@ int ReadAlign::oneReadLoaded(const int readStatus0) {
     };
 
     //max number of mismatches allowed for this read
+    if (P.quant.slam.yes) {
+        for (uint mate = 0; mate < P.readNmates; ++mate)
+            maxMateLength[mate] = std::max(maxMateLength[mate], static_cast<uint32_t>(readLength[mate]));
+    }
     outFilterMismatchNmaxTotal=min(P.outFilterMismatchNmax, (uint) (P.outFilterMismatchNoverReadLmax*(readLength[0]+readLength[1])));
 
     //map the read
@@ -692,6 +696,10 @@ int ReadAlign::oneReadFromPacket(EnrichedPacket &pkt) {
         Read1[2][Lread - ii - 1] = Read1[1][ii];
     }
 
+    if (P.quant.slam.yes) {
+        for (uint mate = 0; mate < P.readNmates; ++mate)
+            maxMateLength[mate] = std::max(maxMateLength[mate], static_cast<uint32_t>(readLength[mate]));
+    }
     outFilterMismatchNmaxTotal = min(P.outFilterMismatchNmax,
         (uint)(P.outFilterMismatchNoverReadLmax * (readLength[0] + readLength[1])));
 

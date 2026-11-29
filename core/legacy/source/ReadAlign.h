@@ -91,6 +91,7 @@ class ReadAlign {
         // Chunk statistics can reset after an empty chunk. Keep lifetime input state
         // separately so QC never inspects lengths on a worker that loaded no read.
         bool hasProcessedRead = false;
+        uint32_t maxMateLength[2] = {};
         string readBarcodeSeq, readBarcodeQual; //Solo barcode sequence
         
         intScore maxScoreMate[MAX_N_MATES];
@@ -189,6 +190,12 @@ class ReadAlign {
 	//input,output
         char** outBAMoneAlign;
         uint* outBAMoneAlignNbytes;
+        uint alignmentMapQ(uint64 count) const {
+            if (count >= 5) return 0;
+            if (count >= 3) return 1;
+            if (count == 2) return 3;
+            return crMultiMapRescued_ && count == 1 ? 255 : P.outSAMmapqUnique;
+        }
         int alignBAM(Transcript const &trOut, uint nTrOut, uint iTrOut, uint trChrStart, uint mateChr, uint mateStart, char mateStrand, int unmapType, bool *mateMap, vector<int> outSAMattrOrder, char** outBAMarray, uint* outBAMarrayN);
 
     private:
@@ -345,6 +352,8 @@ class ReadAlign {
         void writeFastxRecord(uint imate, bool isY);  // Write FASTQ/FASTA record to Y or noY stream
         void spliceGraphWriteSAM();
         void alignedAnnotation();
+        bool slamCollectGeneStrand(const Transcript&, const std::set<uint32_t>&, double,
+                                   bool isIntronic, bool isMinus, bool mixed, bool firstGroup);
         bool slamCollect(const Transcript& trOut, const std::set<uint32_t>& geneIds, double weight, bool isIntronic);
         void writeSAM(uint64 nTrOutSAM, Transcript **trOutSAM, Transcript *trBestSAM);
         void recordSJ(uint64 nTrO, Transcript **trO, OutSJ *cSJ);

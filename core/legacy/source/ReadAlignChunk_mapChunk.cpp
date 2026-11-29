@@ -218,7 +218,7 @@ void ReadAlignChunk::mapChunk() {//map one chunk. Input reads stream has to be s
     };
 
     // Detection passes are intentionally side-effect-free for run-level stats.
-    if (!P.quant.slam.autoTrimDetectionPass && !P.quant.transcriptVB.inDetectionMode) {
+    if (!P.quant.slam.autoTrimDetectionPass && !P.quant.slam.detectingSnps && !P.quant.transcriptVB.inDetectionMode) {
         //add stats, write progress if needed
         if (P.runThreadN>1) pthread_mutex_lock(&g_threadChunks.mutexStats);
         g_statsAll.addStats(RA->statsRA);

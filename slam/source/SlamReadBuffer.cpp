@@ -27,7 +27,7 @@ uint64_t SlamReadBuffer::memoryBytes() const {
         total += read.readName.capacity();
         total += read.geneIds.capacity() * sizeof(uint32_t);
         total += read.positions.capacity() * sizeof(SlamBufferedPosition);
-        total += read.mismatchGenomicPositions.capacity() * sizeof(uint32_t);
+        total += read.mismatchGenomicPositions.capacity() * sizeof(uint64_t);
     }
     
     return total;

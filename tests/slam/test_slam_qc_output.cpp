@@ -61,8 +61,8 @@ int main() {
     slam.recordVariancePosition(4, 0, 31, true, true);
     slam.recordVariancePosition(6, 1, 29, true, false);
 
-    slam.addTransitionBase(SlamMismatchCategory::ExonicSense, 0, false, false, false, 3, 1, 1.0);
-    slam.addTransitionBase(SlamMismatchCategory::ExonicSense, 0, false, false, false, 0, 2, 1.0);
+    slam.addTransitionBase(SlamMismatchCategory::Exonic, 0, false, false, false, 3, 1, 1.0, false);
+    slam.addTransitionBase(SlamMismatchCategory::Exonic, 0, false, false, false, 0, 2, 1.0, true);
 
     bool ok = writeSlamQcComprehensiveJson(slam, compPath, 2, 3, 7, 11, nullptr, nullptr, nullptr,
                                            10, 10);

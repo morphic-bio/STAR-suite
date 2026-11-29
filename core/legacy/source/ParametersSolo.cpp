@@ -1038,6 +1038,7 @@ void ParametersSolo::initialize(Parameters *pPin)
     
     if (typeStr=="None") {
         type = SoloTypes::None;
+        if (pP->quant.slam.yes) strand = pP->quant.slam.strandness - 1;
         yes = false;
         samAttrYes = false;     
         return;        

@@ -1253,7 +1253,7 @@ slamSnpBed                            -
     string: BED file of SNP positions to prefilter reads (optional)
 
 slamSnpDetect                         0
-    int: 0/1 - enable internal SNP detection and masking (ignored if slamSnpBed is set)
+    int: 0/1 - scan each sample for SNPs, then reread it for exact positional masking (ignored if slamSnpBed is set)
 
 slamSnpDetectFrac                    -1.0
     double: mismatch fraction threshold for SNP detection
@@ -1294,6 +1294,9 @@ slamDebugSnpWindow                    2
 slamErrorRate                         0.001
     double: Background error rate for SLAM EM solver
 
+slamConvRateMode                      fixed
+    string: fixed uses slamConvRate. auto estimates the labeled component rate per sample.
+
 slamConvRate                          0.05
     double: Conversion rate for labeled reads in SLAM EM solver
 
@@ -1328,16 +1331,16 @@ slamBatchMode                         0
          Recommended with --outFileNamePrefixAuto 1 for per-sample output routing.
 
 slamVbOverdisp                       0
-    int: 0/1 - Use VB over-dispersed (beta-binomial) solver instead of binomial EM
+    int: 0/1 - Fit overdispersed beta-binomial mixture components
 
 slamVbOverdispPhi                    50
     double: Over-dispersion parameter (larger -> binomial-like)
 
 slamVbOverdispPriorAlpha              1.0
-    double: Prior alpha for VB solver (Beta prior on NTR)
+    double: Beta prior alpha for the overdispersed NTR fit
 
 slamVbOverdispPriorBeta               1.0
-    double: Prior beta for VB solver (Beta prior on NTR)
+    double: Beta prior beta for the overdispersed NTR fit
 
 slamOutFile                           -
     string: Output file for SlamQuant (default: <prefix>SlamQuant.out)
@@ -1407,6 +1410,9 @@ trimScope                            first
     Note: "per-file" mode requires FILE markers in the read stream, which are automatically
     generated when using comma-separated --readFilesIn (e.g., file1.fq,file2.fq,file3.fq)
     or when using --readFilesCommand with multiple files.
+
+trimSourceMate2                      -
+    string: Mate 2 FASTQ for an external paired trim control. Supply together with --trimSource.
 
 trimSource                           -
     string: Path to a specific file for computing shared auto-trim values.
@@ -1492,13 +1498,18 @@ slamSnpMaskIn                        -
 
 slamSnpMaskVcfIn                     -
     string: Path to VCF/gVCF file (bgzip-compressed, tabix-indexed) containing SNPs.
-            If set, STAR will load SNPs from the VCF and write a BED mask.
-            Takes precedence over --slamSnpMaskBuildFastqs.
-            Requires --slamSnpMaskBedOut.
+            STAR uses eligible SNP sites directly. Set --slamSnpMaskBedOut to also export BED.
+            Takes precedence over --slamSnpMaskBuildFastqs. Mask-only mode requires a BED output.
 
 slamSnpMaskVcfSample                 -
     string: Sample name to use for genotype filtering when --slamSnpMaskVcfMode gt.
             If empty and VCF has exactly one sample, that sample is used.
+
+slamSnpMaskMode                      fragment
+    string: fragment drops overlapping fragments. position excludes masked bases.
+
+slamSnpMaskVcfAlleles                all
+    string: all or conversion (genomic T>C and A>G).
 
 slamSnpMaskVcfMode                   gt
     string: VCF SNP selection mode.

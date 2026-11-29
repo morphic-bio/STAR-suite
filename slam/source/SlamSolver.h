@@ -40,8 +40,6 @@ private:
     double p_error_rate_;
     double p_conversion_rate_;
 
-    double calc_log_likelihood(const MismatchHistogram& data, double pi) const;
-    double log_binom_pmf(uint16_t n, uint16_t tc, double p) const;
 };
 
 #endif

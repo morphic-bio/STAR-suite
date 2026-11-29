@@ -56,7 +56,8 @@ bool writeDumpReadRecord(std::ofstream& out, const SlamBufferedRead& r) {
     out.write(reinterpret_cast<const char*>(&r.readLength1), sizeof(r.readLength1));
     out.write(reinterpret_cast<const char*>(&r.isMinus), sizeof(r.isMinus));
     out.write(reinterpret_cast<const char*>(&r.oppositeStrand), sizeof(r.oppositeStrand));
-    out.write(reinterpret_cast<const char*>(&r.isIntronic), sizeof(r.isIntronic));
+    const uint8_t flags = unsigned(r.isIntronic) | (unsigned(r.mixedStrands) << 1);
+    out.write(reinterpret_cast<const char*>(&flags), sizeof(flags));
     out.write(reinterpret_cast<const char*>(&r.fileIndex), sizeof(r.fileIndex));
     out.write(reinterpret_cast<const char*>(&r.weight), sizeof(r.weight));
 
@@ -100,6 +101,14 @@ bool readDumpHeader(std::ifstream& in, SlamDumpMetadata* meta, std::streampos* r
         !in.read(reinterpret_cast<char*>(&meta->errorRate), sizeof(meta->errorRate)) ||
         !in.read(reinterpret_cast<char*>(&meta->convRate), sizeof(meta->convRate))) {
         if (err) *err = "Failed to read dump header";
+        return false;
+    }
+    meta->phi = 0;
+    meta->priorAlpha = meta->priorBeta = 1;
+    if (version >= 3 && (!in.read(reinterpret_cast<char*>(&meta->phi), sizeof(double)) ||
+        !in.read(reinterpret_cast<char*>(&meta->priorAlpha), sizeof(double)) ||
+        !in.read(reinterpret_cast<char*>(&meta->priorBeta), sizeof(double)))) {
+        if (err) *err = "Incomplete SLAM model metadata";
         return false;
     }
     meta->version = version;
@@ -164,17 +173,20 @@ bool readDumpRead(std::ifstream& in, SlamBufferedRead* r, bool includePositions,
         return false;
     }
     r->positions.clear();
+    uint8_t flags = 0;
     if (!readString(in, &r->readName, err)) return false;
     if (!in.read(reinterpret_cast<char*>(&r->readLength0), sizeof(r->readLength0)) ||
         !in.read(reinterpret_cast<char*>(&r->readLength1), sizeof(r->readLength1)) ||
         !in.read(reinterpret_cast<char*>(&r->isMinus), sizeof(r->isMinus)) ||
         !in.read(reinterpret_cast<char*>(&r->oppositeStrand), sizeof(r->oppositeStrand)) ||
-        !in.read(reinterpret_cast<char*>(&r->isIntronic), sizeof(r->isIntronic)) ||
+        !in.read(reinterpret_cast<char*>(&flags), sizeof(flags)) ||
         !in.read(reinterpret_cast<char*>(&r->fileIndex), sizeof(r->fileIndex)) ||
         !in.read(reinterpret_cast<char*>(&r->weight), sizeof(r->weight))) {
         if (err) *err = "Failed to read read header";
         return false;
     }
+    r->isIntronic = flags & 1;
+    r->mixedStrands = flags & 2;
     uint32_t geneCount = 0;
     if (!in.read(reinterpret_cast<char*>(&geneCount), sizeof(geneCount))) {
         if (err) *err = "Failed to read geneCount";
@@ -374,6 +386,11 @@ bool writeSlamDump(const std::string& path,
     out.write(reinterpret_cast<const char*>(&nReads), sizeof(nReads));
     out.write(reinterpret_cast<const char*>(&meta.errorRate), sizeof(meta.errorRate));
     out.write(reinterpret_cast<const char*>(&meta.convRate), sizeof(meta.convRate));
+    if (version >= 3) {
+        out.write(reinterpret_cast<const char*>(&meta.phi), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&meta.priorAlpha), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&meta.priorBeta), sizeof(double));
+    }
     if (version >= kDumpVersionWithAllowedGenes) {
         out.write(reinterpret_cast<const char*>(&nAllowed), sizeof(nAllowed));
         if (nAllowed > 0) {
@@ -433,118 +450,12 @@ bool readSlamDump(const std::string& path,
         return false;
     }
 
-    char magic[8] = {0};
-    if (!in.read(magic, sizeof(magic)) || std::memcmp(magic, kMagic, sizeof(kMagic)) != 0) {
-        if (err) *err = "Invalid dump magic";
-        return false;
-    }
-    uint32_t version = 0, flags = 0, nGenes = 0, nChrom = 0;
-    uint64_t nReads = 0;
-    if (!in.read(reinterpret_cast<char*>(&version), sizeof(version)) ||
-        !in.read(reinterpret_cast<char*>(&flags), sizeof(flags)) ||
-        !in.read(reinterpret_cast<char*>(&nGenes), sizeof(nGenes)) ||
-        !in.read(reinterpret_cast<char*>(&nChrom), sizeof(nChrom)) ||
-        !in.read(reinterpret_cast<char*>(&nReads), sizeof(nReads)) ||
-        !in.read(reinterpret_cast<char*>(&meta->errorRate), sizeof(meta->errorRate)) ||
-        !in.read(reinterpret_cast<char*>(&meta->convRate), sizeof(meta->convRate))) {
-        if (err) *err = "Failed to read dump header";
-        return false;
-    }
-    meta->version = version;
-    meta->weightMode = flags & kWeightModeMask;
-    meta->nReads = nReads;
-
-    meta->geneIds.clear();
-    meta->geneNames.clear();
-    meta->allowedGenes.clear();
-    meta->chrNames.clear();
-    meta->chrStart.clear();
-    if (version >= kDumpVersionWithAllowedGenes) {
-        uint32_t nAllowed = 0;
-        if (!in.read(reinterpret_cast<char*>(&nAllowed), sizeof(nAllowed))) {
-            if (err) *err = "Failed to read allowed gene count";
-            return false;
-        }
-        meta->allowedGenes.resize(nAllowed);
-        if (nAllowed > 0 &&
-            !in.read(reinterpret_cast<char*>(meta->allowedGenes.data()), nAllowed * sizeof(uint8_t))) {
-            if (err) *err = "Failed to read allowed gene mask";
-            return false;
-        }
-    }
-    meta->geneIds.reserve(nGenes);
-    meta->geneNames.reserve(nGenes);
-    for (uint32_t i = 0; i < nGenes; ++i) {
-        std::string gid, gname;
-        if (!readString(in, &gid, err) || !readString(in, &gname, err)) {
-            return false;
-        }
-        meta->geneIds.push_back(std::move(gid));
-        meta->geneNames.push_back(std::move(gname));
-    }
-
-    meta->chrNames.reserve(nChrom);
-    meta->chrStart.reserve(nChrom);
-    for (uint32_t i = 0; i < nChrom; ++i) {
-        std::string cname;
-        if (!readString(in, &cname, err)) {
-            return false;
-        }
-        uint64_t start = 0;
-        if (!in.read(reinterpret_cast<char*>(&start), sizeof(start))) {
-            if (err) *err = "Failed to read chrStart";
-            return false;
-        }
-        meta->chrNames.push_back(std::move(cname));
-        meta->chrStart.push_back(start);
-    }
-
+    if (!readDumpHeader(in, meta, nullptr, err)) return false;
     reads->clear();
-    reads->reserve(static_cast<size_t>(nReads));
-    for (uint64_t i = 0; i < nReads; ++i) {
+    reads->reserve(meta->nReads);
+    for (uint64_t i = 0; i < meta->nReads; ++i) {
         SlamBufferedRead r;
-        if (!readString(in, &r.readName, err)) return false;
-        if (!in.read(reinterpret_cast<char*>(&r.readLength0), sizeof(r.readLength0)) ||
-            !in.read(reinterpret_cast<char*>(&r.readLength1), sizeof(r.readLength1)) ||
-            !in.read(reinterpret_cast<char*>(&r.isMinus), sizeof(r.isMinus)) ||
-            !in.read(reinterpret_cast<char*>(&r.oppositeStrand), sizeof(r.oppositeStrand)) ||
-            !in.read(reinterpret_cast<char*>(&r.isIntronic), sizeof(r.isIntronic)) ||
-            !in.read(reinterpret_cast<char*>(&r.fileIndex), sizeof(r.fileIndex)) ||
-            !in.read(reinterpret_cast<char*>(&r.weight), sizeof(r.weight))) {
-            if (err) *err = "Failed to read read header";
-            return false;
-        }
-        uint32_t geneCount = 0;
-        if (!in.read(reinterpret_cast<char*>(&geneCount), sizeof(geneCount))) {
-            if (err) *err = "Failed to read geneCount";
-            return false;
-        }
-        r.geneIds.resize(geneCount);
-        if (geneCount > 0 &&
-            !in.read(reinterpret_cast<char*>(r.geneIds.data()), geneCount * sizeof(uint32_t))) {
-            if (err) *err = "Failed to read geneIds";
-            return false;
-        }
-        uint32_t posCount = 0;
-        if (!in.read(reinterpret_cast<char*>(&posCount), sizeof(posCount))) {
-            if (err) *err = "Failed to read posCount";
-            return false;
-        }
-        r.positions.resize(posCount);
-        for (uint32_t p = 0; p < posCount; ++p) {
-            SlamBufferedPosition bp;
-            if (!in.read(reinterpret_cast<char*>(&bp.readPos), sizeof(bp.readPos)) ||
-                !in.read(reinterpret_cast<char*>(&bp.genomicPos), sizeof(bp.genomicPos)) ||
-                !in.read(reinterpret_cast<char*>(&bp.refBase), sizeof(bp.refBase)) ||
-                !in.read(reinterpret_cast<char*>(&bp.readBase), sizeof(bp.readBase)) ||
-                !in.read(reinterpret_cast<char*>(&bp.qual), sizeof(bp.qual)) ||
-                !in.read(reinterpret_cast<char*>(&bp.secondMate), sizeof(bp.secondMate)) ||
-                !in.read(reinterpret_cast<char*>(&bp.overlap), sizeof(bp.overlap))) {
-                if (err) *err = "Failed to read position record";
-                return false;
-            }
-            r.positions[p] = bp;
-        }
+        if (!readDumpRead(in, &r, true, err)) return false;
         reads->push_back(std::move(r));
     }
     return true;
@@ -675,6 +586,11 @@ bool mergeSlamDumpParts(const std::string& path,
     out.write(reinterpret_cast<const char*>(&nReads), sizeof(nReads));
     out.write(reinterpret_cast<const char*>(&meta.errorRate), sizeof(meta.errorRate));
     out.write(reinterpret_cast<const char*>(&meta.convRate), sizeof(meta.convRate));
+    if (version >= 3) {
+        out.write(reinterpret_cast<const char*>(&meta.phi), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&meta.priorAlpha), sizeof(double));
+        out.write(reinterpret_cast<const char*>(&meta.priorBeta), sizeof(double));
+    }
     if (version >= kDumpVersionWithAllowedGenes) {
         out.write(reinterpret_cast<const char*>(&nAllowed), sizeof(nAllowed));
         if (nAllowed > 0) {

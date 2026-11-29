@@ -89,6 +89,120 @@
 
 namespace {
 
+// Keep the already-resolved main lanes (including a current batch sample) across
+// a FASTQ control pass. Rebuild reader selection for each input's compression.
+struct SlamMainInput {
+    explicit SlamMainInput(const Parameters& p)
+        : files(p.readFilesNames), type(p.readFilesType), groups(p.outSAMattrRG),
+          groupLines(p.outSAMattrRGlineSplit), clips(p.pClip.in), mates(p.readNmates) {}
+
+    void openControl(Parameters& p, const vector<pair<string, string>>& lanes) const {
+        const bool paired = !lanes.at(0).second.empty();
+        p.closeReadsFiles();
+        p.readFilesNames.assign(paired ? 2 : 1, {});
+        for (const auto& lane : lanes) {
+            if (paired != !lane.second.empty())
+                exitWithError("SLAM control contains mixed single-end and paired-end lanes.\n",
+                              cerr, p.inOut->logMain, EXIT_CODE_INPUT_FILES, p);
+            p.readFilesNames[0].push_back(lane.first);
+            if (paired) p.readFilesNames[1].push_back(lane.second);
+        }
+        p.readFilesType = {"Fastx"};
+        p.outSAMattrRG.clear();
+        p.outSAMattrRGlineSplit.clear();
+        p.readFilesInit(true);
+        // The main sample can be single-ended while its mask control is paired.
+        // Only mate-specific clipping settings configured by the caller apply.
+        for (auto& end : p.pClip.in) {
+            end.N.resize(p.readNmates, 0);
+            end.NafterAd.resize(p.readNmates, 0);
+            end.adSeq.resize(p.readNmates, "-");
+            end.adMMp.resize(p.readNmates, 0);
+        }
+        p.readFilesIndex = 0;
+        p.openReadsFiles();
+    }
+
+    void restore(Parameters& p) const {
+        p.readFilesNames = files;
+        p.readFilesType = type;
+        p.outSAMattrRG = groups;
+        p.outSAMattrRGlineSplit = groupLines;
+        p.readFilesInit(true);
+        p.readNmates = mates;
+        p.pClip.in = clips;
+        p.readFilesIndex = 0;
+    }
+
+    vector<vector<string>> files;
+    vector<string> type, groups, groupLines;
+    array<ReadClipInput, 2> clips;
+    uint mates;
+};
+
+
+// Discover sites on this sample's resolved inputs before any trim or counting
+// pass. Use separate mapping chunks, as in STAR's junction-discovery pass.
+SlamSnpMask discoverSampleSnps(Parameters& p, Genome& genome, Transcriptome* transcriptome,
+                               const libem::Transcriptome* libemTranscriptome) {
+    Parameters pass = p;
+    pass.disownParInfoRegistry();
+    pass.quant.slam.detectingSnps = true;
+    pass.quant.slam.debugEnabled = false;
+    pass.outSAMbool = pass.outBAMunsorted = pass.outBAMcoord = false;
+    pass.quant.trSAM.bamYes = false;
+    pass.outReadsUnmapped = "None";
+    pass.emitYNoYyes = pass.emitYNoYFastqyes = pass.emitYNoYCbqyes = false;
+    pass.emitYReadNamesyes = false;
+    // Keep chimeric alignment decisions (including WithinBAM exclusions).
+    // Only the quantification pass emits chimeric records.
+    pass.pCh.out.junctions = pass.pCh.out.samOld = false;
+    pass.outFileTmp = p.outFileTmp + "/slamSnpDiscovery/";
+    if (mkdir(pass.outFileTmp.c_str(), pass.runDirPerm) != 0 && errno != EEXIST)
+        exitWithError("Cannot create SLAM discovery directory " + pass.outFileTmp,
+                      cerr, p.inOut->logMain, EXIT_CODE_FILE_OPEN, p);
+
+    vector<ReadAlignChunk*> chunks(pass.runThreadN);
+    for (int i = 0; i < pass.runThreadN; ++i)
+        chunks[i] = new ReadAlignChunk(pass, genome, transcriptome, i, libemTranscriptome);
+
+    p.inOut->logMain << "SLAM SNP discovery: scanning sample before quantification\n" << flush;
+    mapThreadsSpawn(pass, chunks.data());
+    if (pass.outFilterBySJoutStage == 1 && pass.quant.slam.trimScope != "per-file") {
+        outputSJ(chunks.data(), pass);
+        pass.readFilesIndex = -1;
+        pass.outFilterBySJoutStage = 2;
+        mapThreadsSpawn(pass, chunks.data());
+        delete[] pass.sjNovelStart;
+        delete[] pass.sjNovelEnd;
+    }
+
+    SlamQuant& pileup = *chunks.front()->slamQuant;
+    for (size_t i = 1; i < chunks.size(); ++i) {
+        pileup.merge(*chunks[i]->slamQuant);
+        delete chunks[i];
+    }
+    SlamSnpDetectionStats stats;
+    SlamSnpMask mask = pileup.detectSnpMask(stats);
+    delete chunks.front();
+    p.inOut->logMain << "SLAM SNP detect: passes=2 snp_sites=" << stats.maskEntries
+                     << " snp_blacklist=" << stats.blacklistEntries
+                     << " saturated_sites=" << stats.saturatedSites
+                     << " mismatch_frac=" << stats.mismatchFracUsed << " mode=" << stats.mismatchFracMode;
+    if (stats.mismatchFracAuto > 0.0)
+        p.inOut->logMain << " auto_frac=" << stats.mismatchFracAuto << " knee_bin=" << stats.kneeBin
+                         << " eligible_sites=" << stats.eligibleSites;
+    p.inOut->logMain << '\n';
+    p.closeReadsFiles();
+    p.readFilesIndex = 0;
+    p.iReadAll = 0;
+    g_threadChunks.chunkInN = g_threadChunks.chunkOutN = 0;
+    g_bamRecordIndex.store(0);
+    g_statsAll.resetN();
+    p.openReadsFiles();
+    return mask;
+}
+
 std::string joinStrings(const std::vector<std::string> &items, const std::string &delim) {
     if (items.empty()) return "";
     std::ostringstream out;
@@ -1037,6 +1151,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
 
             SlamSnpMask maskFromVcf;
             SlamSnpMaskVcfOptions opts;
+            opts.conversionOnly = P.quant.slamSnpMask.alleles == "conversion";
             opts.sample = P.quant.slamSnpMask.vcfSample;
             opts.mode = P.quant.slamSnpMask.vcfMode;
             opts.filter = P.quant.slamSnpMask.vcfFilter;
@@ -1071,7 +1186,8 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                 exit(0);
             }
 
-            P.quant.slam.snpBed = P.quant.slamSnpMask.bedOut;
+            maskFromVcf.positionOnly = P.quant.slamSnpMask.maskMode == "position";
+            P.quant.slam.snpMask = new SlamSnpMask(std::move(maskFromVcf));
         } else if (hasBuildFastqs && !hasMaskIn) {
             // Build mask from FASTQs
             P.inOut->logMain << timeMonthDayTime() << " ..... starting SNP mask build pre-pass\n" << flush;
@@ -1094,43 +1210,19 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             
             P.inOut->logMain << "Parsed " << fastqPairs.size() << " FASTQ pair(s) from FOFN\n";
             
-            // Set up FASTQ files for mask build alignment
-            // Save original readFilesNames
-            std::vector<std::vector<std::string> > originalReadFilesNames = P.readFilesNames;
-            P.readFilesNames.clear();
-            P.readFilesNames.resize(1);  // One mate set
-            
-            // Convert fastqPairs to readFilesNames format
-            for (const auto& pair : fastqPairs) {
-                if (!pair.second.empty()) {
-                    // Paired-end
-                    P.readFilesNames[0].push_back(pair.first);
-                    if (P.readFilesNames.size() < 2) {
-                        P.readFilesNames.resize(2);
-                    }
-                    P.readFilesNames[1].push_back(pair.second);
-                } else {
-                    // Single-end
-                    P.readFilesNames[0].push_back(pair.first);
-                }
-            }
-            
-            // Update readNends based on whether we have PE or SE
-            P.readNends = (fastqPairs[0].second.empty()) ? 1 : 2;
-            P.readNmates = P.readNends;
-            
-            // Re-initialize read files
-            P.closeReadsFiles();
-            P.readFilesInit();
-            P.openReadsFiles();
-            
+            SlamMainInput mainInput(P);
+            mainInput.openControl(P, fastqPairs);
+            // The mask prepass runs before the sample's chimeric output is initialized.
+            const uint sampleChimSegmentMin = P.pCh.segmentMin;
+            P.pCh.segmentMin = 0;
+            P.pCh.out.bam = false;
+            P.quant.slamSnpMask.collecting = true;
+
             // Create ReadAlignChunk for mask build
             // Force-enable SLAM + SNP observation collection for this pre-pass, but do NOT swap SlamQuant
             // (swapping risks dangling pointers and also bypasses debug configuration done in ReadAlignChunk).
             bool originalSlamYes = P.quant.slam.yes;
-            bool originalSnpDetect = P.quant.slam.snpDetect;
             P.quant.slam.yes = true;
-            P.quant.slam.snpDetect = true;
 
             ReadAlignChunk* RAchunkMask = new ReadAlignChunk(P, genomeMain, transcriptomeMain, 0,
                                                             libem_transcriptome.get());
@@ -1140,6 +1232,10 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             RAchunkMask->processChunks();
             
             // Extract data from SlamQuant and run EM/filtering
+            if (!RAchunkMask->slamQuant)
+                exitWithError("SLAM mask building requires a loaded gene annotation.\n",
+                              cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
+            P.inOut->logMain << "SLAM SNP mask saturated_sites=" << RAchunkMask->slamQuant->saturatedSnpSites() << "\n";
             maskBuilder.extractFromSlamQuant(RAchunkMask->slamQuant);
 
             // If SNP-site debug was enabled, write debug outputs now (mask-only runs exit before SLAM quant writes).
@@ -1151,22 +1247,17 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             
             // Restore original settings
             P.quant.slam.yes = originalSlamYes;
-            P.quant.slam.snpDetect = originalSnpDetect;
-            P.readFilesNames = originalReadFilesNames;
-            // readNends is 1 for SE, 2 for PE (number of mate arrays, not file count)
-            P.readNends = (originalReadFilesNames.size() > 1) ? 2 : 1;
-            P.readNmates = P.readNends;
-            
-            // Close and re-open with original files
-            P.closeReadsFiles();
-            P.readFilesInit();
-            if (P.runMode == "alignReads") {
-                P.openReadsFiles();
-            }
-            
-            // Clean up
             delete RAchunkMask;
-            
+            P.pCh.segmentMin = sampleChimSegmentMin;
+            P.quant.slamSnpMask.collecting = false;
+            P.closeReadsFiles();
+            mainInput.restore(P);
+            P.iReadAll = 0;
+            g_threadChunks.chunkInN = g_threadChunks.chunkOutN = 0;
+            g_bamRecordIndex.store(0);
+            g_statsAll.resetN();
+            if (P.runMode == "alignReads" && !P.quant.slamSnpMask.buildOnly) P.openReadsFiles();
+
             // Now run mask build processing (EM fit, filtering, etc.)
             // Log mask build parameters
             P.inOut->logMain << timeMonthDayTime() << " ..... building SNP mask using model: " 
@@ -1251,8 +1342,9 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             P.quant.slam.snpBed = P.quant.slamSnpMask.maskIn;
         }
         
-        if (P.quant.slam.yes && !P.quant.slam.snpBed.empty()) {
+        if (P.quant.slam.yes && !P.quant.slam.snpMask && !P.quant.slam.snpBed.empty()) {
             P.quant.slam.snpMask = new SlamSnpMask();
+            P.quant.slam.snpMask->positionOnly = P.quant.slamSnpMask.maskMode == "position";
             std::string err;
             if (!P.quant.slam.snpMask->loadBed(P.quant.slam.snpBed, *genomeMain.genomeOut.g, &err)) {
                 ostringstream errOut;
@@ -1590,6 +1682,12 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
     // this does not seem to work at the moment
     // P.inOut->logMain << "mlock value="<<mlockall(MCL_CURRENT|MCL_FUTURE) <<"\n"<<flush;
 
+    SlamSnpMask sampleSnps;
+    if (P.quant.slam.yes && P.quant.slam.snpDetect && transcriptomeMain && transcriptomeMain->nGe) {
+        sampleSnps = discoverSampleSnps(P, genomeMain, transcriptomeMain, libem_transcriptome.get());
+        if (sampleSnps.size() != 0) P.quant.slam.detectedMask = &sampleSnps;
+    }
+
     // === SLAM STATS COLLECTION: trimScope=first (single detection pass, then full mapping) ===
     // Always run detection pass when SLAM is enabled to collect variance stats and compute error rate
     // Trims are only computed/applied if --autoTrim variance is set
@@ -1618,33 +1716,19 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         // Save original settings
         uint64_t originalReadMapNumber = P.readMapNumber;
         int originalRunThreadN = P.runThreadN;
-        std::vector<std::vector<std::string>> originalReadFilesNames;
-        
-        // If using --trimSource, temporarily replace input files
+        std::unique_ptr<SlamMainInput> mainInput;
         if (usingTrimSource) {
-            originalReadFilesNames = P.readFilesNames;
-            
-            // Close current input files
-            P.closeReadsFiles();
-            
-            // Set up single-file input for detection
-            P.readFilesNames[0].clear();
-            P.readFilesNames[0].push_back(P.quant.slam.trimSource);
-            if (P.readNends > 1) {
-                // For paired-end, we only use R1 for detection (trimSource should be R1)
-                P.readFilesNames[1].clear();
-                P.readFilesNames[1].push_back(P.quant.slam.trimSource);  // Same file for both mates
-            }
-            
-            // Reset counters and reopen with trimSource
+            mainInput.reset(new SlamMainInput(P));
+            const bool hasMate2 = P.quant.slam.trimSourceMate2 != "-";
+            if ((P.readNmates == 2) != hasMate2)
+                exitWithError("SLAM trim control must match the library layout. For PE supply --trimSource R1 --trimSourceMate2 R2.\n",
+                              cerr, P.inOut->logMain, EXIT_CODE_INPUT_FILES, P);
             P.iReadAll = 0;
-            g_threadChunks.chunkInN = 0;
-            g_threadChunks.chunkOutN = 0;
-            P.readFilesIndex = 0;
+            g_threadChunks.chunkInN = g_threadChunks.chunkOutN = 0;
             g_bamRecordIndex.store(0);
-            P.openReadsFiles();
+            mainInput->openControl(P, {{P.quant.slam.trimSource, hasMate2 ? P.quant.slam.trimSourceMate2 : ""}});
         }
-        
+
         // Set detection mode: single thread, limited reads
         P.quant.slam.autoTrimDetectionPass = true;
         P.runThreadN = 1;  // Single-threaded for detection
@@ -1668,9 +1752,9 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             // Estimate read length from processed reads
             uint32_t mateLen0 = 100;
             uint32_t mateLen1 = 0;
-            if (RAdetect->RA != nullptr && RAdetect->RA->hasProcessedRead && RAdetect->RA->readLength[0] > 0) {
-                mateLen0 = static_cast<uint32_t>(RAdetect->RA->readLength[0]);
-                mateLen1 = P.readNmates > 1 ? static_cast<uint32_t>(RAdetect->RA->readLength[1]) : 0;
+            if (RAdetect->RA != nullptr && RAdetect->RA->hasProcessedRead && RAdetect->RA->maxMateLength[0] > 0) {
+                mateLen0 = static_cast<uint32_t>(RAdetect->RA->maxMateLength[0]);
+                mateLen1 = P.readNmates > 1 ? static_cast<uint32_t>(RAdetect->RA->maxMateLength[1]) : 0;
             }
             const uint32_t readLengthConcat = mateLen0 + mateLen1;
 
@@ -1879,7 +1963,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         
         // If we used --trimSource, restore original input files
         if (usingTrimSource) {
-            P.readFilesNames = originalReadFilesNames;
+            mainInput->restore(P);
             P.inOut->logMain << "SLAM auto-trim: restoring original input files for main mapping pass\n";
         } else {
             P.inOut->logMain << "SLAM auto-trim: rewinding input files for main mapping pass\n";
@@ -2014,9 +2098,9 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             if (RAdetect->slamQuant != nullptr && RAdetect->slamQuant->varianceAnalysisEnabled()) {
                 uint32_t mateLen0 = 100;
                 uint32_t mateLen1 = 0;
-                if (RAdetect->RA != nullptr && RAdetect->RA->hasProcessedRead && RAdetect->RA->readLength[0] > 0) {
-                    mateLen0 = static_cast<uint32_t>(RAdetect->RA->readLength[0]);
-                    mateLen1 = P.readNmates > 1 ? static_cast<uint32_t>(RAdetect->RA->readLength[1]) : 0;
+                if (RAdetect->RA != nullptr && RAdetect->RA->hasProcessedRead && RAdetect->RA->maxMateLength[0] > 0) {
+                    mateLen0 = static_cast<uint32_t>(RAdetect->RA->maxMateLength[0]);
+                    mateLen1 = P.readNmates > 1 ? static_cast<uint32_t>(RAdetect->RA->maxMateLength[1]) : 0;
                 }
                 const uint32_t readLengthConcat = mateLen0 + mateLen1;
 
@@ -3076,7 +3160,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
 
         // Merge counts from all threads
         // Note: With rewind-based auto-trim, trims are already applied during main mapping pass
-        SlamQuant mergedSlam(transcriptomeMain->nGe, P.quant.slam.snpDetect);
+        SlamQuant mergedSlam(transcriptomeMain->nGe);
         if (P.quant.slam.debugEnabled) {
             mergedSlam.initDebug(*transcriptomeMain, P.quant.slam.debugGenes, P.quant.slam.debugReads,
                                  static_cast<size_t>(P.quant.slam.debugMaxReads),
@@ -3089,27 +3173,12 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             }
         }
         
-        SlamSnpBufferStats snpStats;
-        mergedSlam.finalizeSnpMask(&snpStats);
-        if (mergedSlam.snpDetectEnabled()) {
-            P.inOut->logMain << "SLAM SNP detect: buffered_reads=" << snpStats.bufferedReads
-                             << " avg_mismatches=" << snpStats.avgMismatches
-                             << " avg_mismatches_kept=" << snpStats.avgMismatchesKept
-                             << " buffer_bytes=" << snpStats.bufferBytes
-                             << " snp_sites=" << snpStats.maskEntries
-                             << " snp_blacklist=" << snpStats.blacklistEntries
-                             << " mismatch_frac=" << snpStats.mismatchFracUsed
-                             << " mode=" << snpStats.mismatchFracMode;
-            if (snpStats.mismatchFracAuto > 0.0) {
-                P.inOut->logMain << " auto_frac=" << snpStats.mismatchFracAuto
-                                 << " knee_bin=" << snpStats.kneeBin
-                                 << " eligible_sites=" << snpStats.eligibleSites;
-            }
-            P.inOut->logMain << "\n";
-        }
+        const double conversionRate = mergedSlam.selectConversionRate(P.quant.slam.errorRate,
+            P.quant.slam.convRate, P.quant.slam.convRateMode == "auto",
+            P.quant.slam.vbOverdisp ? P.quant.slam.vbOverdispPhi : 0, P.inOut->logMain);
         mergedSlam.setFitWorkers(std::max(1, P.runThreadN));
         mergedSlam.write(*transcriptomeMain, P.quant.slam.outFile,
-                         P.quant.slam.errorRate, P.quant.slam.convRate,
+                         P.quant.slam.errorRate, conversionRate,
                          P.quant.slam.vbOverdisp, P.quant.slam.vbOverdispPhi,
                          P.quant.slam.vbOverdispPriorAlpha, P.quant.slam.vbOverdispPriorBeta);
         if (P.quant.slam.grandSlamOut != 0) {
@@ -3117,7 +3186,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                                 ? (P.outFileNamePrefix + "SlamQuant.grandslam.tsv")
                                 : P.quant.slam.grandSlamOutFile;
             mergedSlam.writeGrandSlam(*transcriptomeMain, gsOut, P.outFileNamePrefix,
-                                      P.quant.slam.errorRate, P.quant.slam.convRate,
+                                      P.quant.slam.errorRate, conversionRate,
                                       P.quant.slam.vbOverdisp, P.quant.slam.vbOverdispPhi,
                                       P.quant.slam.vbOverdispPriorAlpha, P.quant.slam.vbOverdispPriorBeta);
         }
@@ -3147,7 +3216,10 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         if (wantDump || wantWeights) {
             SlamDumpMetadata meta;
             meta.errorRate = P.quant.slam.errorRate;
-            meta.convRate = P.quant.slam.convRate;
+            meta.convRate = conversionRate;
+            meta.phi = P.quant.slam.vbOverdisp ? P.quant.slam.vbOverdispPhi : 0;
+            meta.priorAlpha = P.quant.slam.vbOverdispPriorAlpha;
+            meta.priorBeta = P.quant.slam.vbOverdispPriorBeta;
             meta.weightMode = P.quant.slam.weightMode;
             meta.geneIds = transcriptomeMain->geID;
             meta.geneNames = transcriptomeMain->geName;
@@ -3296,7 +3368,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         std::string mismatchDetailsFile = P.quant.slam.outFile + ".mismatchdetails.tsv";
         mergedSlam.writeMismatchDetails(mismatchDetailsFile);
         if (P.quant.slam.debugEnabled) {
-            mergedSlam.writeDebug(*transcriptomeMain, P.quant.slam.errorRate, P.quant.slam.convRate,
+            mergedSlam.writeDebug(*transcriptomeMain, P.quant.slam.errorRate, conversionRate,
                                   P.quant.slam.vbOverdisp, P.quant.slam.vbOverdispPhi,
                                   P.quant.slam.vbOverdispPriorAlpha, P.quant.slam.vbOverdispPriorBeta);
         }
@@ -3359,17 +3431,14 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         if (!P.quant.slam.slamQcReport.empty()) {
             std::string qcJsonPath = P.quant.slam.slamQcReport + ".slam_qc.json";
             std::string qcHtmlPath = P.quant.slam.slamQcReport + ".slam_qc.html";
-            uint32_t mateLen0_qc = 100;
-            uint32_t mateLen1_qc = 0;
+            uint32_t mateLen0_qc = 0, mateLen1_qc = 0;
             for (int ichunk = 0; ichunk < P.runThreadN; ++ichunk) {
-                if (RAchunk[ichunk] != nullptr && RAchunk[ichunk]->RA != nullptr &&
-                    RAchunk[ichunk]->RA->hasProcessedRead && RAchunk[ichunk]->RA->readLength[0] > 0) {
-                    mateLen0_qc = static_cast<uint32_t>(RAchunk[ichunk]->RA->readLength[0]);
-                    mateLen1_qc = P.readNmates > 1
-                        ? static_cast<uint32_t>(RAchunk[ichunk]->RA->readLength[1]) : 0;
-                    break;
-                }
+                if (!RAchunk[ichunk] || !RAchunk[ichunk]->RA) continue;
+                const auto lengths = RAchunk[ichunk]->RA->maxMateLength;
+                mateLen0_qc = std::max(mateLen0_qc, lengths[0]);
+                mateLen1_qc = std::max(mateLen1_qc, lengths[1]);
             }
+            if (!mateLen0_qc) mateLen0_qc = 100;
             const uint32_t readLengthConcat_qc = mateLen0_qc + mateLen1_qc;
 
             // Get trim result if available (recompute from merged SlamQuant if variance analysis enabled)
@@ -3512,6 +3581,8 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         *P.inOut->logStdOut << timeMonthDayTime(g_statsAll.timeFinish) << " ..... finished successfully\n" << flush;
         P.inOut->logMain << "ALL DONE!\n" << flush;
     }
+
+    P.quant.slam.detectedMask = nullptr;
 
     // --- Batch mode: cleanup per-sample resources ---
     if (batchModeActive) {
