@@ -23,9 +23,9 @@ double log_binom_pmf(uint32_t n, uint32_t k, double p) {
     double log_n_choose_k = 0.0;
     if (k > 0 && k < n) {
         // lgamma(n+1) - lgamma(k+1) - lgamma(n-k+1)
-        log_n_choose_k = std::lgamma(static_cast<double>(n + 1)) -
-                         std::lgamma(static_cast<double>(k + 1)) -
-                         std::lgamma(static_cast<double>(n - k + 1));
+        log_n_choose_k = std::lgamma(static_cast<long double>(n) + 1) -
+                         std::lgamma(static_cast<long double>(k) + 1) -
+                         std::lgamma(static_cast<long double>(n - k) + 1);
     }
     
     double log_p = std::log(p);
@@ -52,8 +52,6 @@ double logsumexp(double a, double b, double c) {
 }
 
 // Log-space binomial tail CDF: log(P[X >= k | n, p])
-// Optimized: compute the smaller tail to minimize iterations
-// Complexity: O(min(k, n-k+1)) instead of O(n-k+1)
 double log_binom_tail_cdf(uint32_t n, uint32_t k, double p) {
     if (n == 0) {
         return (k == 0) ? 0.0 : -std::numeric_limits<double>::infinity();
@@ -71,35 +69,26 @@ double log_binom_tail_cdf(uint32_t n, uint32_t k, double p) {
         return 0.0;  // P[X >= k] = 1.0 when p=1
     }
     
-    // Optimization: compute whichever tail is smaller
-    // For SNP detection, k (mismatches) is typically small, so compute lower tail
-    if (k <= n / 2 + 1) {
-        // Compute lower tail P[X <= k-1] with only k terms, then use complement
-        double log_lower = -std::numeric_limits<double>::infinity();
-        for (uint32_t i = 0; i < k; ++i) {
-            double log_pmf = log_binom_pmf(n, i, p);
-            log_lower = logsumexp(log_lower, log_pmf);
+    // Sum away from the mode. Consecutive terms shrink, so even at UINT32_MAX
+    // depth we only visit the part of the tail representable in double precision.
+    const bool upper = k > n * p;
+    uint32_t i = upper ? k : k - 1;
+    const double logFirst = log_binom_pmf(n, i, p);
+    double term = 1.0, sum = 1.0;
+    while (upper ? i < n : i > 0) {
+        if (upper) {
+            term *= (n - i) * p / ((i + 1.0) * (1.0 - p));
+            ++i;
+        } else {
+            term *= i * (1.0 - p) / ((n - i + 1.0) * p);
+            --i;
         }
-        // P[X >= k] = 1 - P[X <= k-1]
-        // Use log1p(-exp(x)) for numerical stability
-        if (log_lower >= 0.0) {
-            return -std::numeric_limits<double>::infinity();  // Lower tail >= 1
-        }
-        // log(1 - exp(log_lower))
-        double exp_lower = std::exp(log_lower);
-        if (exp_lower >= 1.0) {
-            return -std::numeric_limits<double>::infinity();
-        }
-        return std::log1p(-exp_lower);
-    } else {
-        // Compute upper tail directly with n-k+1 terms
-        double log_sum = -std::numeric_limits<double>::infinity();
-        for (uint32_t i = k; i <= n; ++i) {
-            double log_pmf = log_binom_pmf(n, i, p);
-            log_sum = logsumexp(log_sum, log_pmf);
-        }
-        return log_sum;
+        const double next = sum + term;
+        if (next == sum) break;
+        sum = next;
     }
+    const double logTail = std::min(0.0, logFirst + std::log(sum));
+    return upper ? logTail : std::log1p(-std::exp(logTail));
 }
 
 SlamSnpEM::SlamSnpEM(uint32_t maxIter, double convergeRelLL)
@@ -112,9 +101,9 @@ double SlamSnpEM::initialize_p_ERR(const SnpHistogram& histogram) const {
     uint64_t total_n = 0;
     
     for (const auto& kv : histogram) {
-        uint32_t packed = kv.first;
-        uint32_t n = packed >> 16;
-        uint32_t k = packed & 0xFFFF;
+        const auto& counts = kv.first;
+        const uint32_t n = counts.coverage;
+        const uint32_t k = counts.mismatches;
         uint64_t weight = kv.second;
         
         if (n > 0 && k <= n) {
@@ -145,9 +134,9 @@ double SlamSnpEM::compute_log_likelihood(const SnpHistogram& histogram) const {
     double ll = 0.0;
     
     for (const auto& kv : histogram) {
-        uint32_t packed = kv.first;
-        uint32_t n = packed >> 16;
-        uint32_t k = packed & 0xFFFF;
+        const auto& counts = kv.first;
+        const uint32_t n = counts.coverage;
+        const uint32_t k = counts.mismatches;
         uint64_t weight = kv.second;
         
         if (n == 0) {
@@ -172,17 +161,17 @@ double SlamSnpEM::compute_log_likelihood(const SnpHistogram& histogram) const {
 }
 
 void SlamSnpEM::compute_responsibilities(const SnpHistogram& histogram,
-                                         std::unordered_map<uint32_t, double>& r_ERR,
-                                         std::unordered_map<uint32_t, double>& r_HET,
-                                         std::unordered_map<uint32_t, double>& r_HOM) const {
+                                         SnpCountBins<double>& r_ERR,
+                                         SnpCountBins<double>& r_HET,
+                                         SnpCountBins<double>& r_HOM) const {
     r_ERR.clear();
     r_HET.clear();
     r_HOM.clear();
     
     for (const auto& kv : histogram) {
-        uint32_t packed = kv.first;
-        uint32_t n = packed >> 16;
-        uint32_t k = packed & 0xFFFF;
+        const auto& counts = kv.first;
+        const uint32_t n = counts.coverage;
+        const uint32_t k = counts.mismatches;
         
         if (n == 0) {
             continue;
@@ -199,16 +188,16 @@ void SlamSnpEM::compute_responsibilities(const SnpHistogram& histogram,
         double log_sum = logsumexp(log_weight_ERR, log_weight_HET, log_weight_HOM);
         
         // Responsibilities in log-space, then normalize
-        r_ERR[packed] = std::exp(log_weight_ERR - log_sum);
-        r_HET[packed] = std::exp(log_weight_HET - log_sum);
-        r_HOM[packed] = std::exp(log_weight_HOM - log_sum);
+        r_ERR[counts] = std::exp(log_weight_ERR - log_sum);
+        r_HET[counts] = std::exp(log_weight_HET - log_sum);
+        r_HOM[counts] = std::exp(log_weight_HOM - log_sum);
     }
 }
 
 void SlamSnpEM::update_parameters(const SnpHistogram& histogram,
-                                   const std::unordered_map<uint32_t, double>& r_ERR,
-                                   const std::unordered_map<uint32_t, double>& r_HET,
-                                   const std::unordered_map<uint32_t, double>& r_HOM) {
+                                   const SnpCountBins<double>& r_ERR,
+                                   const SnpCountBins<double>& r_HET,
+                                   const SnpCountBins<double>& r_HOM) {
     // Update mixture weights
     double total_weight = 0.0;
     double weight_ERR = 0.0;
@@ -216,12 +205,12 @@ void SlamSnpEM::update_parameters(const SnpHistogram& histogram,
     double weight_HOM = 0.0;
     
     for (const auto& kv : histogram) {
-        uint32_t packed = kv.first;
+        const auto& counts = kv.first;
         uint64_t site_count = kv.second;
         
-        double r_err = r_ERR.count(packed) > 0 ? r_ERR.at(packed) : 0.0;
-        double r_het = r_HET.count(packed) > 0 ? r_HET.at(packed) : 0.0;
-        double r_hom = r_HOM.count(packed) > 0 ? r_HOM.at(packed) : 0.0;
+        double r_err = r_ERR.count(counts) > 0 ? r_ERR.at(counts) : 0.0;
+        double r_het = r_HET.count(counts) > 0 ? r_HET.at(counts) : 0.0;
+        double r_hom = r_HOM.count(counts) > 0 ? r_HOM.at(counts) : 0.0;
         
         double w = static_cast<double>(site_count);
         total_weight += w;
@@ -241,12 +230,12 @@ void SlamSnpEM::update_parameters(const SnpHistogram& histogram,
     double sum_n = 0.0;
     
     for (const auto& kv : histogram) {
-        uint32_t packed = kv.first;
-        uint32_t n = packed >> 16;
-        uint32_t k = packed & 0xFFFF;
+        const auto& counts = kv.first;
+        const uint32_t n = counts.coverage;
+        const uint32_t k = counts.mismatches;
         uint64_t site_count = kv.second;
         
-        double r_err = r_ERR.count(packed) > 0 ? r_ERR.at(packed) : 0.0;
+        double r_err = r_ERR.count(counts) > 0 ? r_ERR.at(counts) : 0.0;
         double w = static_cast<double>(site_count) * r_err;
         
         sum_k += static_cast<double>(k) * w;
@@ -286,7 +275,7 @@ SlamSnpEMResult SlamSnpEM::fit(const SnpHistogram& histogram) {
         result.iterations = iter + 1;
         
         // E-step: compute responsibilities
-        std::unordered_map<uint32_t, double> r_ERR, r_HET, r_HOM;
+        SnpCountBins<double> r_ERR, r_HET, r_HOM;
         compute_responsibilities(histogram, r_ERR, r_HET, r_HOM);
         
         // M-step: update parameters

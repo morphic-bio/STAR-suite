@@ -274,17 +274,7 @@ int ReadAlign::alignBAM(Transcript const &trOut, uint nTrOut, uint iTrOut, uint 
                 packedCIGAR[nCIGAR++]=trimR1<<BAM_CIGAR_OperationShift | (alignType==-12 ? BAM_CIGAR_H : BAM_CIGAR_S);
             };
 
-            MAPQ=P.outSAMmapqUnique;
-            if (nTrOut>=5) {
-                MAPQ=0;
-            } else if (nTrOut>=3) {
-                MAPQ=1;
-            } else if (nTrOut==2) {
-                MAPQ=3;
-            };
-            if (crMultiMapRescued_ && nTrOut == 1) {
-                MAPQ = 255;
-            }
+            MAPQ = alignmentMapQ(nTrOut);
 
             //attribute string
             uint tagNM=(uint) -1;

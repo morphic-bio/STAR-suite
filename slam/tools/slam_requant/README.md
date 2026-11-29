@@ -19,6 +19,8 @@ make
 - `--dump <path>`: STAR dump created with `--slamDumpBinary`.
 - `--out <prefix>`: output prefix for `SlamQuant.out` and diagnostics.
 - `--slamSnpMaskIn <bed.gz>`: apply SNP mask during replay (optional).
+- `--slamSnpMaskMode fragment|position` selects the unit of exclusion, defaulting to fragment.
+- `--convRate auto` estimates a conversion rate from the replayed histograms. A numeric value overrides the stored rate.
 - `--trim5p/--trim3p`: manual trims (optional).
 - `--autoTrim variance`: compute trims from dump using variance method.
 - `--trimScope first|per-file`: auto-trim scope (default: first).

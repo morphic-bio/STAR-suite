@@ -120,7 +120,7 @@ public:
     void setSeparateMateHistograms(bool yes) { separateMateHistograms_ = yes; }
     bool separateMateHistograms() const { return separateMateHistograms_; }
 
-    bool recordRead();
+    bool recordRead(uint32_t length0 = 0, uint32_t length1 = 0);
 
     void recordPosition(uint32_t readPos, uint8_t qual, bool isT, bool isTc);
     void recordPositionMate(uint32_t mateLocalPos, uint8_t mateIndex, uint8_t qual, bool isT, bool isTc);
@@ -148,11 +148,17 @@ public:
     void merge(const SlamVarianceAnalyzer& other);
 
 private:
-    bool fillTrimSlice(uint32_t readLength,
-                       const std::unordered_map<uint32_t, SlamPositionVarianceStats>& posMap,
+    bool fillTrimSlice(uint32_t readLength, size_t profile,
                        SlamVarianceMateSlice& slice,
                        std::string& mode) const;
 
+    using TrialCounts = std::array<uint64_t, 2>;
+    // (length, cycle) is needed because the 3-prime exclusion is relative to each read.
+    std::array<std::unordered_map<uint64_t, TrialCounts>, 3> lengthCounts_;
+    std::array<uint32_t, 3> currentLengths_{};
+    void recordTrial(size_t profile, uint32_t cycle, bool conversion);
+    void sumTrials(size_t profile, int left, int right, uint32_t fallbackLength,
+                   uint64_t& trials, uint64_t& conversions) const;
     bool separateMateHistograms_ = false;
     std::unordered_map<uint32_t, SlamPositionVarianceStats> positionCombined_;
     std::array<std::unordered_map<uint32_t, SlamPositionVarianceStats>, 2> positionMate_{};

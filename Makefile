@@ -71,6 +71,10 @@ help:
 	@echo "  make dev-release-tag RELEASE_VERSION=X.Y.Z RC=N"
 	@echo "                       Create local annotated vX.Y.Z-rcN tag"
 
+.PHONY: test test-slam-bulk
+test test-slam-bulk:
+	$(MAKE) -C $(LEGACY_SRC_DIR) $@
+
 clean: core-clean tools-clean
 
 .PHONY: require-release-version dev-release-help dev-release-branch dev-release-check dev-release-tag

@@ -143,9 +143,9 @@ void SlamQuant::resetVarianceAnalysis() {
     }
 }
 
-bool SlamQuant::recordVarianceRead() {
+bool SlamQuant::recordVarianceRead(uint32_t length0, uint32_t length1) {
     if (varianceAnalyzer_) {
-        return varianceAnalyzer_->recordRead();
+        return varianceAnalyzer_->recordRead(length0, length1);
     }
     return false;
 }
@@ -413,58 +413,36 @@ void SlamQuant::addRead(uint32_t geneId, uint16_t nT, uint16_t tc, double weight
     stats.coverage += weight * static_cast<double>(nT);
 }
 
+size_t SlamQuant::saturatedSnpSites() const {
+    return std::count_if(snpMask_.begin(), snpMask_.end(), [](const SlamSnpPileup::value_type& site) {
+        return site.second.atLimit();
+    });
+}
+
 void SlamQuant::recordSnpObservation(uint64_t pos, bool anyMismatch, bool convMismatch) {
     if (!snpDetectEnabled_) {
         return;
     }
     const bool isMismatch = snpObsAnyMismatch_ ? anyMismatch : convMismatch;
-    uint32_t &entry = snpMask_[pos];
-    uint32_t cov = entry >> 16;
-    uint32_t mis = entry & 0xFFFF;
-    if (cov < 0xFFFF) {
-        ++cov;
-    }
-    if (isMismatch && mis < 0xFFFF) {
-        ++mis;
-    }
-    entry = (cov << 16) | mis;
+    snpMask_[pos].add({1, static_cast<uint32_t>(isMismatch)});
 }
 
-std::unordered_map<uint64_t, uint32_t> SlamQuant::getSnpMaskData() const {
+SlamSnpPileup SlamQuant::getSnpMaskData() const {
     return snpMask_;  // Return copy
-}
-
-void SlamQuant::bufferSnpRead(uint32_t geneId, uint16_t nT,
-                              const std::vector<uint32_t>& mismatchPositions, double weight) {
-    if (!snpDetectEnabled_ || mismatchPositions.empty() || weight <= 0.0) {
-        return;
-    }
-    if (!allowedGenes_.empty() && geneId < allowedGenes_.size() && allowedGenes_[geneId] == 0) {
-        return;
-    }
-    uint16_t k = static_cast<uint16_t>(mismatchPositions.size() > 0xFFFF
-                                           ? 0xFFFF
-                                           : mismatchPositions.size());
-    snpReadBuffer_.push_back(geneId);
-    snpReadBuffer_.push_back((static_cast<uint32_t>(k) << 16) | nT);
-    for (uint16_t i = 0; i < k; ++i) {
-        snpReadBuffer_.push_back(mismatchPositions[i]);
-    }
-    snpReadWeights_.push_back(weight);
 }
 
 // Estimate SNP mismatch threshold using knee/elbow detection on cumulative distribution
 // Returns: pair<threshold, kneeBin>; threshold=0 indicates fallback
 static std::pair<double, uint32_t> estimateSnpMismatchFrac(
-    const std::unordered_map<uint64_t, uint32_t>& snpMask, uint64_t* eligibleSites) {
+    const SlamSnpPileup& snpMask, uint64_t* eligibleSites) {
     
     // Build histogram of mismatch fractions for eligible sites
     std::vector<uint64_t> histogram(kSnpHistogramBins, 0);
     uint64_t totalEligible = 0;
     
     for (const auto& kv : snpMask) {
-        uint32_t cov = kv.second >> 16;
-        uint32_t mis = kv.second & 0xFFFF;
+        const uint32_t cov = kv.second.coverage;
+        const uint32_t mis = kv.second.mismatches;
         if (cov >= kSnpMinCoverage && cov > 0) {
             double frac = static_cast<double>(mis) / static_cast<double>(cov);
             // Clamp to [0, 1] and bin
@@ -539,24 +517,14 @@ static std::pair<double, uint32_t> estimateSnpMismatchFrac(
     return {threshold, static_cast<uint32_t>(kneeBin)};
 }
 
-void SlamQuant::finalizeSnpMask(SlamSnpBufferStats* outStats) {
-    if (outStats) {
-        *outStats = SlamSnpBufferStats();
-        outStats->bufferedReads = snpReadWeights_.size();
-        outStats->bufferEntries = snpReadBuffer_.size();
-        outStats->maskEntries = snpMask_.size();
-        outStats->bufferBytes =
-            static_cast<uint64_t>(snpReadBuffer_.size()) * sizeof(uint32_t) +
-            static_cast<uint64_t>(snpReadWeights_.size()) * sizeof(double);
-    }
-    if (!snpDetectEnabled_ || snpFinalized_) {
-        return;
-    }
-    snpFinalized_ = true;
-    if (snpReadBuffer_.empty()) {
-        return;
-    }
-    
+SlamSnpMask SlamQuant::detectSnpMask(SlamSnpDetectionStats& stats) const {
+    SlamSnpMask mask;
+    mask.positionOnly = true;
+    stats = SlamSnpDetectionStats{};
+    stats.saturatedSites = saturatedSnpSites();
+    stats.maskEntries = snpMask_.size();
+    if (!snpDetectEnabled_) return mask;
+
     // Determine mismatch fraction threshold
     double mismatchFracUsed = 0.0;
     double mismatchFracAuto = 0.0;
@@ -585,69 +553,37 @@ void SlamQuant::finalizeSnpMask(SlamSnpBufferStats* outStats) {
     }
     
     // Build blacklist using determined threshold
-    std::unordered_set<uint64_t> blacklist;
-    blacklist.reserve(snpMask_.size());
     for (const auto &kv : snpMask_) {
-        uint32_t cov = kv.second >> 16;
-        uint32_t mis = kv.second & 0xFFFF;
+        const uint32_t cov = kv.second.coverage;
+        const uint32_t mis = kv.second.mismatches;
         if (cov >= kSnpMinCoverage && cov > 0) {
             double rate = static_cast<double>(mis) / static_cast<double>(cov);
             if (rate > mismatchFracUsed) {
-                blacklist.insert(kv.first);
+                mask.addPosition(kv.first);
             }
         }
     }
     
-    if (outStats) {
-        outStats->blacklistEntries = blacklist.size();
-        outStats->mismatchFracUsed = mismatchFracUsed;
-        outStats->mismatchFracAuto = mismatchFracAuto;
-        outStats->mismatchFracMode = mode;
-        outStats->kneeBin = kneeBin;
-        outStats->eligibleSites = eligibleSites;
-    }
-    
-    uint64_t totalMismatches = 0;
-    uint64_t totalMismatchesKept = 0;
-    size_t idx = 0;
-    size_t readIdx = 0;
-    while (idx + 1 < snpReadBuffer_.size() && readIdx < snpReadWeights_.size()) {
-        uint32_t geneId = snpReadBuffer_[idx++];
-        uint32_t header = snpReadBuffer_[idx++];
-        uint16_t nT = static_cast<uint16_t>(header & 0xFFFF);
-        uint16_t k = static_cast<uint16_t>(header >> 16);
-        uint16_t validK = 0;
-        totalMismatches += k;
-        for (uint16_t i = 0; i < k && idx < snpReadBuffer_.size(); ++i, ++idx) {
-            uint32_t pos = snpReadBuffer_[idx];
-            if (blacklist.find(pos) == blacklist.end()) {
-                ++validK;
-            }
-        }
-        totalMismatchesKept += validK;
-        addRead(geneId, nT, validK, snpReadWeights_[readIdx]);
-        ++readIdx;
-    }
-    if (outStats) {
-        outStats->bufferedMismatches = totalMismatches;
-        outStats->bufferedMismatchesKept = totalMismatchesKept;
-        uint64_t reads = snpReadWeights_.size();
-        if (reads > 0) {
-            outStats->avgMismatches = static_cast<double>(totalMismatches) /
-                static_cast<double>(reads);
-            outStats->avgMismatchesKept = static_cast<double>(totalMismatchesKept) /
-                static_cast<double>(reads);
-        }
-    }
-    snpReadBuffer_.clear();
-    snpReadWeights_.clear();
-    snpMask_.clear();
+    stats.blacklistEntries = mask.size();
+    stats.mismatchFracUsed = mismatchFracUsed;
+    stats.mismatchFracAuto = mismatchFracAuto;
+    stats.mismatchFracMode = mode;
+    stats.kneeBin = kneeBin;
+    stats.eligibleSites = eligibleSites;
+    return mask;
 }
 
 void SlamQuant::addTransitionBase(SlamMismatchCategory category, uint32_t readPos, bool secondMate,
-                                  bool overlap, bool opposite, int genomicBase, int readBase, double weight) {
+                                  bool overlap, bool opposite, int genomicBase, int readBase, double weight, bool geneMinus) {
     if (weight <= 0.0 || genomicBase < 0 || genomicBase > 3 || readBase < 0 || readBase > 3) {
         return;
+    }
+    if (category == SlamMismatchCategory::Exonic && genomicBase == (geneMinus ? 0 : 3)) {
+        if (readPos >= rnaTransitions_.size()) rnaTransitions_.resize(readPos + 1);
+        auto& totals = rnaTransitions_[readPos];
+        totals[0] += weight;
+        if (readBase == (geneMinus ? 2 : 1)) totals[1] += weight;
+        if (readBase == (geneMinus ? 3 : 0)) totals[2] += weight;
     }
     const size_t cat = static_cast<size_t>(category);
     transitions_[cat].coverage[genomicBase] += weight;
@@ -695,14 +631,14 @@ void SlamQuant::merge(const SlamQuant& other) {
     if (other.varianceAnalyzer_ && varianceAnalyzer_) {
         varianceAnalyzer_->merge(*other.varianceAnalyzer_);
     } else if (other.varianceAnalyzer_ && !varianceAnalyzer_) {
-        // Copy variance analyzer if we don't have one (use defaults for segmented regression params)
-        uint32_t maxReads = other.varianceAnalyzer_->readsAnalyzed() > 0 ? 
-            static_cast<uint32_t>(other.varianceAnalyzer_->readsAnalyzed()) : 100000;
-        varianceAnalyzer_.reset(new SlamVarianceAnalyzer(maxReads, 1000, 5, 3, 15));
-        varianceAnalyzer_->setSeparateMateHistograms(other.varianceSeparateMates_);
-        varianceAnalyzer_->merge(*other.varianceAnalyzer_);
+        varianceAnalyzer_.reset(new SlamVarianceAnalyzer(*other.varianceAnalyzer_));
+        varianceSeparateMates_ = other.varianceSeparateMates_;
     }
-    
+    if (other.rnaTransitions_.size() > rnaTransitions_.size())
+        rnaTransitions_.resize(other.rnaTransitions_.size());
+    for (size_t i=0; i<other.rnaTransitions_.size(); ++i)
+        for (size_t j=0; j<3; ++j) rnaTransitions_[i][j] += other.rnaTransitions_[i][j];
+
     // Merge diagnostics
     diag_.readsDroppedSnpMask += other.diag_.readsDroppedSnpMask;
     diag_.readsDroppedStrandness += other.diag_.readsDroppedStrandness;
@@ -762,19 +698,8 @@ void SlamQuant::merge(const SlamQuant& other) {
     }
     if (!other.snpMask_.empty()) {
         for (const auto &kv : other.snpMask_) {
-            uint32_t &entry = snpMask_[kv.first];
-            uint32_t cov = entry >> 16;
-            uint32_t mis = entry & 0xFFFF;
-            uint32_t addCov = kv.second >> 16;
-            uint32_t addMis = kv.second & 0xFFFF;
-            cov = std::min<uint32_t>(0xFFFF, cov + addCov);
-            mis = std::min<uint32_t>(0xFFFF, mis + addMis);
-            entry = (cov << 16) | mis;
+            snpMask_[kv.first].add(kv.second);
         }
-    }
-    if (!other.snpReadBuffer_.empty()) {
-        snpReadBuffer_.insert(snpReadBuffer_.end(), other.snpReadBuffer_.begin(), other.snpReadBuffer_.end());
-        snpReadWeights_.insert(snpReadWeights_.end(), other.snpReadWeights_.begin(), other.snpReadWeights_.end());
     }
     if (debugEnabled_ && other.debugEnabled_) {
         if (debugGeneStats_.size() == other.debugGeneStats_.size()) {
@@ -830,6 +755,45 @@ void SlamQuant::merge(const SlamQuant& other) {
     }
 }
 
+double SlamQuant::selectConversionRate(double error, double fixed, bool automatic, double phi,
+                                       std::ostream& log) const {
+    // Both factorial moments use precisely the same reads and weights. Eliminating
+    // the gene-specific new fraction gives E[Y - error*X] = conv * E[X - error].
+    MismatchHistogram pooled;
+    for (const auto& gene : geneStats_)
+        for (const auto& bin : gene.histogram)
+            if (slamKeyNT(bin.first) >= 2) pooled[bin.first] += bin.second;
+    double count=0, signal=0, second=0, sumX2=0, sumXY=0, sumY2=0;
+    for (const auto& bin : pooled) {
+        const double n=slamKeyNT(bin.first), k=slamKeyTC(bin.first), w=bin.second;
+        const double first = k/n;
+        double factorial = k*(k-1)/(n*(n-1));
+        if (phi > 0) factorial += (factorial-first)/phi;
+        const double x=first-error, y=factorial-error*first;
+        count += w;
+        signal += w*x;
+        second += w*y;
+        sumX2 += w*x*x;
+        sumXY += w*x*y;
+        sumY2 += w*y*y;
+    }
+    const double estimate = signal > 0 ? second/signal : 0;
+    const double noise = count > 1 ? std::sqrt(std::max(0.0, sumX2-signal*signal/count)) : 0;
+    const double ratioSE = signal > 0 ? std::sqrt(std::max(0.0,
+        sumY2-2*estimate*sumXY+estimate*estimate*sumX2))/signal : 0;
+    const bool identified = count > 1 && signal > 1.96*noise &&
+        estimate-1.96*ratioSE > error && estimate < 1;
+    const double used = automatic ? (identified ? estimate : -1.0) : fixed;
+    log << "SLAM conversion_rate source=" << (automatic ? "auto" : "fixed")
+        << " informative_weight=" << count << " status=" << (identified ? "identified" : "unavailable")
+        << " estimate=";
+    if (identified) log << estimate; else log << "NA";
+    log << " used=";
+    if (used > 0) log << used; else log << "NA";
+    log << '\n';
+    return used;
+}
+
 const std::vector<SlamFit>& SlamQuant::fitGenes(const SlamFitParameters& parameters) const {
     if (fitsValid_ && fitParameters_ == parameters) return fittedGenes_;
     std::vector<SlamFit> next(geneStats_.size());
@@ -845,31 +809,28 @@ void SlamQuant::write(const Transcriptome& tr, const std::string& outFile,
                       double errorRate, double convRate,
                       bool vbOverdisp, double vbPhi,
                       double vbPriorAlpha, double vbPriorBeta) const {
-    std::ofstream out(outFile.c_str());
-    if (!out.good()) {
-        return;
-    }
-    out << "Gene\tSymbol\tReadCount\tConversions\tCoverage\tNTR\tMAP\tSigma\tLogLikelihood\n";
+    write(tr.geID, tr.geName, outFile, {errorRate, convRate, vbPhi, vbPriorAlpha, vbPriorBeta, vbOverdisp});
+}
 
-    const auto& fits = fitGenes({errorRate, convRate, vbPhi, vbPriorAlpha, vbPriorBeta, vbOverdisp});
+void SlamQuant::write(const std::vector<std::string>& geneIds, const std::vector<std::string>& geneNames,
+                      const std::string& outFile, const SlamFitParameters& parameters) const {
+    std::ofstream out(outFile);
+    if (!out) return;
+    out << "Gene\tSymbol\tReadCount\tConversions\tCoverage\tNTR\tMAP\tSigma\tLogLikelihood\n";
+    const auto& fits = fitGenes(parameters);
     for (size_t i = 0; i < geneStats_.size(); ++i) {
-        const SlamGeneStats& stats = geneStats_[i];
-        if (stats.readCount <= 0.0) {
-            continue;
-        }
+        const auto& stats = geneStats_[i];
+        if (stats.readCount <= 0.0) continue;
+        const std::string geneId = i < geneIds.size() ? geneIds[i] : "GENE_" + std::to_string(i);
+        const std::string& geneName = i < geneNames.size() && !geneNames[i].empty() ? geneNames[i] : geneId;
+        out << geneId << '\t' << geneName << '\t' << stats.readCount << '\t'
+            << stats.conversions << '\t' << stats.coverage << '\t';
         const auto& fit = fits[i];
-        const double ntr = fit.map, map = fit.map, sigma = fit.sigma, ll = fit.likelihood;
-        const std::string& geneId = tr.geID[i];
-        const std::string& geneName = tr.geName[i].empty() ? tr.geID[i] : tr.geName[i];
-        out << geneId << "\t"
-            << geneName << "\t"
-            << stats.readCount << "\t"
-            << stats.conversions << "\t"
-            << stats.coverage << "\t"
-            << ntr << "\t"
-            << map << "\t"
-            << sigma << "\t"
-            << ll << "\n";
+        if (fit.converged) {
+            out << fit.map << '\t' << fit.map << '\t' << fit.sigma << '\t' << fit.likelihood << '\n';
+        } else {
+            out << "NA\tNA\tNA\tNA\n";
+        }
     }
 }
 
@@ -985,26 +946,24 @@ void SlamQuant::writeGrandSlam(const Transcriptome& tr, const std::string& outFi
         if (stats.readCount <= 0.0) {
             continue;
         }
-        const double ntr_mean = fits[i].mean, ntr_map = fits[i].map;
+        const auto& fit = fits[i];
         const std::string& geneId = tr.geID[i];
         const std::string& geneName = tr.geName[i].empty() ? tr.geID[i] : tr.geName[i];
-        // Placeholder: GEDI posterior not implemented; use NTR for MAP/mean/quantiles.
-        // alpha/beta and double-hit metrics are emitted as 0 until tracked.
+        double min2 = 0;
+        for (const auto& bin : stats.histogram)
+            if (slamKeyTC(bin.first) >= 2) min2 += bin.second;
         out << geneId << "\t"
             << geneName << "\t"
-            << stats.readCount << "\t"
-            << ntr_mean << "\t"
-            << ntr_mean << "\t"
-            << ntr_map << "\t"
-            << ntr_mean << "\t"
-            << 0 << "\t"
-            << 0 << "\t"
-            << stats.conversions << "\t"
+            << stats.readCount << "\t";
+        if (fit.converged) {
+            out << fit.q05 << '\t' << fit.mean << '\t' << fit.map << '\t'
+                << fit.q95 << '\t' << fit.alpha << '\t' << fit.beta << '\t';
+        } else {
+            out << "NA\tNA\tNA\tNA\tNA\tNA\t";
+        }
+        out << stats.conversions << "\t"
             << stats.coverage << "\t"
-            << 0 << "\t"
-            << 0 << "\t"
-            << 0 << "\t"
-            << 0 << "\n";
+            << "NA\tNA\t" << min2 << "\tNA\n";
     }
 }
 
@@ -1134,21 +1093,13 @@ void SlamQuant::writeDebug(const Transcriptome& tr, double errorRate, double con
             out << "Gene\tSymbol\tReadCount\tConversions\tCoverage\tNTR\tk_over_nT\t"
                 << "DebugExonicWeight\tDebugIntronicWeight\tDebugSenseWeight\tDebugAntisenseWeight\t"
                 << "DebugReadsAssigned\tDebugReadsIntronic\tDropsSnpMask\tDropsStrandness\n";
-            SlamSolver solver(errorRate, convRate);
-            SlamVbOverdispSolver vbSolver(errorRate, convRate, vbPhi, vbPriorAlpha, vbPriorBeta);
+            const auto& fits = fitGenes({errorRate, convRate, vbPhi, vbPriorAlpha, vbPriorBeta, vbOverdisp});
             for (size_t i = 0; i < debugGeneStats_.size(); ++i) {
                 if (debugGeneMask_.empty() || debugGeneMask_[i] == 0) {
                     continue;
                 }
                 const SlamGeneStats& stats = geneStats_[i];
-                double ntr = 0.0;
-                if (vbOverdisp) {
-                    VbOverdispResult res = vbSolver.solve(stats.histogram);
-                    ntr = res.ntr_map;
-                } else {
-                    SlamResult res = solver.solve(stats.histogram);
-                    ntr = res.ntr;
-                }
+                const double ntr = fits[i].map;
                 const std::string& geneId = tr.geID[i];
                 const std::string& geneName = tr.geName[i].empty() ? tr.geID[i] : tr.geName[i];
                 const SlamDebugGeneStats& dbg = debugGeneStats_[i];
@@ -1157,8 +1108,9 @@ void SlamQuant::writeDebug(const Transcriptome& tr, double errorRate, double con
                     << geneName << "\t"
                     << stats.readCount << "\t"
                     << stats.conversions << "\t"
-                    << stats.coverage << "\t"
-                    << ntr << "\t"
+                    << stats.coverage << "\t";
+                if (fits[i].converged) out << ntr; else out << "NA";
+                out << "\t"
                     << kOverNT << "\t"
                     << dbg.exonicWeight << "\t"
                     << dbg.intronicWeight << "\t"
@@ -1334,49 +1286,10 @@ void SlamQuant::writeMismatchDetails(const std::string& outFile) const {
 std::unordered_map<uint32_t, std::tuple<double, double, double, double>> SlamQuant::getPositionTransitionData() const {
     std::unordered_map<uint32_t, std::tuple<double, double, double, double>> result;
     
-    // Extract ExonicSense category (index 1)
-    size_t catIdx = static_cast<size_t>(SlamMismatchCategory::ExonicSense);
-    const auto& positions = positionTransitions_[catIdx];
-    
-    // Genomic bases: A=0, C=1, G=2, T=3
-    // Transcript T->C corresponds to:
-    //   plus-strand: T->C
-    //   minus-strand: A->G (complement of T->C)
-    const int A_BASE = 0;
-    const int C_BASE = 1;
-    const int G_BASE = 2;
-    const int T_BASE = 3;
-    
-    for (size_t pos = 0; pos < positions.size(); ++pos) {
-        const SlamPositionStats& stats = positions[pos];
-        
-        double t_cov = 0.0;
-        double a_cov = 0.0;
-        double tc_mm = 0.0;
-        double ta_mm = 0.0;
-        
-        // Sum across overlap and opposite dimensions
-        for (int ov = 0; ov < 2; ++ov) {
-            for (int opp = 0; opp < 2; ++opp) {
-                t_cov += stats.coverage[ov][opp][T_BASE];
-                a_cov += stats.coverage[ov][opp][A_BASE];
-                
-                // Transcript T→C: genomic T->C plus genomic A->G
-                tc_mm += stats.mismatches[ov][opp][T_BASE][C_BASE];
-                tc_mm += stats.mismatches[ov][opp][A_BASE][G_BASE];
-                
-                // Transcript T→A control: genomic T->A plus genomic A->T
-                ta_mm += stats.mismatches[ov][opp][T_BASE][A_BASE];
-                ta_mm += stats.mismatches[ov][opp][A_BASE][T_BASE];
-            }
-        }
-        
-        double total_cov = t_cov + a_cov;
-        if (total_cov > 0.0) {
-            result[static_cast<uint32_t>(pos)] = std::make_tuple(total_cov, tc_mm, total_cov, ta_mm);
-        }
+    for (size_t pos = 0; pos < rnaTransitions_.size(); ++pos) {
+        const auto& totals = rnaTransitions_[pos];
+        if (totals[0] > 0) result[pos] = std::make_tuple(totals[0], totals[1], totals[0], totals[2]);
     }
-    
     return result;
 }
 
@@ -1799,7 +1712,8 @@ bool SlamSnpMask::loadVcfWithChrMap(const std::string& path,
         std::vector<std::string> snpAltList;
         for (int a = 1; a < rec->n_allele; ++a) {
             const char* alt = rec->d.allele[a];
-            if (isSnpAllele(alt) && alt[0] != ref[0]) {
+            const bool conversion = (ref[0] == 'T' && alt[0] == 'C') || (ref[0] == 'A' && alt[0] == 'G');
+            if (isSnpAllele(alt) && alt[0] != ref[0] && (!opts.conversionOnly || conversion)) {
                 snpAltIdx.push_back(a);
                 snpAltList.emplace_back(alt);
             }
@@ -1829,9 +1743,10 @@ bool SlamSnpMask::loadVcfWithChrMap(const std::string& path,
             const int* sampleGt = gt + sampleIndex * ploidy;
             bool missing = false;
             bool hasAlt = false;
-            bool hasSnpAlt = false;
+            snpAltList.clear();
             for (int i = 0; i < ploidy; ++i) {
-                if (sampleGt[i] == bcf_gt_missing) {
+                if (sampleGt[i] == bcf_int32_vector_end) break;
+                if (bcf_gt_allele(sampleGt[i]) < 0) {
                     missing = true;
                     continue;
                 }
@@ -1839,7 +1754,9 @@ bool SlamSnpMask::loadVcfWithChrMap(const std::string& path,
                 if (allele > 0) {
                     hasAlt = true;
                     if (std::find(snpAltIdx.begin(), snpAltIdx.end(), allele) != snpAltIdx.end()) {
-                        hasSnpAlt = true;
+                        const std::string called = rec->d.allele[allele];
+                        if (std::find(snpAltList.begin(), snpAltList.end(), called) == snpAltList.end())
+                            snpAltList.push_back(called);
                     }
                 }
             }
@@ -1849,7 +1766,7 @@ bool SlamSnpMask::loadVcfWithChrMap(const std::string& path,
                 }
                 continue;
             }
-            if (!hasAlt || !hasSnpAlt) {
+            if (!hasAlt || snpAltList.empty()) {
                 if (stats) {
                     stats->recordsNoAltGt++;
                 }
@@ -1985,6 +1902,43 @@ void SlamQuant::closeDumpWriter() {
     }
 }
 
+bool SlamQuant::collectBufferedVariance(SlamVarianceAnalyzer& analyzer, const SlamBufferedRead& read,
+                                      const SlamSnpMask* mask, int strandness) {
+    if ((read.mixedStrands && strandness == 0) || (strandness == 1 && read.oppositeStrand) ||
+        (strandness == 2 && !read.oppositeStrand)) return true;
+    std::vector<SlamBufferedConsensusObservation> candidates;
+    for (const auto& pos : read.positions) {
+        if (mask && mask->contains(pos.genomicPos)) {
+            if (!mask->positionOnly) return true;
+            continue;
+        }
+        SlamBufferedConsensusObservation obs;
+        obs.pos = &pos;
+        candidates.push_back(obs);
+    }
+    if (!analyzer.recordRead(read.readLength0, read.readLength1)) return false;
+    std::sort(candidates.begin(), candidates.end(), [](const SlamBufferedConsensusObservation& a,
+                                                       const SlamBufferedConsensusObservation& b) {
+        return a.pos->genomicPos < b.pos->genomicPos;
+    });
+    for (size_t i=0; i<candidates.size();) {
+        size_t end=i+1;
+        while (end<candidates.size() && candidates[end].pos->genomicPos == candidates[i].pos->genomicPos) ++end;
+        const SlamBufferedPosition* pos = nullptr;
+        if (chooseBufferedConsensusObservation(candidates, i, end, false, pos)) {
+            const bool plus = read.isMinus == read.oppositeStrand;
+            const bool trial = !read.isIntronic && pos->refBase == (plus ? 3 : 0);
+            const bool tc = trial && pos->readBase == (plus ? 1 : 2);
+            if (analyzer.separateMateHistograms())
+                analyzer.recordPositionMate(pos->readPos - (pos->secondMate ? read.readLength0 : 0),
+                                            pos->secondMate, pos->qual, trial, tc);
+            else analyzer.recordPosition(pos->readPos, pos->qual, trial, tc);
+        }
+        i=end;
+    }
+    return true;
+}
+
 // Replay buffered reads with trim applied
 // This is the core replay logic - processes buffered reads through the same
 // counting paths but with trim filtering applied
@@ -2013,8 +1967,11 @@ uint64_t SlamQuant::replayBufferedReads(SlamCompat* compat, const SlamSnpMask* s
             continue;
         }
         
+        const bool geneMinus = read.isMinus != read.oppositeStrand;
+        const bool mixed = read.mixedStrands && strandness == 0;
+        const bool firstGroup = !mixed || !geneMinus;
         // Apply SNP mask filter (check if any buffered genomic positions overlap mask)
-        if (snpMask != nullptr) {
+        if (snpMask && !snpMask->positionOnly) {
             bool hasSnpOverlap = false;
             for (const SlamBufferedPosition& pos : read.positions) {
                 if (snpMask->contains(pos.genomicPos)) {
@@ -2023,7 +1980,7 @@ uint64_t SlamQuant::replayBufferedReads(SlamCompat* compat, const SlamSnpMask* s
                 }
             }
             if (hasSnpOverlap) {
-                diag_.readsDroppedSnpMask++;
+                if (firstGroup) diag_.readsDroppedSnpMask++;
                 continue;
             }
         }
@@ -2035,12 +1992,12 @@ uint64_t SlamQuant::replayBufferedReads(SlamCompat* compat, const SlamSnpMask* s
         // Count T bases and conversions with trim filtering
         uint16_t nT = 0;
         uint16_t k = 0;
-        std::vector<uint32_t> mismatchPositions;
         bool snpDetect = snpDetectEnabled_ && !read.isIntronic;
         
         std::vector<SlamBufferedConsensusObservation> observations;
         observations.reserve(read.positions.size());
         for (const SlamBufferedPosition& pos : read.positions) {
+            if (snpMask && snpMask->positionOnly && snpMask->contains(pos.genomicPos)) continue;
             bool trimPass = true;
             if (compat) {
                 // Convert readPos to mate-local coordinates
@@ -2098,8 +2055,13 @@ uint64_t SlamQuant::replayBufferedReads(SlamCompat* compat, const SlamSnpMask* s
             }
 
             const SlamBufferedPosition* chosen = nullptr;
+            if (snpDetect && firstGroup && chooseBufferedConsensusObservation(observations, begin, end, false, chosen)) {
+                const bool conversion = (chosen->refBase == 3 && chosen->readBase == 1) ||
+                                        (chosen->refBase == 0 && chosen->readBase == 2);
+                recordSnpObservation(chosen->genomicPos, chosen->readBase != chosen->refBase, conversion);
+            }
             if (!chooseBufferedConsensusObservation(observations, begin, end, true, chosen)) {
-                if (compat) {
+                if (firstGroup && compat) {
                     bool anyTrimmed = false;
                     bool anyOverlapSkipped = false;
                     for (size_t i = begin; i < end; ++i) {
@@ -2125,29 +2087,30 @@ uint64_t SlamQuant::replayBufferedReads(SlamCompat* compat, const SlamSnpMask* s
         }
 
         const size_t callableLength = callablePositions.size();
-        diag_.callableLengthDistribution[callableLength]++;
+        if (firstGroup) diag_.callableLengthDistribution[callableLength]++;
         if (minCallableLength > 0 && callableLength < static_cast<size_t>(minCallableLength)) {
-            diag_.readsDroppedCallableLength++;
+            if (firstGroup) diag_.readsDroppedCallableLength++;
             continue;
         }
 
+        const double transitionWeight = mixed ? 0.5*read.weight : read.weight;
         for (const SlamBufferedPosition* posPtr : callablePositions) {
             if (posPtr == nullptr) {
                 continue;
             }
             const SlamBufferedPosition& pos = *posPtr;
             addTransitionBase(category, pos.readPos, pos.secondMate, pos.overlap,
-                              read.oppositeStrand, pos.refBase, pos.readBase, read.weight);
+                              read.oppositeStrand, pos.refBase, pos.readBase, transitionWeight, geneMinus);
             if (!read.oppositeStrand) {
                 addTransitionBase(senseCategory, pos.readPos, pos.secondMate, pos.overlap,
-                                  false, pos.refBase, pos.readBase, read.weight);
+                                  false, pos.refBase, pos.readBase, transitionWeight, geneMinus);
             }
 
             // Count T bases and conversions (for EM histogram)
             if (!read.isIntronic) {
                 bool isT = false;
                 bool isTc = false;
-                if (!read.isMinus) {
+                if (read.isMinus == read.oppositeStrand) {
                     isT = (pos.refBase == 3); // T
                     isTc = (pos.refBase == 3 && pos.readBase == 1); // T→C
                 } else {
@@ -2159,9 +2122,6 @@ uint64_t SlamQuant::replayBufferedReads(SlamCompat* compat, const SlamSnpMask* s
                     ++nT;
                     if (isTc) {
                         ++k;
-                        if (snpDetect) {
-                            mismatchPositions.push_back(static_cast<uint32_t>(pos.genomicPos));
-                        }
                     }
                 }
             }
@@ -2169,19 +2129,15 @@ uint64_t SlamQuant::replayBufferedReads(SlamCompat* compat, const SlamSnpMask* s
         
         // Add to gene counts (same logic as ReadAlign_slamQuant)
         if (!read.isIntronic) {
-            if (snpDetect && !mismatchPositions.empty()) {
-                for (uint32_t geneId : read.geneIds) {
-                    bufferSnpRead(geneId, nT, mismatchPositions, read.weight);
-                }
-            } else {
-                for (uint32_t geneId : read.geneIds) {
-                    addRead(geneId, nT, k, read.weight);
-                }
+            for (uint32_t geneId : read.geneIds) {
+                addRead(geneId, nT, k, read.weight);
             }
         }
         
-        diag_.readsProcessed++;
-        ++replayed;
+        if (firstGroup) {
+            ++diag_.readsProcessed;
+            ++replayed;
+        }
     }
     
     return replayed;

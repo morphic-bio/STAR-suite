@@ -108,7 +108,7 @@ public:
     enum SoloTypes : int32 {None=0, CB_UMI_Simple=1, CB_UMI_Complex=2, CB_samTagOut=3, SmartSeq=4};
     SoloTypes type;
     string strandStr;
-    int32 strand;   
+    int32 strand = -1;
     
     uint32 barcodeRead, barcodeReadIn;//which read is the barcode read = 0,1,2?
     uint32 barcodeStart, barcodeEnd;//start/end of barcode sequence on barcodeRead
@@ -163,7 +163,7 @@ public:
     uint32 nFeatures;//=features.size(), number of requested features
     
     int32 featureFirst; //which feature is the first on the list
-    array<bool,SoloFeatureTypes::N> featureYes; //which features are requested
+    array<bool,SoloFeatureTypes::N> featureYes{}; //which features are requested
     array<bool,SoloFeatureTypes::N> readInfoYes;//which features will need readInfo (for now only Gene and GeneFull)
     int velocytoReadInfoFeature() const {
         if (!featureYes[SoloFeatureTypes::Velocyto] && !featureYes[SoloFeatureTypes::VelocytoSimple])

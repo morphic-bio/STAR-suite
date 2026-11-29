@@ -1,6 +1,7 @@
 #ifndef SLAM_SNP_EM_H
 #define SLAM_SNP_EM_H
 
+#include "../SlamSnpCounts.h"
 #include <cstdint>
 #include <unordered_map>
 #include <string>
@@ -11,9 +12,17 @@ double log_binom_pmf(uint32_t n, uint32_t k, double p);
 // Log-space binomial tail CDF: log(P[X >= k | n, p])
 double log_binom_tail_cdf(uint32_t n, uint32_t k, double p);
 
-// Histogram key: (n, k) packed as uint32_t = (n << 16) | k
-// Value: weight (number of sites with this (n,k) pair)
-using SnpHistogram = std::unordered_map<uint32_t, uint64_t>;
+struct SlamSnpCountsHash {
+    std::size_t operator()(const SlamSnpCounts& counts) const {
+        const uint64_t key = (uint64_t(counts.coverage) << 32) | counts.mismatches;
+        return std::hash<uint64_t>{}(key);
+    }
+};
+
+// Histogram weights and EM responsibilities use the same full-width (n,k) bins.
+template<class T>
+using SnpCountBins = std::unordered_map<SlamSnpCounts, T, SlamSnpCountsHash>;
+using SnpHistogram = SnpCountBins<uint64_t>;
 
 struct SlamSnpEMResult {
     double p_ERR = 0.0;           // Learned error rate
@@ -63,15 +72,15 @@ private:
     
     // E-step: compute responsibilities
     void compute_responsibilities(const SnpHistogram& histogram,
-                                   std::unordered_map<uint32_t, double>& r_ERR,
-                                   std::unordered_map<uint32_t, double>& r_HET,
-                                   std::unordered_map<uint32_t, double>& r_HOM) const;
+                                   SnpCountBins<double>& r_ERR,
+                                   SnpCountBins<double>& r_HET,
+                                   SnpCountBins<double>& r_HOM) const;
     
     // M-step: update parameters
     void update_parameters(const SnpHistogram& histogram,
-                           const std::unordered_map<uint32_t, double>& r_ERR,
-                           const std::unordered_map<uint32_t, double>& r_HET,
-                           const std::unordered_map<uint32_t, double>& r_HOM);
+                           const SnpCountBins<double>& r_ERR,
+                           const SnpCountBins<double>& r_HET,
+                           const SnpCountBins<double>& r_HOM);
 };
 
 // Utility: log-space binomial PMF
