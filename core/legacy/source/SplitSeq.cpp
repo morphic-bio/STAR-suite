@@ -1,6 +1,7 @@
 #include "SplitSeq.h"
 #include "BarcodeEditDistance.h"
 #include "BarcodeAlignmentLikelihood.h"
+#include <cctype>
 #include <cstdio>
 #include <iomanip>
 #include <algorithm>
@@ -423,13 +424,26 @@ SampleMap::SampleMap(const std::string& path, const Decoder& decoder)
             firstRow = false; continue;
         }
         firstRow = false;
-        if (sample.empty() || sample.size() > 128 || sample == "unassigned" ||
+        // Names become directories; compare without case so that no two samples,
+        // and no sample and "unassigned", share a directory on a case-insensitive
+        // file system.
+        const auto folded = [](std::string s) {
+            for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return s;
+        };
+        if (sample.empty() || sample.size() > 128 || folded(sample) == "unassigned" ||
             sample.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") != std::string::npos ||
             sample.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") != 0)
             throw std::runtime_error("invalid or reserved split-seq sample name: " + sample);
         const auto canonical = decoder.canonicalFirstRound(barcode);
         auto it = std::find(samples_.begin(), samples_.end(), sample);
-        if (it == samples_.end()) { samples_.push_back(sample); it = samples_.end() - 1; }
+        if (it == samples_.end()) {
+            for (const auto& existing : samples_)
+                if (folded(existing) == folded(sample))
+                    throw std::runtime_error("split-seq sample names differ only by case: " + existing + " and " + sample);
+            samples_.push_back(sample);
+            it = samples_.end() - 1;
+        }
         size_t index = it - samples_.begin();
         auto added = assignment_.emplace(canonical, index);
         if (!added.second && added.first->second != index)

@@ -59,7 +59,8 @@ the remaining cDNA is usable, and barcode metrics include empty inserts.
 Construct removal happens **before** existing `clip*` processing, allowing
 CellRanger4 TSO and poly-A/poly-G clipping to remain enabled. Do not combine this
 option with `--trimCutadapt Yes`, whose existing general-purpose path bypasses
-ClipMate. The option is disabled by default and requires fixed SPLiT-seq mode.
+ClipMate. The option is disabled by default and requires `--soloSplitseqMode
+Fixed`; it has not been validated with `FixedEdit2`, which rejects it.
 Trimming totals are included in `Log.final.out`. Generic validation:
 `tests/test_splitseq_readthrough.py` (synthetic trim/count/routing cases) and
 `core/legacy/test/test_splitseq_trim.cpp` (direct boundary and mate checks).
@@ -117,7 +118,10 @@ and has no `summary.json`; use a directory only when `summary.json` is there.
 Add `--soloSplitseqSampleMap samples.tsv` to process pooled biological samples
 within **one sublibrary** directly from the paired FASTQs. The first two TSV
 columns are a round-1 barcode sequence and a sample name; an optional header is
-`round1_sequence` and `sample`. Extra metadata columns are ignored. For example:
+`round1_sequence` and `sample`. Extra metadata columns are ignored. Round 1
+here means the first segment given to `--soloSplitseqCBposition`, checked
+against the first list given to `--soloSplitseqWhitelist`; list the sample
+round first. For example:
 
 ```text
 round1_sequence sample
@@ -132,7 +136,8 @@ replacement. Canonical sequences absent from the observed column are accepted
 as well. Aliases of a canonical well must agree on the sample; conflicting
 assignments fail before alignment. Names must begin with an ASCII letter or
 number, contain only letters, numbers, `_`, `-`, or `.`, and be at most 128
-characters. `unassigned` is reserved.
+characters. `unassigned` is reserved, and names that differ only by letter case
+are rejected because each name becomes a directory.
 
 Reads are decoded and counted once with the **complete canonical cell barcode**.
 Grouping wells into one sample does not merge those wells. The default shared
@@ -144,7 +149,8 @@ Under `Solo.out/<feature>/`, outputs include:
 
 - `raw/`: complete pooled raw counts, retained for auditing.
 - `samples/<sample>/raw/` and `filtered/`: per-sample MEX matrices; nonempty
-  sample inputs also have `filtered/EmptyDrops/` diagnostics.
+  sample inputs also have `filtered/EmptyDrops/` diagnostics, whose cell
+  indices count the sample's own barcodes, not the pooled ones.
 - `samples/unassigned/raw/`: decoded cells whose round-1 well has no sample
   assignment. These counts are retained and excluded from cell calling.
 - `filtered/`: union of the independently called sample cells.
@@ -154,7 +160,8 @@ Under `Solo.out/<feature>/`, outputs include:
 
 Empty configured groups receive complete empty MEX matrices. `--soloCellFilter
 None` retains routing and raw outputs while omitting all filtered outputs. This
-initial implementation requires one UMI deduplication method,
+initial implementation requires `--soloSplitseqMode Fixed` (`FixedEdit2`
+rejects the sample map), one UMI deduplication method,
 `--soloMultiMappers Unique`, and the standard libscrna EmptyDrops backend with
 bootstrap (no legacy knee/backend or simple-only mode). Gene assignment retains
 the usual `--soloCrMultimapRescue` behavior. Separate sublibraries still need

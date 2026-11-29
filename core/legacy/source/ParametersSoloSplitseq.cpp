@@ -11,6 +11,13 @@ void ParametersSolo::initializeSplitseq() {
                       std::cerr, pP->inOut->logMain, EXIT_CODE_PARAMETER, *pP);
     };
     const bool edit2 = splitseqMode == "FixedEdit2";
+    // Detect an explicit value, including one equal to the default.
+    const auto given = [&](const string& name) {
+        for (const auto* param : pP->parArray)
+            if (param->nameString == name) return param->inputLevel > 0;
+        return false;
+    };
+    const bool trimOverlapGiven = given("soloSplitseqTrimMinOverlap");
     if (!edit2) {
         for (const auto* param : pP->parArray)
             if (param->inputLevel > 0 && (param->nameString == "soloSplitseqMinPosterior" ||
@@ -18,7 +25,7 @@ void ParametersSolo::initializeSplitseq() {
                 fail("--" + param->nameString + " requires --soloSplitseqMode FixedEdit2");
     }
     if (splitseqMode == "None") {
-        if (splitseqTrimAdapter != "-" || splitseqTrimMinOverlap != 21)
+        if (splitseqTrimAdapter != "-" || trimOverlapGiven)
             fail("--soloSplitseqTrimAdapter/TrimMinOverlap require --soloSplitseqMode Fixed");
         if (splitseqSampleMapFile != "-")
             fail("--soloSplitseqSampleMap requires --soloSplitseqMode Fixed");
@@ -28,7 +35,7 @@ void ParametersSolo::initializeSplitseq() {
     }
     if (splitseqMode != "Fixed" && !edit2) fail("--soloSplitseqMode must be None, Fixed or FixedEdit2");
     // Sample routing and read-through trimming were validated with the Hamming-1 decoder only.
-    if (edit2 && (splitseqTrimAdapter != "-" || splitseqTrimMinOverlap != 21 || splitseqSampleMapFile != "-"))
+    if (edit2 && (splitseqTrimAdapter != "-" || trimOverlapGiven || splitseqSampleMapFile != "-"))
         fail("--soloSplitseqTrimAdapter/TrimMinOverlap/SampleMap require --soloSplitseqMode Fixed; FixedEdit2 is not supported with them yet");
     if (edit2) {
         if (splitseqFrequencyBackup != "yes" && splitseqFrequencyBackup != "no")
@@ -70,7 +77,7 @@ void ParametersSolo::initializeSplitseq() {
         pP->inOut->logMain << "[SPLIT] R1 construct trimming: reverse complement of raw R2 "
             << splitseqTrimAdapter << "; libtrim adapter-only, min overlap=" << splitseqTrimMinOverlap
             << ", error rate=0.1; then existing clip*; R2 unchanged; alignment filters unchanged\n";
-    } else if (splitseqTrimMinOverlap != 21) {
+    } else if (trimOverlapGiven) {
         fail("--soloSplitseqTrimMinOverlap requires --soloSplitseqTrimAdapter");
     }
 

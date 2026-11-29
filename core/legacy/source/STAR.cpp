@@ -3544,7 +3544,8 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                 qcHtmlPath = P.outFileNamePrefix + "trim_qc.html";
             }
 
-            std::string stageLabel = (P.trimCutadapt == "Yes") ? "trimmed" : "raw";
+            // Split-pool read-through trimming shortens R1 before the report sees it.
+            std::string stageLabel = (P.trimCutadapt == "Yes" || P.pSolo.splitseqTrimLength != 0) ? "trimmed" : "raw";
             // A sharded run wants the accumulator itself, not a rendered
             // report: the reads are in memory exactly once, here, and the
             // gather can merge these dumps without revisiting a read or a BAM.
