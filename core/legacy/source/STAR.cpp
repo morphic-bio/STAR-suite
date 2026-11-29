@@ -3428,7 +3428,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         }
         
         // Generate comprehensive QC report if requested
-        if (!P.quant.slam.slamQcReport.empty()) {
+        if (!P.quant.slam.slamQcReport.empty() && P.quant.slam.slamQcReport != "-") {
             std::string qcJsonPath = P.quant.slam.slamQcReport + ".slam_qc.json";
             std::string qcHtmlPath = P.quant.slam.slamQcReport + ".slam_qc.html";
             uint32_t mateLen0_qc = 0, mateLen1_qc = 0;
