@@ -647,6 +647,10 @@ class Parameters {
                 bool autoTrimReplayDone = false;         // Whether second pass has completed
                 bool autoTrimDetectionPass = false;      // True during single-threaded detection pass
                 bool perFileProcessing = false;          // True when processing files one at a time (for trimScope=per-file)
+                struct LaneTrims {
+                    int trim5p[2], trim3p[2];
+                };
+                vector<LaneTrims> bySJoutLaneTrims;       // Original trims for deferred stage-two reads
                 int currentFileIndex = 0;                // Current file being processed in per-file mode
                 int totalFileCount = 0;                  // Total number of input files
                 int skipToFileIndex = -1;                // Skip reads until reaching this file index (-1=disabled)

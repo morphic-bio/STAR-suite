@@ -168,7 +168,7 @@ SlamSnpMask discoverSampleSnps(Parameters& p, Genome& genome, Transcriptome* tra
 
     p.inOut->logMain << "SLAM SNP discovery: scanning sample before quantification\n" << flush;
     mapThreadsSpawn(pass, chunks.data());
-    if (pass.outFilterBySJoutStage == 1 && pass.quant.slam.trimScope != "per-file") {
+    if (pass.outFilterBySJoutStage == 1) {
         outputSJ(chunks.data(), pass);
         pass.readFilesIndex = -1;
         pass.outFilterBySJoutStage = 2;
@@ -2049,6 +2049,8 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         // Track cumulative read index offset for global read IDs across files
         uint64 cumulativeReadOffset = 0;
         
+        P.quant.slam.bySJoutLaneTrims.clear();
+
         // Process each file: detection + mapping
         for (int fileIdx = 0; fileIdx < P.quant.slam.totalFileCount; fileIdx++) {
             P.quant.slam.currentFileIndex = fileIdx;
@@ -2295,12 +2297,20 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             P.runThreadN = originalRunThreadN;
             P.readMapNumber = originalReadMapNumber;
             
+            if (P.outFilterBySJoutStage == 1) {
+                const auto& slam = P.quant.slam;
+                P.quant.slam.bySJoutLaneTrims.push_back({
+                    {slam.compatTrim5p[0], slam.compatTrim5p[1]},
+                    {slam.compatTrim3p[0], slam.compatTrim3p[1]}
+                });
+            }
             // Reinitialize SlamCompat for all threads with new trims
             for (int ii = 0; ii < P.runThreadN; ii++) {
                 if (RAchunk[ii] != nullptr) {
                     RAchunk[ii]->reinitSlamCompat(P.quant.slam.compatTrim5p[0], P.quant.slam.compatTrim3p[0],
                                                   P.quant.slam.compatTrim5p[1], P.quant.slam.compatTrim3p[1]);
-                    if (fileIdx > 0) {
+                    // BySJout copies the accumulated streams only after stage two.
+                    if (fileIdx > 0 && P.outFilterBySJoutStage != 1) {
                         RAchunk[ii]->resetCopiedOutputsForNextFile();
                     }
                 }
@@ -2469,7 +2479,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         mapThreadsSpawn(P, RAchunk);
     }
 
-    if (!bridgeReplaySkipMapping && P.outFilterBySJoutStage == 1 && !perFileMappingDone)
+    if (!bridgeReplaySkipMapping && P.outFilterBySJoutStage == 1)
     { // completed stage 1, go to stage 2
         P.inOut->logMain << "Completed stage 1 mapping of outFilterBySJout mapping\n"
                          << flush;

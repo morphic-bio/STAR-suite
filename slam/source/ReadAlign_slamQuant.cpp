@@ -110,6 +110,12 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
     if (slamQuant == nullptr || weight <= 0.0) {
         return false;
     }
+    // The BySJout spool records the originating lane on every held fragment.
+    // Mapping workers own their SlamCompat, so replay can restore its actual trims.
+    if (P.outFilterBySJoutStage == 2 && !P.quant.slam.bySJoutLaneTrims.empty()) {
+        const auto& trims = P.quant.slam.bySJoutLaneTrims.at(readFilesIndex);
+        slamCompat->updateTrims(trims.trim5p[0], trims.trim3p[0], trims.trim5p[1], trims.trim3p[1]);
+    }
     bool debugEnabled = slamQuant->debugEnabled();
     bool debugReadMatch = false;
     if (debugEnabled) {
@@ -220,7 +226,7 @@ bool ReadAlign::slamCollectGeneStrand(const Transcript& trOut, const std::set<ui
         dumpRead.weight = weight;
         dumpRead.isIntronic = isIntronic;
         dumpRead.mixedStrands = mixed;
-        dumpRead.fileIndex = static_cast<uint32_t>(P.quant.slam.currentFileIndex);
+        dumpRead.fileIndex = readFilesIndex;
     }
     bool snpDetect = slamQuant->snpDetectEnabled() && !isIntronic;
     std::vector<uint32_t> debugConvReadPos;
