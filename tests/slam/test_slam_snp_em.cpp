@@ -137,11 +137,11 @@ int test_em_error_only() {
     // Create histogram with only error-like sites (low mismatch fraction)
     SnpHistogram hist;
     // Sites with n=50, k=0 (no mismatches)
-    hist[(50 << 16) | 0] = 10000;
+    hist[{50, 0}] = 10000;
     // Sites with n=50, k=1 (very low mismatch)
-    hist[(50 << 16) | 1] = 500;
+    hist[{50, 1}] = 500;
     // Sites with n=50, k=2
-    hist[(50 << 16) | 2] = 50;
+    hist[{50, 2}] = 50;
     
     SlamSnpEM em(100, 1e-8);
     SlamSnpEMResult result = em.fit(hist);
@@ -165,19 +165,19 @@ int test_em_mixed() {
     SnpHistogram hist;
     
     // Error-like sites (low mismatch)
-    hist[(100 << 16) | 0] = 8000;
-    hist[(100 << 16) | 1] = 1000;
-    hist[(100 << 16) | 2] = 200;
+    hist[{100, 0}] = 8000;
+    hist[{100, 1}] = 1000;
+    hist[{100, 2}] = 200;
     
     // Heterozygous SNP-like sites (~50% mismatch)
-    hist[(100 << 16) | 45] = 30;
-    hist[(100 << 16) | 50] = 50;
-    hist[(100 << 16) | 55] = 30;
+    hist[{100, 45}] = 30;
+    hist[{100, 50}] = 50;
+    hist[{100, 55}] = 30;
     
     // Homozygous SNP-like sites (~95% mismatch)
-    hist[(100 << 16) | 93] = 10;
-    hist[(100 << 16) | 95] = 20;
-    hist[(100 << 16) | 97] = 10;
+    hist[{100, 93}] = 10;
+    hist[{100, 95}] = 20;
+    hist[{100, 97}] = 10;
     
     SlamSnpEM em(100, 1e-8);
     SlamSnpEMResult result = em.fit(hist);
@@ -208,8 +208,8 @@ int test_posterior_boundaries() {
     
     // Fit on some data first
     SnpHistogram hist;
-    hist[(50 << 16) | 0] = 1000;
-    hist[(50 << 16) | 1] = 100;
+    hist[{50, 0}] = 1000;
+    hist[{50, 1}] = 100;
     em.fit(hist);
     
     // n=0 should return 0
@@ -260,6 +260,21 @@ int main() {
     std::cerr << "\n=== EM mixed data ===\n";
     failed += test_em_mixed();
     
+    SnpHistogram deep;
+    deep[{160000, 160}] = 1000;
+    deep[{160000, 80000}] = 250;
+    deep[{160000, 152000}] = 100;
+    SlamSnpEM deepModel(50, 1e-8);
+    const auto fit = deepModel.fit(deep);
+    failed += check(fit.converged && approxEqual(fit.pi_HET, 250.0/1350) &&
+                    approxEqual(fit.p_ERR, .001), "EM preserves both full-width counts");
+    failed += check(std::isfinite(log_binom_pmf(UINT32_MAX, 2, .001)), "PMF handles maximum depth");
+    failed += check(approxEqual(log_binom_tail_cdf(UINT32_MAX, UINT32_MAX, .95),
+                               UINT32_MAX * std::log(.95), 1e-5), "upper tail at maximum depth terminates");
+    failed += check(approxEqual(log_binom_tail_cdf(100000, 1, 1e-6),
+                               std::log(-std::expm1(100000 * std::log1p(-1e-6))), 1e-9),
+                    "deep lower-tail complement matches exact formula");
+
     std::cerr << "\n=== posterior boundaries ===\n";
     failed += test_posterior_boundaries();
     

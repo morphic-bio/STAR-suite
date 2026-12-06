@@ -33,14 +33,16 @@ int main() {
 
     // ExonicSense position 0:
     // genomic T->C (plus strand) weight 10
-    slam.addTransitionBase(SlamMismatchCategory::ExonicSense, 0, false, false, false, 3, 1, 10.0);
+    slam.addTransitionBase(SlamMismatchCategory::Exonic, 0, false, false, false, 3, 1, 10.0, false);
     // genomic A->G (minus strand transcript T->C) weight 5
-    slam.addTransitionBase(SlamMismatchCategory::ExonicSense, 0, false, false, false, 0, 2, 5.0);
+    slam.addTransitionBase(SlamMismatchCategory::Exonic, 0, false, false, false, 0, 2, 5.0, true);
     // genomic T->A (control) weight 2
-    slam.addTransitionBase(SlamMismatchCategory::ExonicSense, 0, false, false, false, 3, 0, 2.0);
+    slam.addTransitionBase(SlamMismatchCategory::Exonic, 0, false, false, false, 3, 0, 2.0, false);
     // genomic A->T (control on minus strand) weight 3
-    slam.addTransitionBase(SlamMismatchCategory::ExonicSense, 0, false, false, false, 0, 3, 3.0);
+    slam.addTransitionBase(SlamMismatchCategory::Exonic, 0, false, false, false, 0, 3, 3.0, true);
 
+    // Genomic A>G on a plus gene is an RNA A>G and adds no convertible trial.
+    slam.addTransitionBase(SlamMismatchCategory::Exonic, 0, false, false, true, 0, 2, 30.0, false);
     auto data = slam.getPositionTransitionData();
     failed += check(data.size() == 1, "transition data size == 1");
     auto it = data.find(0);

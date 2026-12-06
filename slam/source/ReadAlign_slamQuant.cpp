@@ -27,30 +27,6 @@ inline bool containsPosAny(const std::vector<GenomicInterval>& intervals, uint64
     return false;
 }
 
-inline bool isOppositeStrand(const Transcriptome& tr, const std::set<uint32_t>& geneIds, uint8_t readStr) {
-    bool anySense = false;
-    bool anyOpposite = false;
-    for (uint32_t geneId : geneIds) {
-        if (geneId >= tr.geStr.size()) {
-            continue;
-        }
-        uint8_t geneStr = tr.geStr[geneId];
-        if (geneStr == 0) {
-            continue;
-        }
-        bool sense = (geneStr == static_cast<uint8_t>(readStr + 1));
-        anySense = anySense || sense;
-        anyOpposite = anyOpposite || !sense;
-        if (anySense && anyOpposite) {
-            break;
-        }
-    }
-    if (anySense) {
-        return false;
-    }
-    return anyOpposite;
-}
-
 struct SlamConsensusObservation {
     uint64_t genomicPos = 0;
     uint32_t readPos = 0;
@@ -62,6 +38,7 @@ struct SlamConsensusObservation {
     bool secondMate = false;
     bool overlap = false;
     bool trimPass = true;
+    bool snpPass = true;
     bool isT = false;
     bool isTc = false;
     bool isSnpConv = false;
@@ -69,13 +46,14 @@ struct SlamConsensusObservation {
 
 inline bool chooseConsensusObservation(const std::vector<SlamConsensusObservation>& observations,
                                        size_t begin, size_t end, bool requireTrimPass,
-                                       SlamConsensusObservation& chosen) {
+                                       SlamConsensusObservation& chosen, bool forPileup = false) {
     if (begin >= end) {
         return false;
     }
 
     int agreedBase = -1;
     for (size_t i = begin; i < end; ++i) {
+        if (forPileup && !observations[i].snpPass) continue;
         int base = static_cast<int>(observations[i].readBase);
         if (agreedBase < 0) {
             agreedBase = base;
@@ -87,7 +65,7 @@ inline bool chooseConsensusObservation(const std::vector<SlamConsensusObservatio
     const SlamConsensusObservation* best = nullptr;
     for (size_t i = begin; i < end; ++i) {
         const SlamConsensusObservation& obs = observations[i];
-        if (requireTrimPass && !obs.trimPass) {
+        if ((forPileup && !obs.snpPass) || (requireTrimPass && !obs.trimPass)) {
             continue;
         }
         if (best == nullptr || obs.qual > best->qual ||
@@ -132,6 +110,12 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
     if (slamQuant == nullptr || weight <= 0.0) {
         return false;
     }
+    // The BySJout spool records the originating lane on every held fragment.
+    // Mapping workers own their SlamCompat, so replay can restore its actual trims.
+    if (P.outFilterBySJoutStage == 2 && !P.quant.slam.bySJoutLaneTrims.empty()) {
+        const auto& trims = P.quant.slam.bySJoutLaneTrims.at(readFilesIndex);
+        slamCompat->updateTrims(trims.trim5p[0], trims.trim3p[0], trims.trim5p[1], trims.trim3p[1]);
+    }
     bool debugEnabled = slamQuant->debugEnabled();
     bool debugReadMatch = false;
     if (debugEnabled) {
@@ -160,16 +144,61 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
         return false;
     }
 
-    // Record read for variance analysis (only during detection pass)
-    bool varianceCollecting = false;
-    if (slamQuant && slamQuant->varianceAnalysisEnabled() && P.quant.slam.autoTrimDetectionPass) {
-        varianceCollecting = slamQuant->recordVarianceRead();
+    std::set<uint32_t> groups[2];
+    for (uint32_t id : geneIds) {
+        if (id >= chunkTr->geStr.size()) continue;
+        const unsigned strand = chunkTr->geStr[id];
+        if (strand != 1 && strand != 2) continue;  // No annotated RNA direction.
+        const bool opposite = (strand - 1 != trOut.Str);
+        if ((P.quant.slam.strandness == 1 && opposite) ||
+            (P.quant.slam.strandness == 2 && !opposite)) {
+            // The strand filter acts per gene, so the debug tables record it per gene.
+            if (debugEnabled && slamQuant->debugGeneEnabled(id)) {
+                slamQuant->debugCountDrop(id, SlamDebugDropReason::Strandness);
+            }
+            if (debugEnabled && (debugReadMatch || slamQuant->debugGeneEnabled(id))) {
+                std::string name(readName ? readName : "");
+                name = name.substr(0, name.find_first_of(" \t"));
+                if (!name.empty() && name[0] == '@') name.erase(0, 1);
+                SlamDebugReadRecord rec;
+                rec.readName = name;
+                rec.readLoc = buildReadLoc(trOut, genOut);
+                rec.geneId = id;
+                rec.intronic = isIntronic;
+                rec.oppositeStrand = opposite;
+                rec.weight = weight;
+                rec.readLength = static_cast<uint32_t>(readLength[0] + readLength[1]);
+                rec.status = SlamDebugDropReason::Strandness;
+                slamQuant->debugLogRead(rec);
+            }
+            continue;
+        }
+        groups[strand - 1].insert(id);
     }
-    
+    if (groups[0].empty() && groups[1].empty()) {
+        ++slamQuant->diagnostics().readsDroppedStrandness;
+        return false;
+    }
+    const bool mixed = !groups[0].empty() && !groups[1].empty();
+    bool counted = false;
+    for (unsigned strand = 0; strand < 2; ++strand) {
+        if (groups[strand].empty()) continue;
+        counted |= slamCollectGeneStrand(trOut, groups[strand], weight, isIntronic,
+                                         strand == 1, mixed, !mixed || strand == 0);
+    }
+    return counted;
+}
+
+bool ReadAlign::slamCollectGeneStrand(const Transcript& trOut, const std::set<uint32_t>& geneIds,
+                                      double weight, bool isIntronic, bool isMinus,
+                                      bool mixed, bool firstGroup) {
+    const bool debugEnabled = slamQuant->debugEnabled();
+    const bool debugReadMatch = debugEnabled && slamQuant->debugReadMatch(readName);
+    const bool varianceCollecting = !mixed && P.quant.slam.autoTrimDetectionPass &&
+        slamQuant->varianceAnalysisEnabled() && slamQuant->recordVarianceRead(readLength[0], readLength[1]);
     char* R = Read1[trOut.roStr == 0 ? 0 : 2];
-    bool isMinus = (trOut.Str == 1);
-    bool oppositeStrand = isOppositeStrand(*chunkTr, geneIds, trOut.Str);
-    
+    const bool oppositeStrand = (isMinus != (trOut.Str == 1));
+
     bool debugGeneMatch = false;
     if (debugEnabled && slamQuant->debugGenesEnabled()) {
         for (uint32_t geneId : geneIds) {
@@ -194,52 +223,6 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
         }
         readLocStr = buildReadLoc(trOut, genOut);
     }
-    if (P.quant.slam.strandness == 1 && oppositeStrand) {
-        slamQuant->diagnostics().readsDroppedStrandness++;
-        if (debugEnabled) {
-            for (uint32_t geneId : geneIds) {
-                if (slamQuant->debugGeneEnabled(geneId)) {
-                    slamQuant->debugCountDrop(geneId, SlamDebugDropReason::Strandness);
-                }
-                if (debugReadMatch || slamQuant->debugGeneEnabled(geneId)) {
-                    SlamDebugReadRecord rec;
-                    rec.readName = readNameStr;
-                    rec.readLoc = readLocStr;
-                    rec.geneId = geneId;
-                    rec.intronic = isIntronic;
-                    rec.oppositeStrand = oppositeStrand;
-                    rec.weight = weight;
-                    rec.readLength = readLen;
-                    rec.status = SlamDebugDropReason::Strandness;
-                    slamQuant->debugLogRead(rec);
-                }
-            }
-        }
-        return false;
-    }
-    if (P.quant.slam.strandness == 2 && !oppositeStrand) {
-        slamQuant->diagnostics().readsDroppedStrandness++;
-        if (debugEnabled) {
-            for (uint32_t geneId : geneIds) {
-                if (slamQuant->debugGeneEnabled(geneId)) {
-                    slamQuant->debugCountDrop(geneId, SlamDebugDropReason::Strandness);
-                }
-                if (debugReadMatch || slamQuant->debugGeneEnabled(geneId)) {
-                    SlamDebugReadRecord rec;
-                    rec.readName = readNameStr;
-                    rec.readLoc = readLocStr;
-                    rec.geneId = geneId;
-                    rec.intronic = isIntronic;
-                    rec.oppositeStrand = oppositeStrand;
-                    rec.weight = weight;
-                    rec.readLength = readLen;
-                    rec.status = SlamDebugDropReason::Strandness;
-                    slamQuant->debugLogRead(rec);
-                }
-            }
-        }
-        return false;
-    }
     SlamMismatchCategory category = isIntronic ? SlamMismatchCategory::Intronic : SlamMismatchCategory::Exonic;
     SlamMismatchCategory senseCategory = isIntronic ? SlamMismatchCategory::IntronicSense : SlamMismatchCategory::ExonicSense;
 
@@ -258,15 +241,15 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
         dumpRead.readName = name;
         dumpRead.readLength0 = static_cast<uint32_t>(readLength[0]);
         dumpRead.readLength1 = static_cast<uint32_t>(readLength[1]);
-        dumpRead.isMinus = isMinus;
+        dumpRead.isMinus = (trOut.Str == 1);
         dumpRead.oppositeStrand = oppositeStrand;
         dumpRead.geneIds.assign(geneIds.begin(), geneIds.end());
         dumpRead.weight = weight;
         dumpRead.isIntronic = isIntronic;
-        dumpRead.fileIndex = static_cast<uint32_t>(P.quant.slam.currentFileIndex);
+        dumpRead.mixedStrands = mixed;
+        dumpRead.fileIndex = readFilesIndex;
     }
     bool snpDetect = slamQuant->snpDetectEnabled() && !isIntronic;
-    std::vector<uint32_t> mismatchPositions;
     std::vector<uint32_t> debugConvReadPos;
     std::vector<uint64_t> debugConvGenPos;
     bool capturePositions = debugThisRead && !isIntronic;
@@ -278,14 +261,14 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
     uint16_t nT = 0;
     uint16_t k = 0;
 
-    if (slamSnpMask != nullptr) {
+    if (slamSnpMask && !slamSnpMask->positionOnly) {
         for (uint iex = 0; iex < trOut.nExons; ++iex) {
             uint64 gStart = trOut.exons[iex][EX_G];
             uint64 len = trOut.exons[iex][EX_L];
             for (uint64 ii = 0; ii < len; ++ii) {
                 uint64 gpos = gStart + ii;
                 if (slamSnpMask->contains(gpos)) {
-                    slamQuant->diagnostics().readsDroppedSnpMask++;
+                    if (firstGroup) slamQuant->diagnostics().readsDroppedSnpMask++;
                     if (debugEnabled) {
                         for (uint32_t geneId : geneIds) {
                             if (slamQuant->debugGeneEnabled(geneId)) {
@@ -386,12 +369,10 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
 
     auto qualityForPosition = [&](bool secondMate, uint32_t mateLocalPos,
                                   uint32_t mateLen) -> uint8_t {
-        uint8_t qual = 30;
-        const uint mate = secondMate ? 1 : 0;
-        if (Qual0 && Qual0[mate] && mateLocalPos < mateLen && mateLocalPos < strlen(Qual0[mate])) {
-            qual = static_cast<uint8_t>(Qual0[mate][mateLocalPos] - 33);
-        }
-        return qual;
+        const unsigned mate = secondMate ? 1 : 0;
+        const uint32_t cycle = mateLocalPos + clipMates[mate][0].clippedN;
+        if (mateLocalPos >= mateLen || cycle >= readLengthOriginal[mate]) return 0;
+        return std::max(0, static_cast<int>(Qual0[mate][cycle]) - 33);
     };
 
     auto overlapForPosition = [&](bool secondMate, uint64_t gpos) -> bool {
@@ -402,6 +383,35 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
         return containsPosAny(mateIntervals[1 - mate], gpos);
     };
 
+    const auto& filters = P.quant.slamSnpMask;
+    const uint mapq = alignmentMapQ(nTr);
+    std::vector<GenomicInterval> excludedCycles[2];
+    // Coordinates here follow the alignment, including the spacer between mates.
+    // Spans cover both flanks even if a nearby aligned block is shorter than the flank.
+    if (filters.collecting) {
+        for (uint i = 0; i < trOut.nExons; ++i) {
+            const uint mate = trOut.exons[i][EX_iFrag];
+            const uint64_t start = trOut.exons[i][EX_R], end = start + trOut.exons[i][EX_L];
+            const uint leftMate = hasMate ? trOut.Str : 0;
+            const uint64_t offset = mate == leftMate ? 0 : readLength[leftMate] + 1;
+            const bool reversed = hasMate ? mate != trOut.Str : trOut.Str != 0;
+            uint before = 0, after = 0;
+            if (i == 0 || trOut.exons[i-1][EX_iFrag] != mate) {
+                if (start > offset || clipMates[mate][reversed].clippedN) before = filters.indelFlank;
+            }
+            if (i+1 == trOut.nExons || trOut.exons[i+1][EX_iFrag] != mate) {
+                if (end < offset + readLength[mate] || clipMates[mate][!reversed].clippedN) after = filters.indelFlank;
+            } else {
+                const uint64_t next = trOut.exons[i+1][EX_R];
+                const bool splice = trOut.canonSJ[i] >= 0 || trOut.sjAnnot[i] == 1;
+                after = splice ? filters.junctionFlank : filters.indelFlank;
+                if (next > end) after = std::max(after, static_cast<uint>(filters.indelFlank));
+                if (after) addInterval(excludedCycles[mate], next, next + after - 1);
+            }
+            if (before) addInterval(excludedCycles[mate], start, start + before - 1);
+            if (after && end) addInterval(excludedCycles[mate], end > after ? end-after : 0, end-1);
+        }
+    }
     std::vector<SlamConsensusObservation> observations;
     observations.reserve(static_cast<size_t>(readLength[0] + readLength[1]));
 
@@ -412,6 +422,8 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
 
         for (uint64 ii = 0; ii < len; ++ii) {
             uint64 gpos = gStart + ii;
+            if ((slamSnpMask && slamSnpMask->positionOnly && slamSnpMask->contains(gpos)) ||
+                (P.quant.slam.detectedMask && P.quant.slam.detectedMask->contains(gpos))) continue;
             uint8_t r1 = static_cast<uint8_t>(R[rStart + ii]);
             uint8_t g1 = static_cast<uint8_t>(genOut.G[gpos]);
             if (r1 > 3 || g1 > 3) {
@@ -476,6 +488,8 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
             obs.secondMate = secondMate;
             obs.overlap = overlap;
             obs.trimPass = trimPass;
+            obs.snpPass = !filters.collecting || (mapq >= static_cast<uint>(filters.minMapQ) &&
+                qual >= filters.minBaseQ && !containsPosAny(excludedCycles[secondMate], rposRaw));
             obs.isT = isT;
             obs.isTc = isTc;
             obs.isSnpConv = (g1 == 3 && r1 == 1) || (g1 == 0 && r1 == 2);
@@ -505,34 +519,37 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
         }
 
         SlamConsensusObservation untrimmedObs;
-        if (chooseConsensusObservation(observations, begin, end, false, untrimmedObs)) {
-            if (varianceCollecting) {
-                if (hasMate && readLength[1] > 0 && slamQuant->varianceSeparateMates()) {
-                    uint8_t mateVarIndex = untrimmedObs.secondMate ? 1 : 0;
-                    slamQuant->recordVariancePosition(untrimmedObs.mateLocalPos, mateVarIndex,
-                                                      untrimmedObs.qual, untrimmedObs.isT,
-                                                      untrimmedObs.isTc);
-                } else {
-                    slamQuant->recordVariancePosition(untrimmedObs.readPos, untrimmedObs.qual,
-                                                      untrimmedObs.isT, untrimmedObs.isTc);
-                }
-            }
-            if (snpDetect) {
-                bool isAnyMis = (untrimmedObs.refBase != untrimmedObs.readBase);
-                if (slamQuant->snpSiteDebugEnabled()) {
-                    slamQuant->debugSnpSiteObserve(untrimmedObs.genomicPos, isAnyMis,
-                                                   untrimmedObs.isSnpConv, weight,
-                                                   trOut.primaryFlag, trOut.mapq);
-                }
-                slamQuant->recordSnpObservation(untrimmedObs.genomicPos, isAnyMis,
-                                                untrimmedObs.isSnpConv);
+        if (varianceCollecting && chooseConsensusObservation(observations, begin, end, false, untrimmedObs)) {
+            if (hasMate && readLength[1] > 0 && slamQuant->varianceSeparateMates()) {
+                uint8_t mateVarIndex = untrimmedObs.secondMate ? 1 : 0;
+                slamQuant->recordVariancePosition(untrimmedObs.mateLocalPos, mateVarIndex,
+                                                  untrimmedObs.qual, untrimmedObs.isT,
+                                                  untrimmedObs.isTc);
+            } else {
+                slamQuant->recordVariancePosition(untrimmedObs.readPos, untrimmedObs.qual,
+                                                  untrimmedObs.isT, untrimmedObs.isTc);
             }
         }
+        if ((snpDetect || (!isIntronic && slamQuant->snpSiteDebugEnabled())) && firstGroup &&
+            chooseConsensusObservation(observations, begin, end, false, untrimmedObs, true)) {
+            bool isAnyMis = (untrimmedObs.refBase != untrimmedObs.readBase);
+            if (slamQuant->snpSiteDebugEnabled()) {
+                slamQuant->debugSnpSiteObserve(untrimmedObs.genomicPos, isAnyMis,
+                                               untrimmedObs.isSnpConv, weight,
+                                               trOut.primaryFlag, mapq);
+            }
+            slamQuant->recordSnpObservation(untrimmedObs.genomicPos, isAnyMis,
+                                            untrimmedObs.isSnpConv);
+        }
 
+        if (P.quant.slam.detectingSnps) {
+            begin = end;
+            continue;
+        }
         SlamConsensusObservation obs;
         if (chooseConsensusObservation(observations, begin, end, true, obs)) {
             callableObservations.push_back(obs);
-        } else if (slamCompat) {
+        } else if (firstGroup && slamCompat) {
             bool anyTrimmed = false;
             bool anyOverlapSkipped = false;
             for (size_t i = begin; i < end; ++i) {
@@ -552,25 +569,28 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
         begin = end;
     }
 
+    if (P.quant.slam.detectingSnps) return true;
+
     // Commit dump record (after position buffering)
     if (dumpEnabled) {
         slamQuant->bufferDumpRead(std::move(dumpRead));
     }
 
     const size_t callableLength = callableObservations.size();
-    slamQuant->diagnostics().callableLengthDistribution[callableLength]++;
+    if (firstGroup) slamQuant->diagnostics().callableLengthDistribution[callableLength]++;
     const int minCallableLength = P.quant.slam.minCallableLength;
     if (minCallableLength > 0 && callableLength < static_cast<size_t>(minCallableLength)) {
-        slamQuant->diagnostics().readsDroppedCallableLength++;
+        if (firstGroup) slamQuant->diagnostics().readsDroppedCallableLength++;
         return false;
     }
 
+    const double transitionWeight = mixed ? weight * 0.5 : weight;
     for (const SlamConsensusObservation& obs : callableObservations) {
         slamQuant->addTransitionBase(category, obs.readPos, obs.secondMate, obs.overlap,
-                                     oppositeStrand, obs.refBase, obs.readBase, weight);
+                                     oppositeStrand, obs.refBase, obs.readBase, transitionWeight, isMinus);
         if (!oppositeStrand) {
             slamQuant->addTransitionBase(senseCategory, obs.readPos, obs.secondMate,
-                                         obs.overlap, false, obs.refBase, obs.readBase, weight);
+                                         obs.overlap, false, obs.refBase, obs.readBase, transitionWeight, isMinus);
         }
 
         if (!isIntronic && obs.isT) {
@@ -580,9 +600,6 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
                 if (capturePositions) {
                     debugConvReadPos.push_back(obs.readPos);
                     debugConvGenPos.push_back(obs.genomicPos);
-                }
-                if (snpDetect) {
-                    mismatchPositions.push_back(static_cast<uint32_t>(obs.genomicPos));
                 }
             }
         }
@@ -619,7 +636,6 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
         convReadPosStr = joinU32(debugConvReadPos);
         convGenPosStr = joinU64(debugConvGenPos);
     }
-    bool snpBuffered = (snpDetect && !mismatchPositions.empty());
     if (debugEnabled && debugThisRead) {
         for (uint32_t geneId : geneIds) {
             if (debugReadMatch || slamQuant->debugGeneEnabled(geneId)) {
@@ -634,7 +650,6 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
                 rec.k = k;
                 rec.readLength = readLen;
                 rec.status = SlamDebugDropReason::None;
-                rec.snpBuffered = snpBuffered;
                 rec.convReadPos = convReadPosStr;
                 rec.convGenPos = convGenPosStr;
                 slamQuant->debugLogRead(rec);
@@ -643,16 +658,10 @@ bool ReadAlign::slamCollect(const Transcript& trOut, const std::set<uint32_t>& g
     }
 
     if (!isIntronic) {
-        if (snpDetect && !mismatchPositions.empty()) {
-            for (uint32_t geneId : geneIds) {
-                slamQuant->bufferSnpRead(geneId, nT, mismatchPositions, weight);
-            }
-        } else {
-            for (uint32_t geneId : geneIds) {
-                slamQuant->addRead(geneId, nT, k, weight);
-            }
+        for (uint32_t geneId : geneIds) {
+            slamQuant->addRead(geneId, nT, k, weight);
         }
     }
-    slamQuant->diagnostics().readsProcessed++;
+    if (firstGroup) slamQuant->diagnostics().readsProcessed++;
     return true;
 }

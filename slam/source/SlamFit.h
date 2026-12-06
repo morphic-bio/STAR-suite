@@ -12,19 +12,8 @@ struct SlamFitParameters {
 };
 struct SlamFit {
     double mean = 0, map = 0, sigma = 0, likelihood = 0;
+    double q05 = 0, q95 = 0, alpha = 0, beta = 0;
     bool converged = false;
 };
-inline SlamFit fitSlamHistogram(const MismatchHistogram& histogram, const SlamFitParameters& p) {
-    SlamFit fit;
-    if (p.overdispersed) {
-        const auto result = SlamVbOverdispSolver(p.error, p.conversion, p.phi, p.alpha, p.beta).solve(histogram);
-        fit.mean = result.ntr_mean; fit.map = result.ntr_map;
-        fit.likelihood = result.log_likelihood; fit.converged = result.converged;
-    } else {
-        const auto result = SlamSolver(p.error, p.conversion).solve(histogram);
-        fit.mean = fit.map = result.ntr; fit.sigma = result.sigma;
-        fit.likelihood = result.log_likelihood; fit.converged = result.converged;
-    }
-    return fit;
-}
+SlamFit fitSlamHistogram(const MismatchHistogram& histogram, const SlamFitParameters& parameters);
 #endif

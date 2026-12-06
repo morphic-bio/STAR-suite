@@ -7,6 +7,7 @@
 
 void ChimericAlign::chimericBAMoutput(Transcript *al1, Transcript *al2, ReadAlign *RA, const uint iTr, const uint chimN, const bool isBestChimAlign, const Parameters& P)
 {
+    if (P.quant.slam.detectingSnps) return;
     vector<Transcript*> trChim(2);
     trChim[0] = al1;
     trChim[1] = al2;

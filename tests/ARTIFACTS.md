@@ -9,6 +9,10 @@ update this file with its output location.
 `test_umi_neighbors.py` writes synthetic FASTQs and feature matrices under
 `$TMPDIR/star_feature_umi_neighbors_*` (normally `/tmp`) and removes them on exit.
 
+## Bulk SLAM regression fixtures
+
+`tests/slam/test_bulk_slam.py` writes synthetic FASTQs, an index, masks, count tables, QC and optional Valgrind logs to the fresh directory supplied on the command line. The regression wrapper stores these files under `$OUT_ROOT/bulk`. Without `OUT_ROOT` the test works in a scratch `star-slam-bulk.*` directory under the system temporary directory, removes it after a pass and keeps it after a failure. Passing `--deep` also writes the 140,000-read SNP pileup and mask-caller regressions under `deep/` in that directory. `tests/slam/check_grandr_posterior.R` reads those tables for independent integration and grandR checks.
+
 ## Batch BAM file handles and SLAM per-file regressions (2026-11-21)
 
 - `tests/batch_bam_handles_regression.py` compares a baseline and a candidate

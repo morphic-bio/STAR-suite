@@ -1,6 +1,6 @@
 # SLAM-seq Quantification in STAR-SLAM
 
-STAR-SLAM includes a fully integrated SLAM-seq quantification module ("STAR-Slam") that allows for gene-level quantification of metabolic labeling experiments (e.g., s4U labeling) directly within the aligner. This implementation provides parity with GRAND-SLAM while adding performance improvements and new features like variance-based auto-trimming and comprehensive QC reports.
+STAR-SLAM includes a fully integrated SLAM-seq quantification module ("STAR-Slam") that allows for gene-level quantification of metabolic labeling experiments (e.g., s4U labeling) directly within the aligner. The module writes gene-level count histograms, NTR estimates, variance-based trim profiles and QC reports.
 
 ## Overview
 
@@ -10,11 +10,11 @@ STAR-Slam performs the following steps:
 1.  **Alignment**: Maps reads to the reference genome.
 2.  **SNP Handling**: Masks native SNPs (T->C) to avoid false positives, either using an input VCF/BED or internal detection.
 3.  **Trimming and PE overlap handling**: Identifies noisy read ends and, for paired-end reads, resolves mate overlaps before transition counting.
-4.  **Quantification**: Counts T->C conversions and estimates the New-to-Total Ratio (NTR) for each gene using a binomial or EM model.
+4.  **Quantification**: Counts T->C conversions and estimates the New-to-Total Ratio (NTR) for each gene using a mixture of old and newly synthesized RNA.
 
 ## New Features in STAR-SLAM
 
-*   **GRAND-SLAM Compatible Output**: Generates `<prefix>SlamQuant.grandslam.tsv` with the exact column schema required by downstream tools expecting GRAND-SLAM output.
+*   **GRAND-SLAM Compatible Output**: Generates `<prefix>SlamQuant.grandslam.tsv` with posterior summaries and count fields described below.
 *   **Count-binomial Output**: Generates `<prefix>SlamQuant.cB.tsv` for model-ready `(sample, feature, nT, TC, n)` count-binomial bins in compact STAR or EZbakR-like schemas.
 *   **Paired-end SLAM Counting**: Supports paired-end inputs with independent mate trim windows, overlap consensus, and a minimum callable-length gate for transition statistics.
 *   **TranscriptVB / tximport Surface**: Can emit Salmon-compatible `star_quant.sf` plus tximport gene counts for DESeq2. This is the recommended expression surface for DESeq2; do not use internal STAR gene counts for the primary SLAM DE analysis.
@@ -158,7 +158,7 @@ STAR \
 Reads often exhibit higher error rates or chemical artifacts at the 5' and 3' ends, which can confound T->C conversion detection. STAR-SLAM introduces a robust **variance-based** auto-trimming method.
 
 *   **Theory**: We calculate the standard deviation of T->C transition rates at each read position across a sample of reads. Artifact-prone ends typically show high variance, while the "clean" middle section shows low, stable variance.
-*   **Method**: A segmented regression (2, 3, or 4 segments) is fitted to the smoothed standard deviation curve. The "knees" or breakpoints of this regression define the start and end of the reliable region.
+*   **Method**: Each half of the smoothed standard deviation profile gets its own one-line or two-line fit, selected by BIC. A one-line fit gives zero inferred trim at that end. Paired external controls use both `--trimSource R1` and `--trimSourceMate2 R2`.
 *   **Parameters**:
     *   `--autoTrim variance`: Enable variance-based trimming.
     *   `--trimScope`:
@@ -177,16 +177,27 @@ Generates comprehensive QC reports to validate the experiment and trimming perfo
     *   **Trim Overlay**: Visual indication of the chosen 5' and 3' trim points.
 
 #### SNP Handling
-To avoid counting native SNPs as metabolic conversions, you must mask them.
-*   `--slamSnpBed <file.bed>`: Provide a BED file of known SNPs (recommended if available).
-*   `--slamSnpDetect 1`: Enable internal SNP detection (if no BED provided). Estimates a mismatch threshold to identify likely SNPs.
+A supplied or built SNP mask excludes the entire overlapping fragment by default (`--slamSnpMaskMode fragment`). With `--slamSnpMaskMode position`, the aligned fragment keeps its other callable positions. The masked position contributes to neither conversions nor trials. The callable-length threshold applies after masking.
+
+Use `--slamSnpMaskIn` for BED and `--slamSnpMaskVcfIn` for VCF. The default VCF allele policy includes all SNP alleles. Set `--slamSnpMaskVcfAlleles conversion` to select genomic T→C or A→G. In genotype mode the selected sample must carry an eligible ALT.
+
+The integrated FASTQ mask builder applies the mapping and base quality cutoffs and the splice, indel and soft-clip flanks before mate consensus and pileup. In conversion-only mode its BED reports the corresponding ALT. In any-mismatch mode the allele field is `.`. Per-site depth and mismatch counts use two unsigned 32-bit counters. Each can represent up to 4,294,967,295 observations and saturates at that limit. The log reports how many distinct sites reached that limit.
+
+`--slamSnpDetect 1` makes an additional full alignment pass over each sample to detect sites with the configured mismatch fraction. STAR reopens the input and excludes those positions from conversions, trials and callable length during quantification. This includes reference-matching reads and reads with zero conversions. Lanes belonging to one sample share the detected mask. Each batch sample gets its own mask.
+
+#### Strand and sample-rate inference
+
+Bulk `--slamStrandness Sense` assigns sense alignments, `Antisense` assigns reverse-stranded alignments and `Unspecific` permits both. Each assigned gene uses its annotated RNA strand for trials and conversions. Genes without a known strand are skipped. At opposite-strand overlaps each eligible gene receives its own counts. Such ambiguous fragments are excluded from blank and variance calibration and split equally between orientations in the unstranded transition summaries.
+
+`--slamConvRateMode fixed` uses `--slamConvRate` (default 0.05). With `--slamConvRateMode auto`, each sample estimates the labeled component rate from the first two factorial moments of reads with at least two trials, at the configured or calibrated background error. Both moments use the same assignment weights. This eliminates the gene-specific new fraction and incorporates the fitted model's dispersion when enabled. The log records the informative assignment weight, identifiability, estimate and rate used. When auto mode cannot identify the rate, STAR and `slam_requant` write `NA` in the fitted numeric fields. Counts, coverage and histograms remain available.
 
 ## Output Files
 
 1.  **`<prefix>SlamQuant.grandslam.tsv`**: (New) A tab-separated file mirroring the GRAND-SLAM output format.
     *   Columns: `Gene`, `Symbol`, `Readcount`, `0.05 quantile`, `Mean`, `MAP`, `0.95 quantile`, `alpha`, `beta`, `Conversions`, `Coverage`, `Double-Hits`, `Double-Hit Coverage`, `min2`, `Length`.
-    *   Note: `MAP` (Maximum A Posteriori) and `Mean` correspond to the NTR (New Transcript Ratio).
-2.  **`<prefix>SlamQuant.out`**: The standard STAR-Slam output format.
+    *   The mean, MAP and equal-tail 90% interval summarize the one-dimensional NTR posterior conditional on the error and conversion rates and dispersion. The binomial mixture uses a uniform prior. The beta-binomial mixture uses the configured Beta prior. Zero-trial reads carry no mixture information.
+    *   Positive `alpha` and `beta` match the posterior mean and variance. Software that uses these shapes computes intervals under the Beta approximation. `min2` counts weighted reads with at least two conversions. Double-hit counts, double-hit coverage and gene length are unavailable (`NA`).
+2.  **`<prefix>SlamQuant.out`**: Native `NTR` and `MAP` report the posterior mode. `Sigma` reports the posterior standard deviation.
 3.  **`<prefix>SlamQuant.cB.tsv`**: Optional count-binomial output when `--slamCbOut 1`.
     *   STAR schema: `sample`, `feature_id`, `feature_name`, `nT`, `TC`, `n`.
     *   EZbakR-like schema: `sample`, `rname`, `sj`, `GF`, `XF`, `nT`, `TC`, `n`.
@@ -232,4 +243,4 @@ By plotting the **Standard Deviation of T->C rates** vs **Read Position**, we ty
 *   Low/Flat Stdev in the middle (Clean signal).
 *   High/Variable Stdev at 3' end (Artifacts).
 
-The algorithm fits a **Piecewise Linear Regression** (segmented regression) to this curve. It uses the Bayesian Information Criterion (BIC) to select the best model (2, 3, or 4 segments) to accurately locate the "knees" where the variance stabilizes. These knees become the 5' and 3' trim coordinates.
+BIC selects one or two linear segments independently in each half of the curve. The terminal segment of a two-segment fit sets the trim for that end, subject to the trim cap. Blank calibration applies its 3′ window relative to each observed read or mate length.

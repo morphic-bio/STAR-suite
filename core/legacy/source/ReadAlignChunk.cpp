@@ -93,22 +93,15 @@ ReadAlignChunk::ReadAlignChunk(Parameters& Pin, Genome &genomeIn, Transcriptome 
 
     if (P.quant.slam.yes && chunkTr != nullptr) {
         // For SNP mask build pre-pass, allow "alt" to mean any mismatch (GEDI-like) vs conversions only.
-        bool snpObsAnyMismatch = false;
-        bool hasBuildFastqs = !P.quant.slamSnpMask.buildFastqsFofn.empty() && P.quant.slamSnpMask.buildFastqsFofn != "-" &&
-                              P.quant.slamSnpMask.buildFastqsFofn != "None" && P.quant.slamSnpMask.buildFastqsFofn != "none";
-        bool hasBuildBam = !P.quant.slamSnpMask.buildBam.empty() && P.quant.slamSnpMask.buildBam != "-" &&
-                           P.quant.slamSnpMask.buildBam != "None" && P.quant.slamSnpMask.buildBam != "none";
-        if (hasBuildFastqs || hasBuildBam) {
-            snpObsAnyMismatch = (P.quant.slamSnpMask.kMode == "any");
-        }
+        const bool snpObsAnyMismatch = P.quant.slamSnpMask.collecting && P.quant.slamSnpMask.kMode == "any";
 
-        slamQuant = new SlamQuant(chunkTr->nGe, buildSlamAllowedGenes(*chunkTr), P.quant.slam.snpDetect, P.quant.slam.snpDetectFrac, snpObsAnyMismatch);
+        slamQuant = new SlamQuant(chunkTr->nGe, buildSlamAllowedGenes(*chunkTr), P.quant.slam.detectingSnps || P.quant.slamSnpMask.collecting, P.quant.slam.snpDetectFrac, snpObsAnyMismatch);
         // Enable dump buffer for external re-quant (skip auto-trim detection pass).
         bool wantDump = !P.quant.slam.dumpBinary.empty() && P.quant.slam.dumpBinary != "-" &&
                         P.quant.slam.dumpBinary != "None";
         bool wantWeights = !P.quant.slam.dumpWeights.empty() && P.quant.slam.dumpWeights != "-" &&
                            P.quant.slam.dumpWeights != "None";
-        if ((wantDump || wantWeights) && !P.quant.slam.autoTrimDetectionPass) {
+        if ((wantDump || wantWeights) && !P.quant.slam.autoTrimDetectionPass && !P.quant.slamSnpMask.collecting && !P.quant.slam.detectingSnps) {
             if (P.quant.slam.dumpStream) {
                 std::string dumpPath = wantDump ? P.quant.slam.dumpBinary : (P.quant.slam.dumpWeights + ".dump.bin");
                 std::string partPath = dumpPath + ".part." + std::to_string(iThread);
@@ -184,7 +177,7 @@ ReadAlignChunk::ReadAlignChunk(Parameters& Pin, Genome &genomeIn, Transcriptome 
         // Always enabled during detection pass when SLAM is active
         if (P.quant.slam.autoTrimDetectionPass) {
             const bool slamPeVariance =
-                (P.readNends >= 2) && P.quant.slam.autoTrimPerMate;
+                (P.readNmates == 2) && P.quant.slam.autoTrimPerMate;
             slamQuant->enableVarianceAnalysis(P.quant.slam.autoTrimMaxReads,
                                                 P.quant.slam.autoTrimMinReads,
                                                 P.quant.slam.autoTrimSmoothWindow,

@@ -452,6 +452,8 @@ lists every dataset.
 
 ### SLAM
 
+The upcoming release changes posterior values in both default SLAM tables. [SLAM release notes and migration details](docs/RELEASE_NOTES_UNRELEASED.md)
+
 See [slam/docs/SLAM_COMPATIBILITY_MODE.md](slam/docs/SLAM_COMPATIBILITY_MODE.md) and [slam/docs/SLAM_seq.md](slam/docs/SLAM_seq.md).
 
 Integrated SLAM-seq quantification with paired-end support, GRAND-SLAM parity,
@@ -471,7 +473,7 @@ Key flags:
 - `--slamDumpBinary 1 --slamDumpWeights 1`: Emit binary dumps for offline re-quantification with `slam_requant`.
 
 Features:
-- Full gene-level NTR estimation (Binomial/EM models).
+- Gene-strand-aware counts and NTR posterior summaries for binomial and beta-binomial mixtures. Sample conversion-rate estimation is available with `--slamConvRateMode auto`.
 - Paired-end transition coordinate handling with overlap consensus before counting.
 - Fixed 2026-05 PE smoke trims for the NW panel: SE R1 `8/12`; PE R1 `8/13`, R2 `19/14`.
 - Auto-trimming: variance-based detection of artifact-prone read ends.

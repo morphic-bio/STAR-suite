@@ -21,6 +21,20 @@ static int check(bool ok, const char* label) {
 int main() {
     int failed = 0;
 
+    for (int artifactEnd : {-1, 0, 1}) {
+        SlamVarianceAnalyzer profile(200, 2, 1, 3, 15);
+        for (unsigned read=0; read<100; ++read) {
+            profile.recordRead(100);
+            for (unsigned cycle=0; cycle<100; ++cycle) {
+                const bool artifact = (artifactEnd==0 && cycle<8) || (artifactEnd==1 && cycle>=92);
+                profile.recordPosition(cycle,40,true,read < (artifact ? 35u : 10u));
+            }
+        }
+        const auto fit = profile.computeTrimCombined(100);
+        failed += check(fit.success && fit.trim5p()==(artifactEnd==0 ? 8 : 0) &&
+                        fit.trim3p()==(artifactEnd==1 ? 8 : 0), "flat and one-ended profiles");
+    }
+
     SlamVarianceAnalyzer an(1000, 1, 5, 3, 15);
     an.setSeparateMateHistograms(true);
 

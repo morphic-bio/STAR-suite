@@ -109,38 +109,12 @@ bool SnpMaskBuild::parseFofn(const std::string& fofnPath,
     return true;
 }
 
-void SnpMaskBuild::recordObservation(uint64_t pos, bool isMismatch) {
-    uint32_t& entry = positionCounts_[pos];
-    uint32_t cov = entry >> 16;
-    uint32_t mis = entry & 0xFFFF;
-    
-    // Cap at 65535
-    if (cov < 0xFFFF) {
-        ++cov;
-    } else {
-        // Overflow: increment overflow counter (will be tracked separately)
-        // Still increment mismatch if applicable, but don't overflow coverage
-    }
-    
-    if (isMismatch && mis < 0xFFFF) {
-        ++mis;
-    }
-    
-    entry = (cov << 16) | mis;
-    touchedPositions_.insert(pos);
-}
-
 SnpHistogram SnpMaskBuild::buildHistogram() const {
     SnpHistogram hist;
     
     for (const auto& kv : positionCounts_) {
-        uint32_t packed = kv.second;
-        uint32_t n = packed >> 16;
-        // Note: k = packed & 0xFFFF (mismatches) is encoded in packed
-        
-        // Apply minCov filter
-        if (n >= P_.quant.slamSnpMask.minCov) {
-            hist[packed] += 1;  // One site per position
+        if (kv.second.coverage >= P_.quant.slamSnpMask.minCov) {
+            hist[kv.second] += 1;  // One site per position
         }
     }
     
@@ -156,9 +130,8 @@ void SnpMaskBuild::filterAndComputePosteriors() {
     
     for (const auto& kv : positionCounts_) {
         uint64_t pos = kv.first;
-        uint32_t packed = kv.second;
-        uint32_t n = packed >> 16;
-        uint32_t k = packed & 0xFFFF;
+        const uint32_t n = kv.second.coverage;
+        const uint32_t k = kv.second.mismatches;
         
         // Apply filters
         if (n < P_.quant.slamSnpMask.minCov) {
@@ -217,9 +190,8 @@ void SnpMaskBuild::filterAndComputeBinomial(double p_err) {
     
     for (const auto& kv : positionCounts_) {
         uint64_t pos = kv.first;
-        uint32_t packed = kv.second;
-        uint32_t n = packed >> 16;
-        uint32_t k = packed & 0xFFFF;
+        const uint32_t n = kv.second.coverage;
+        const uint32_t k = kv.second.mismatches;
         
         // Apply basic filters
         if (n < P_.quant.slamSnpMask.minCov) {
@@ -274,10 +246,12 @@ char SnpMaskBuild::getRefBase(uint64_t pos) const {
     return 'N';
 }
 
-char SnpMaskBuild::getAltBase(uint64_t /* pos */) const {
-    // For now, return 'C' as placeholder (most common T->C mismatch)
-    // In a full implementation, we'd track the actual alt base from reads
-    return 'C';
+char SnpMaskBuild::getAltBase(uint64_t pos) const {
+    if (P_.quant.slamSnpMask.kMode != "conv") return '.';
+    const char ref = getRefBase(pos);
+    if (ref == 'A') return 'G';
+    if (ref == 'T') return 'C';
+    return '.';
 }
 
 std::string SnpMaskBuild::getComponent(uint32_t n, uint32_t k) const {
@@ -286,23 +260,10 @@ std::string SnpMaskBuild::getComponent(uint32_t n, uint32_t k) const {
     }
     
     // Compute responsibilities to determine component
-    // Note: log_binom_pmf is in slam_snp_em.cpp, but we'll compute directly here
-    auto log_binom = [](uint32_t n, uint32_t k, double p) -> double {
-        if (n == 0 || k > n) return -std::numeric_limits<double>::infinity();
-        if (p <= 0.0) return (k == 0) ? 0.0 : -std::numeric_limits<double>::infinity();
-        if (p >= 1.0) return (k == n) ? 0.0 : -std::numeric_limits<double>::infinity();
-        double log_n_choose_k = (k > 0 && k < n) ?
-            std::lgamma(static_cast<double>(n + 1)) -
-            std::lgamma(static_cast<double>(k + 1)) -
-            std::lgamma(static_cast<double>(n - k + 1)) : 0.0;
-        return log_n_choose_k + static_cast<double>(k) * std::log(p) +
-               static_cast<double>(n - k) * std::log1p(-p);
-    };
-    
-    double log_prob_ERR = log_binom(n, k, emModel_->get_p_ERR());
-    double log_prob_HET = log_binom(n, k, 0.5);
-    double log_prob_HOM = log_binom(n, k, 0.95);
-    
+    double log_prob_ERR = log_binom_pmf(n, k, emModel_->get_p_ERR());
+    double log_prob_HET = log_binom_pmf(n, k, 0.5);
+    double log_prob_HOM = log_binom_pmf(n, k, 0.95);
+
     double log_weight_ERR = std::log(emModel_->get_pi_ERR()) + log_prob_ERR;
     double log_weight_HET = std::log(emModel_->get_pi_HET()) + log_prob_HET;
     double log_weight_HOM = std::log(emModel_->get_pi_HOM()) + log_prob_HOM;
@@ -324,11 +285,6 @@ bool SnpMaskBuild::buildMask(const std::vector<std::pair<std::string, std::strin
                              std::string* err) {
     // Data should already be extracted via extractFromSlamQuant() before this is called
     // (done in STAR.cpp after alignment completes)
-    
-    if (positionCounts_.empty()) {
-        if (err) *err = "No SNP observations collected - extractFromSlamQuant() must be called first";
-        return false;
-    }
     
     // Determine which model to use
     bool useBinom = (P_.quant.slamSnpMask.model == "binom");
@@ -364,15 +320,9 @@ bool SnpMaskBuild::buildMask(const std::vector<std::pair<std::string, std::strin
         // EM model: fit mixture model
         SnpHistogram histogram = buildHistogram();
         
-        if (histogram.empty()) {
-            if (err) *err = "No candidate sites after filtering (minCov=" + 
-                            std::to_string(P_.quant.slamSnpMask.minCov) + ")";
-            return false;
-        }
-        
-        // Fit EM model
-        emResult_ = emModel_->fit(histogram);
-        
+        // A control with no eligible sites produces a valid empty mask.
+        emResult_ = histogram.empty() ? SlamSnpEMResult{} : emModel_->fit(histogram);
+
         if (!emResult_.converged && emResult_.iterations >= P_.quant.slamSnpMask.maxIter) {
             // Warning but not fatal - use the best fit we have
             if (err) {
@@ -386,16 +336,15 @@ bool SnpMaskBuild::buildMask(const std::vector<std::pair<std::string, std::strin
     
     // Compute statistics
     if (stats) {
-        stats->totalSites = touchedPositions_.size();
+        stats->totalSites = positionCounts_.size();
         
         // Count actual candidate sites (not just unique (n,k) pairs)
         uint64_t candidateCount = 0;
         if (useBinom) {
             // For binomial model, count sites passing filters
             for (const auto& kv : positionCounts_) {
-                uint32_t packed = kv.second;
-                uint32_t n = packed >> 16;
-                uint32_t k = packed & 0xFFFF;
+                const uint32_t n = kv.second.coverage;
+                const uint32_t k = kv.second.mismatches;
                 if (n >= P_.quant.slamSnpMask.minCov && 
                     k >= P_.quant.slamSnpMask.minAlt &&
                     (static_cast<double>(k) / static_cast<double>(n)) >= P_.quant.slamSnpMask.minTcRatio) {
@@ -418,11 +367,12 @@ bool SnpMaskBuild::buildMask(const std::vector<std::pair<std::string, std::strin
         uint64_t total_k_after = 0;
         uint64_t total_n_after = 0;
         
+        stats->coverageOverflowCount = 0;
         for (const auto& kv : positionCounts_) {
-            uint32_t packed = kv.second;
-            uint32_t n = packed >> 16;
-            uint32_t k = packed & 0xFFFF;
-            
+            const uint32_t n = kv.second.coverage;
+            const uint32_t k = kv.second.mismatches;
+            stats->coverageOverflowCount += kv.second.atLimit();
+
             total_k_before += k;
             total_n_before += n;
             
@@ -436,16 +386,6 @@ bool SnpMaskBuild::buildMask(const std::vector<std::pair<std::string, std::strin
             (static_cast<double>(total_k_before) / static_cast<double>(total_n_before)) : 0.0;
         stats->globalBaselineAfter = (total_n_after > 0) ? 
             (static_cast<double>(total_k_after) / static_cast<double>(total_n_after)) : 0.0;
-        
-        // Count coverage overflows (sites with coverage >= 65535)
-        stats->coverageOverflowCount = 0;
-        for (const auto& kv : positionCounts_) {
-            uint32_t packed = kv.second;
-            uint32_t n = packed >> 16;
-            if (n >= 0xFFFF) {
-                stats->coverageOverflowCount++;
-            }
-        }
     }
     
     return true;
@@ -458,12 +398,6 @@ void SnpMaskBuild::extractFromSlamQuant(SlamQuant* slamQuant) {
     
     // Extract SNP mask data from SlamQuant
     positionCounts_ = slamQuant->getSnpMaskData();
-    
-    // Build touched positions set
-    touchedPositions_.clear();
-    for (const auto& kv : positionCounts_) {
-        touchedPositions_.insert(kv.first);
-    }
 }
 
 bool SnpMaskBuild::writeBed(const std::string& bedPath, const Genome& genome, std::string* err) {
@@ -496,9 +430,9 @@ bool SnpMaskBuild::writeBed(const std::string& bedPath, const Genome& genome, st
     };
     
     for (uint64_t pos : maskedPositions_) {
-        uint32_t packed = positionCounts_.at(pos);
-        uint32_t n = packed >> 16;
-        uint32_t k = packed & 0xFFFF;
+        const auto& counts = positionCounts_.at(pos);
+        const uint32_t n = counts.coverage;
+        const uint32_t k = counts.mismatches;
         double f = (n > 0) ? (static_cast<double>(k) / static_cast<double>(n)) : 0.0;
         
         // Compute post_snp and component based on model
