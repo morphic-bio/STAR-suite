@@ -1,3 +1,10 @@
+star-suite (1.13.3-1) unstable; urgency=medium
+
+  * Check every packed UMI base when collapsing feature-barcode molecules
+    in the standalone and integrated counters.
+
+ -- STAR-suite Maintainers <maintainers@biodepot.example>  Sun, 06 Dec 2026 10:07:44 +0000
+
 star-suite (1.13.2-1) unstable; urgency=medium
 
   * Close each batch sample's BAM sort files when the sample finishes, so
