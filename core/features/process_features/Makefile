@@ -95,7 +95,11 @@ $(TEST_FASTQ_DISCOVERY_TARGET): tests/test_fastq_discovery.c src/pf_api.c src/io
 test-fastq-discovery: $(TEST_FASTQ_DISCOVERY_TARGET)
 	./$(TEST_FASTQ_DISCOVERY_TARGET)
 
-test: test-fastq-discovery
+.PHONY: test-umi-neighbors
+test-umi-neighbors: $(TARGET)
+	python3 tests/test_umi_neighbors.py ./$(TARGET)
+
+test: test-fastq-discovery test-umi-neighbors
 
 PF_BGZF_TEST = ../../../tests/pf_bgzf_harness
 $(PF_BGZF_TEST): ../../../tests/pf_bgzf_harness.cpp $(LIB_TARGET) $(LIBSCRNA)
