@@ -560,12 +560,15 @@ class Parameters {
                 bool yes=false;
                 int modeInt=0;              // CLI flag (0/1)
                 double errorRate=0.001;     // Background error rate
+                string convRateMode = "fixed";
                 double convRate=0.05;       // Conversion rate for labeled reads
                 int errorRateFromBlankInt=0; // --slamErrorRateFromBlank (0/1)
                 bool errorRateFromBlank=false; // Derived from errorRateFromBlankInt
                 string snpBed;              // Optional SNP BED for prefilter
                 int snpDetectInt=0;         // CLI flag (0/1) for internal SNP detection
                 bool snpDetect=false;       // Enable internal SNP detection + masking
+                bool detectingSnps=false;   // First scan of the current sample
+                const SlamSnpMask* detectedMask=nullptr; // Sample-local positional mask for counting
                 double snpDetectFrac=-1.0;  // Mismatch fraction threshold: <=0=auto, >0=explicit
                 string strandnessStr="Unspecific"; // Unspecific | Sense | Antisense
                 uint8_t strandness=0;       // 0=Unspecific, 1=Sense, 2=Antisense
@@ -608,6 +611,7 @@ class Parameters {
                 // Auto-trim variance analysis (segmented regression on T→C stdev curve)
                 string autoTrimMode = "";         // ""=disabled, "variance"=variance-based trimming
                 string trimScope = "first";        // "first"=shared from first file, "per-file"=per-file
+                string trimSourceMate2;
                 string trimSource = "";           // Path to file for computing shared trims (overrides first file)
                 int autoTrimMaxReads = 100000;    // Max reads to scan for variance (0=unlimited)
                 int autoTrimMinReads = 1000;      // Minimum reads required for auto-trim
@@ -643,6 +647,10 @@ class Parameters {
                 bool autoTrimReplayDone = false;         // Whether second pass has completed
                 bool autoTrimDetectionPass = false;      // True during single-threaded detection pass
                 bool perFileProcessing = false;          // True when processing files one at a time (for trimScope=per-file)
+                struct LaneTrims {
+                    int trim5p[2], trim3p[2];
+                };
+                vector<LaneTrims> bySJoutLaneTrims;       // Original trims for deferred stage-two reads
                 int currentFileIndex = 0;                // Current file being processed in per-file mode
                 int totalFileCount = 0;                  // Total number of input files
                 int skipToFileIndex = -1;                // Skip reads until reaching this file index (-1=disabled)
@@ -670,8 +678,11 @@ class Parameters {
                 string maskIn;                // --slamSnpMaskIn (existing mask, highest priority)
                 string vcfIn;                 // --slamSnpMaskVcfIn (VCF/gVCF SNP mask input)
                 string vcfSample;             // --slamSnpMaskVcfSample (sample name for GT mode)
+                string maskMode = "fragment";
+                string alleles = "all";
                 string vcfMode = "gt";        // --slamSnpMaskVcfMode (gt|any)
                 string vcfFilter = "pass";    // --slamSnpMaskVcfFilter (pass|all)
+                bool collecting = false;
                 string buildFastqsFofn;      // --slamSnpMaskBuildFastqs (FOFN for pre-pass)
                 string buildBam;              // --slamSnpMaskBuildBam (BAM for pre-pass, alternative to FASTQ)
                 int buildOnlyInt = 0;         // --slamSnpMaskOnly (int for parsing)
@@ -873,7 +884,7 @@ class Parameters {
     void inputParameters (int argInN, char* argIn[]); //input parameters: default, from files, from command line
     void applyDefaultGroups(); //apply --default-* parameter bundles (only for params not explicitly set)
     void openReadsFiles();
-    void readFilesInit();
+    void readFilesInit(bool useResolvedInputs = false);
     void closeReadsFiles();
     void readSAMheader(const string readFilesCommandString, const vector<string> readFilesNames);
     void samAttributes();

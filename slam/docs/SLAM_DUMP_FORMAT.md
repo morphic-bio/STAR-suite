@@ -25,13 +25,20 @@ those definitions.
 
 ```
 char[8]   magic        = "SLAMDUMP"
-u32       version      = 1
+u32       version      = 3
 u32       flags        = weightMode in bits [1:0]
 u32       nGenes
 u32       nChrom
 u64       nReads
 f64       errorRate
-f64       convRate
+f64       convRate     // -1 when --slamConvRateMode auto found no usable rate
+// v3 and later
+f64       phi          // 0 for binomial
+f64       priorAlpha
+f64       priorBeta
+// v2 and later
+u32       nAllowed
+u8[nAllowed] allowedGenes
 
 // Gene metadata (repeat nGenes)
 string    geneId
@@ -57,8 +64,8 @@ u32       readLength0          // mate 1 length
 u32       readLength1          // mate 2 length (0 for SE)
 u8        isMinus              // strand
 u8        oppositeStrand
-u8        isIntronic
-u32       fileIndex            // source file index (batch/trimScope=per-file)
+u8        assignmentFlags      // bit 0 intronic, bit 1 mixed gene strands (v3)
+u32       fileIndex            // input lane of the read, in every trim scope
 f64       weight               // assignment weight
 
 u32       geneCount
@@ -113,6 +120,6 @@ The key is an FNV64-based hash over the dump read contents (see
 
 ## Versioning
 
-- `version` currently fixed at 1 for both files.
+- Dump writers use version 3. The weights file uses version 1. Readers accept version 1 and 2 dumps. A legacy record shared by several genes has only one orientation flag, so opposite-strand assignments require realignment. Dumps also reflect all filtering performed before collection.
 - Backward-incompatible changes must bump the version and update readers.
 

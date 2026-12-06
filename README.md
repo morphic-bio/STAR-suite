@@ -2,10 +2,8 @@
 
 STAR Suite updates the original STAR aligner by integrating four modules — STAR-core (with integrated TranscriptVB quantification), STAR-perturb, STAR-Flex, and STAR-SLAM — to provide complete internal C/C++ pipelines for bulk RNA-seq, scRNA-seq, Perturb-seq, 10x Flex, and SLAM-seq. The integration results in **substantial speedups** (STAR Suite 1.9.4: **1.6–4.2x for bulk RNA-seq** against an external stepwise pipeline; against Cell Ranger 9.0.1, **3.9x for scRNA-seq**, **4.8–5.8x for Perturb-seq**, and **17–23x for Flex** from the delivered FASTQ, up to **42x** from CBQ input) and a simplified toolchain that can be **installed through pre-compiled binaries** for researchers and agents. **No new external dependencies** are required; the suite is built entirely with the existing STAR toolchain and vendored components. **This is a drop-in replacement for the STAR aligner.**
 
-**STAR Suite v1.13.2** stops batch runs with sorted BAM output from
-accumulating open files, and fixes two ways SLAM `--trimScope per-file` could
-damage output from earlier input files. `STAR --version` reports `1.13.2`. The
-Debian source version is `1.13.2-1`. [Release](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.13.2) · [Release notes](docs/RELEASE_NOTES_v1.13.2.md).
+**STAR Suite v1.13.3** fixes feature-barcode UMI counting and bulk STAR-SLAM
+strand handling, SNP masking, lane replay and posterior estimates. [Release](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.13.3) · [Release notes and reprocessing instructions](docs/RELEASE_NOTES_v1.13.3.md).
 The benchmark results below retain their measured release identities.
 GitHub Releases also provides Ubuntu 22.04- and 24.04-built `.deb`
 packages from the same source revision.
@@ -453,6 +451,8 @@ lists every dataset.
 
 ### SLAM
 
+Version 1.13.3 corrects posterior estimates in both default SLAM tables. [SLAM release notes and migration details](docs/RELEASE_NOTES_v1.13.3.md)
+
 See [slam/docs/SLAM_COMPATIBILITY_MODE.md](slam/docs/SLAM_COMPATIBILITY_MODE.md) and [slam/docs/SLAM_seq.md](slam/docs/SLAM_seq.md).
 
 Integrated SLAM-seq quantification with paired-end support, GRAND-SLAM parity,
@@ -472,7 +472,7 @@ Key flags:
 - `--slamDumpBinary 1 --slamDumpWeights 1`: Emit binary dumps for offline re-quantification with `slam_requant`.
 
 Features:
-- Full gene-level NTR estimation (Binomial/EM models).
+- Gene-strand-aware counts and NTR posterior summaries for binomial and beta-binomial mixtures. Sample conversion-rate estimation is available with `--slamConvRateMode auto`.
 - Paired-end transition coordinate handling with overlap consensus before counting.
 - Fixed 2026-05 PE smoke trims for the NW panel: SE R1 `8/12`; PE R1 `8/13`, R2 `19/14`.
 - Auto-trimming: variance-based detection of artifact-prone read ends.

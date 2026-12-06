@@ -45,6 +45,10 @@ DEMUX_BAM_OBJS=$(DEMUX_BAM_SRCS:.c=.o)
 
 all: $(TARGET) $(DEMUX_TARGET) $(DEMUX_BAM_TARGET)
 
+.PHONY: test-umi-neighbors
+test-umi-neighbors: $(TARGET)
+	python3 ../process_features/tests/test_umi_neighbors.py ./$(TARGET)
+
 $(TARGET): $(OBJS)
 	$(CC) -o $@ $^ $(LDFLAGS)
 

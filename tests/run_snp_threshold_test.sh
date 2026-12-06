@@ -8,21 +8,10 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 SOURCE_DIR="${ROOT_DIR}/slam/source"
 TEST_DIR="${ROOT_DIR}/tests/slam"
 
-cd "${TEST_DIR}"
-
-echo "Compiling test_snp_threshold.cpp..."
-g++ -std=c++17 -O2 \
-    -I"${SOURCE_DIR}" \
-    -o test_snp_threshold \
-    test_snp_threshold.cpp \
-    "${SOURCE_DIR}/SlamQuant.cpp" \
-    "${SOURCE_DIR}/SlamSolver.cpp"
-
-echo "Running test_snp_threshold..."
-./test_snp_threshold
-
-# Clean up
-rm -f test_snp_threshold
-
-echo ""
-echo "Test completed successfully."
+test_binary=$(mktemp)
+trap 'rm -f "$test_binary"' EXIT
+core="$ROOT_DIR/core/legacy/source"
+g++ -std=c++17 -O2 -pthread -I"$SOURCE_DIR" -I"$core" \
+    "$TEST_DIR/test_snp_threshold.cpp" "$SOURCE_DIR"/{SlamQuant,SlamSolver,SlamCompat,SlamDump,SlamReadBuffer,SlamVarianceAnalysis}.cpp \
+    "$core/htslib/libhts.a" -lz -o "$test_binary"
+"$test_binary"
