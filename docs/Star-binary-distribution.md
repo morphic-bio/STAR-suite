@@ -7,7 +7,7 @@ Ship discoverable, installable Ubuntu binaries for STAR Suite with low-friction 
 ## Release v1.13.3 (2026-12-06)
 
 Tag `v1.13.3` and Debian source version `1.13.3-1` correct feature-barcode
-UMI counting. Existing genome indexes can be reused. [Release notes](RELEASE_NOTES_v1.13.3.md).
+UMI counting and bulk SLAM quantification. Existing genome indexes can be reused. [Release notes](RELEASE_NOTES_v1.13.3.md).
 
 ## Release v1.13.2 (2026-11-26)
 
