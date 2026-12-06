@@ -1223,21 +1223,20 @@ char check_neighbor(uint64_t code64,uint32_t *counts, data_structures *hashes){
     return 0; // Not found or already visited
 }
 int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_structures *hashes){
-    int neighbor_count=0;
-    uint64_t code64=key64;
-    unsigned char *code8= (unsigned char*) &code64;
-    unsigned char *code=code8+barcode_code_length;
-    for (int i=0; i<umi_code_length; i++){       
-        const unsigned char mask=code[i];
-        for (unsigned char j=1; j<4; j++){
-            code[i]=mask ^ j;
-            if (check_neighbor(code64,counts,hashes)) neighbors[neighbor_count++]=code64;
-            code[i]=mask ^ (j << 2);
-            if (check_neighbor(code64,counts,hashes)) neighbors[neighbor_count++]=code64;
-            code[i]=mask ^ (j << 4);
-            if (check_neighbor(code64,counts,hashes)) neighbors[neighbor_count++]=code64;
-            code[i]=mask;
+    int neighbor_count = 0;
+    unsigned char *umi = (unsigned char *)&key64 + barcode_code_length;
+    for (int base = 0; base < umi_length; ++base) {
+        unsigned char *packed = &umi[base / 4];
+        const unsigned char original = *packed;
+        // string2code packs the first base into the high two bits of each byte.
+        const unsigned int shift = 6 - 2 * (base % 4);
+        for (unsigned int difference = 1; difference <= 3; ++difference) {
+            *packed = original ^ (difference << shift);
+            if (check_neighbor(key64, counts, hashes)) {
+                neighbors[neighbor_count++] = key64;
+            }
         }
+        *packed = original;
     }
     return neighbor_count;
 }
