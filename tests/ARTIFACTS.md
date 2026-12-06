@@ -4,6 +4,11 @@ This file tracks where **test outputs and artifacts** should live and what is
 expected to be **untracked** in git. If you add a new smoke/regression test,
 update this file with its output location.
 
+## Feature UMI neighbor regression
+
+`test_umi_neighbors.py` writes synthetic FASTQs and feature matrices under
+`$TMPDIR/star_feature_umi_neighbors_*` (normally `/tmp`) and removes them on exit.
+
 ## Batch BAM file handles and SLAM per-file regressions (2026-11-21)
 
 - `tests/batch_bam_handles_regression.py` compares a baseline and a candidate
