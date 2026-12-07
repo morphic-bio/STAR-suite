@@ -31,9 +31,16 @@ void ParametersSolo::initializeSplitseq() {
             fail("--soloSplitseqSampleMap requires --soloSplitseqMode Fixed");
         if (splitseqWhitelist != vector<string>{"-"} || splitseqCBposition != vector<string>{"-"} || splitseqUMIposition != "-")
             fail("--soloSplitseqWhitelist/CBposition/UMIposition require --soloSplitseqMode Fixed or FixedEdit2");
+        if (given("soloSplitseqUMIhomopolymer"))
+            fail("--soloSplitseqUMIhomopolymer requires --soloSplitseqMode Fixed or FixedEdit2");
         return;
     }
     if (splitseqMode != "Fixed" && !edit2) fail("--soloSplitseqMode must be None, Fixed or FixedEdit2");
+    // Homopolymer UMIs are rejected by default, as in the other STARsolo modes. CC-Perturb-seq keeps them.
+    if (splitseqUMIhomopolymer != "remove" && splitseqUMIhomopolymer != "keep")
+        fail("--soloSplitseqUMIhomopolymer must be remove or keep");
+    splitseqKeepHomopolymerUMI = splitseqUMIhomopolymer == "keep";
+    pP->inOut->logMain << "[SPLIT effective] soloSplitseqUMIhomopolymer = " << splitseqUMIhomopolymer << '\n';
     // Sample routing and read-through trimming were validated with the Hamming-1 decoder only.
     if (edit2 && (splitseqTrimAdapter != "-" || trimOverlapGiven || splitseqSampleMapFile != "-"))
         fail("--soloSplitseqTrimAdapter/TrimMinOverlap/SampleMap require --soloSplitseqMode Fixed; FixedEdit2 is not supported with them yet");

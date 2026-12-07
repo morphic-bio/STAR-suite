@@ -96,6 +96,8 @@ public:
     string splitseqMode = "None";
     vector<string> splitseqWhitelist{"-"}, splitseqCBposition{"-"};
     string splitseqUMIposition = "-";
+    string splitseqUMIhomopolymer = "remove";
+    bool splitseqKeepHomopolymerUMI = false;
     string splitseqMinPosteriorInput;
     string splitseqFrequencyBackup;
     double splitseqMinPosterior;

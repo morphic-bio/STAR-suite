@@ -48,6 +48,7 @@ parameter_groups:
       - cb_position_round2
       - cb_position_round3
       - umi_position
+      - solo_splitseq_umi_homopolymer
       - whitelist_round1
       - whitelist_round2
       - whitelist_round3
@@ -151,6 +152,15 @@ parameters:
     required: true
     description: "UMI on the barcode read, zero-based offset_length (0_10 for the v3 short-linker chemistry); must not overlap a barcode round."
     category: barcodes
+  - name: solo_splitseq_umi_homopolymer
+    cli_flag: --soloSplitseqUMIhomopolymer
+    type: enum
+    required: false
+    default: remove
+    choices: [remove, keep]
+    skip_when_default: true
+    description: remove rejects a UMI of one repeated base, as in the other STARsolo modes; keep counts it like any other UMI. Use keep for CC-Perturb-seq. UMIs with a non-ACGT base are rejected either way.
+    category: barcodes
   - name: whitelist_round1
     cli_flag: --soloSplitseqWhitelist
     type: file
@@ -249,6 +259,7 @@ rendering:
     - cb_position_round2
     - cb_position_round3
     - umi_position
+    - solo_splitseq_umi_homopolymer
     - whitelist_round1
     - whitelist_round2
     - whitelist_round3

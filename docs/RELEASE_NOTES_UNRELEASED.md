@@ -8,6 +8,7 @@ Runs that use none of the new options below give the same output as before.
 - `--soloSplitseqSampleMap` routes counted cells to samples by their round-1 well within one sublibrary. Each sample gets raw and filtered matrices under `samples/<name>/`, with its own EmptyDrops_CR call; the top-level filtered matrix is the union of the sample calls, and `Sample.stats.tsv` summarises each group. Requires `--soloSplitseqMode Fixed`.
 - `--soloSplitseqTrimAdapter offset_length` and `--soloSplitseqTrimMinOverlap` trim read-through constructs from the cDNA read before the `clip*` steps, using the reverse complement of a region of the barcode read. Requires `--soloSplitseqMode Fixed`.
 - `scripts/preflight_sample_multiplexing.py` reports whether known sample codes suggest a pooled input. It is advisory and is not run by STAR.
+- `--soloSplitseqUMIhomopolymer keep` counts a UMI of one repeated base, such as `AAAAAAAAAA`, instead of rejecting it. Use it for CC-Perturb-seq. The default, `remove`, keeps the previous behaviour, and UMIs with a non-ACGT base are rejected either way. Works with `Fixed` and `FixedEdit2`.
 
 [Split-pool RNA mode](SPLITSEQ_RNA.md)
 
