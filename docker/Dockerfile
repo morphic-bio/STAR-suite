@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     ca-certificates \
     samtools \
+    python3 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
@@ -79,6 +80,11 @@ RUN make -C core/legacy/source test_MultiGeneUmiCr \
     && make -C core/legacy/source test_PipSeq \
     && make -C core/legacy/source test_SplitSeq \
     && make -C core/legacy/source test_SplitSeqTrim
+
+# Feature UMI correction must consider every single-base neighbor in both
+# standalone counters (regression test added in v1.13.3).
+RUN make -C core/features/process_features test-umi-neighbors \
+    && make -C core/features/feature_barcodes test-umi-neighbors
 
 # Pre-build SLAM SNP EM test helper so Tier A can run without a compiler.
 RUN g++ -std=c++11 -O2 \
