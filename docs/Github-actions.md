@@ -149,6 +149,11 @@ documented Make commands instead.
     matrices on generated inputs (including split-pool sample routing and
     read-through trimming) and checks the bundled barcode lists of the image
     against their source files
+  - Docker image construction also runs `test-umi-neighbors` in
+    `core/features/process_features` and `core/features/feature_barcodes`:
+    every single-base substitution of 9- to 16-base feature UMIs, with
+    transitive, competing-feature and tied-vote controls, from paired FASTQs
+    to the matrix of each standalone counter
   - `tests/run_solo_cell_filtering_contract.sh` checks cell filtering of a raw
     matrix (`--runMode soloCellFiltering`) and `--soloCellFilter TopCells` on
     generated matrices

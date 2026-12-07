@@ -7,7 +7,12 @@ block when looking for UMIs one substitution apart. In a 10- or 12-base UMI,
 these were positions 1, 5 and 9. In a 16-base UMI, position 13 was also
 skipped. Reads carrying those substitutions could count as separate molecules.
 When a group contained reads for competing features, splitting the group
-could also change which feature received the count.
+could also change which feature received the count. With a minimum read count
+per molecule, counts can also rise: two single-read UMIs one skipped base apart
+each fell below the minimum and were not counted, and now form one counted
+molecule. `star_feature_call` requires at least two reads per molecule unless
+`--compat-perturb` is given; the standalone counter applies a minimum when
+`--min_counts` is above 0.
 
 The standalone counter and STAR’s integrated feature counter now check every
 UMI position. To update CRISPR, antibody or sample-tag results produced by those
