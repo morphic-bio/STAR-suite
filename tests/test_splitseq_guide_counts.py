@@ -136,6 +136,71 @@ class GuideCounts(unittest.TestCase):
                          ["6", "4", "1", "1"])
         self.assertEqual((merged["partner"]["called"], metrics["merged_two_plus_one"]), ("0", "1"))
 
+    def test_directional_umi_merge(self):
+        # Neighbors of B: B1, B2 and B3 differ at the last base, F at the first. C is two from B, one from B1.
+        # W is one from C and at least two from B and B1.
+        B, B1, B2, B3, C, F, W = ("ACGTACGTAA", "ACGTACGTAC", "ACGTACGTAG", "ACGTACGTAT", "ACGTACGTCC",
+                                  "CCGTACGTAA", "TCGTACGTCC")
+        far = [B, "TGCATGCAAC", "CATGCATGGT", "GTACGTACTG", "AACCGGTTAC"]
+        directional = ["--umi-family-policy", "directional", "--calling-policy", "absolute"]
+        def run(name, families, min_reads, min_umis=1, policy=directional):
+            lane = self.fastq(name, [(anchored(ALPHA), u, True) for u, n in families for _ in range(n)])
+            pairs, metrics = self.run_lanes([lane], *policy, "--min-family-reads", str(min_reads),
+                                            "--min-guide-umis", str(min_umis))
+            row = pairs["alpha"]
+            return tuple(int(row[k]) for k in ("reads", "raw_umis", "qualifying_umis", "called")), metrics
+        # (families, family read minimum, guide UMI minimum, expected reads/raw/qualifying/called, UMIs absorbed)
+        cases = {
+            "child_absorbed": ([(B, 10), (B1, 5)], 15, 1, (15, 2, 1, 1), 1),
+            "child_too_large": ([(B, 10), (B1, 6)], 6, 2, (16, 2, 2, 1), 0),
+            "child_too_large_floor": ([(B, 10), (B1, 6)], 11, 1, (16, 2, 0, 0), 0),
+            "chain": ([(B, 100), (B1, 20), (C, 5)], 125, 1, (125, 3, 1, 1), 2),
+            "chain_blocked": ([(B, 100), (B1, 20), (C, 15)], 120, 1, (135, 3, 1, 1), 1),
+            "chain_blocked_both": ([(B, 100), (B1, 20), (C, 15)], 15, 2, (135, 3, 2, 1), 1),
+            "two_singletons": ([(B, 1), (B1, 1)], 2, 1, (2, 2, 1, 1), 1),
+            "equal_threes": ([(B, 3), (B1, 3)], 3, 2, (6, 2, 2, 1), 0),
+            "two_joins_three": ([(B, 3), (B1, 2)], 5, 1, (5, 2, 1, 1), 1),
+            "first_base": ([(B, 10), (F, 2)], 12, 1, (12, 2, 1, 1), 1),
+            "siblings": ([(B, 10), (B1, 3), (B2, 3)], 16, 1, (16, 3, 1, 1), 2),
+            "a_to_t": ([(B, 10), (B3, 4)], 14, 1, (14, 2, 1, 1), 1),
+            # B and C tie at two reads; B sorts first and takes B1, then C takes W: 3 + 3. C first would
+            # take B1 and W: 4 + 2.
+            "tie_by_sequence": ([(B, 2), (C, 2), (B1, 1), (W, 1)], 3, 2, (6, 4, 2, 1), 2),
+            # B takes B1 first, so C, which could have absorbed B1, stays alone.
+            "larger_parent_first": ([(B, 10), (C, 9), (B1, 4)], 14, 1, (23, 3, 1, 1), 1),
+            "larger_parent_first_both": ([(B, 10), (C, 9), (B1, 4)], 9, 2, (23, 3, 2, 1), 1),
+            "called_five": ([(u, 3) for u in far], 3, 5, (15, 5, 5, 1), 0),
+            "four_and_a_two": ([(u, 3) for u in far[:4]] + [(far[4], 2)], 3, 5, (14, 5, 4, 0), 0),
+        }
+        for name, (families, min_reads, min_umis, expected, absorbed) in cases.items():
+            with self.subTest(case=name):
+                row, metrics = run(name, families, min_reads, min_umis)
+                self.assertEqual(row, expected)
+                self.assertEqual(metrics["merged_directional"], str(absorbed))
+                self.assertNotIn("merged_two_plus_one", metrics)
+        # Without merging, the 15-read floor rejects both raw families.
+        row, metrics = run("raw", [(B, 10), (B1, 5)], 15, policy=["--calling-policy", "absolute"])
+        self.assertEqual(row, (15, 2, 0, 0))
+        self.assertNotIn("merged_directional", metrics)
+        # Families are merged within a cell and guide, never across guides, and lanes are summed first.
+        rows = [(anchored(ALPHA), B, True)] * 10 + [(anchored(PARTNER), B1, True)]
+        lanes = [self.fastq("guide_a", rows[:6]), self.fastq("guide_b", rows[6:])]
+        pairs, metrics = self.run_lanes(lanes, *directional, "--min-family-reads", "1", "--min-guide-umis", "1")
+        self.assertEqual([pairs["alpha"][k] for k in ("reads", "raw_umis", "qualifying_umis")], ["10", "1", "1"])
+        self.assertEqual([pairs["partner"][k] for k in ("reads", "raw_umis", "qualifying_umis")], ["1", "1", "1"])
+        self.assertEqual(metrics["merged_directional"], "0")
+        # The relative family floor of the supported policy uses the merged families: 3% of 140 reads
+        # needs 5 reads, while 3% of the largest raw family, 100 reads, needs 3.
+        supported = ["--min-family-reads", "4", "--min-guide-umis", "2", "--min-family-percent", "3"]
+        for small, policy, expected in [(4, "directional", ["3", "1", "0"]), (5, "directional", ["3", "2", "1"]),
+                                        (4, "raw", ["3", "3", "1"])]:
+            with self.subTest(small=small, policy=policy):
+                lane = self.fastq(f"supported{small}", [(anchored(ALPHA), u, True)
+                                                        for u, n in [(B, 100), (B1, 40), (far[1], small)]
+                                                        for _ in range(n)])
+                pairs, _ = self.run_lanes([lane], "--umi-family-policy", policy, *supported)
+                self.assertEqual([pairs["alpha"][k] for k in ("raw_umis", "qualifying_umis", "called")], expected)
+
     def test_evidence_and_precedence(self):
         rescue = "T"*35 + ALPHA
         r1 = [

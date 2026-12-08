@@ -394,6 +394,21 @@ uses the merged families. The default UMI policy is `raw`. For overlapping
 spacers a fixed-window call can reproduce a published label even when the
 flanked sequence favors the primary guide.
 
+`directional` merges UMIs within the same cell and guide by the directional
+method of [UMI-tools](https://doi.org/10.1101/gr.209601.116). UMIs are visited
+from most to fewest reads, with ties broken by ascending UMI sequence
+(A < C < G < T). Each UMI not yet merged starts a family. A UMI one
+substitution away from a family member joins that family when twice its read
+count, minus one, is at most the member's read count. The new member's own
+one-substitution neighbors are then tested against it in the same way, so a
+family can extend through a chain of smaller UMIs. The family's reads are the
+sum over its UMIs, and the read, relative-size and UMI minimums apply to these
+families. The default minimums were set for raw families; with this policy,
+set `--min-family-reads` and `--min-guide-umis` for the study. As with
+`merge-2-plus-1`, `raw_umis` keeps the distinct-UMI
+count and `qualifying_umis` counts merged families. Standard error reports the
+number of UMIs absorbed into a larger family as `merged_directional`.
+
 The sparse TSV reports assigned reads, exact-barcode reads, distinct raw UMIs,
 qualifying UMIs and a 0/1 call for each observed cell–guide pair. An absent
 pair has zero support. Omitting `--cells` counts all accepted barcodes.

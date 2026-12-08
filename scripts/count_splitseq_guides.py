@@ -79,11 +79,13 @@ def main():
     parser.add_argument("--guide-offset-tolerance", type=int, default=0, metavar="N",
                         help="for fixed matching, search N bases either side of --expected-offset (default 0); "
                              "prefer fewer substitutions, then the nearer start; skip tied guides")
-    parser.add_argument("--umi-family-policy", choices=("raw", "merge-2-plus-1"), default="raw",
-                        help="optionally pair a two-read UMI with one unused singleton at Hamming distance one "
-                             "within the same cell and guide before applying the thresholds")
+    parser.add_argument("--umi-family-policy", choices=("raw", "merge-2-plus-1", "directional"), default="raw",
+                        help="merge UMIs at Hamming distance one within the same cell and guide before applying "
+                             "the thresholds: merge-2-plus-1 pairs a two-read UMI with one unused singleton; "
+                             "directional merges a UMI into a neighbor with at least 2n-1 reads, n its own reads "
+                             "(default raw)")
     parser.add_argument("--min-family-reads", "--crsp_read_thresh", type=int, default=40,
-                        help="minimum reads per raw UMI family (STAR default 40)")
+                        help="minimum reads per UMI family, after any merging (STAR default 40)")
     parser.add_argument("--min-guide-umis", "--crsp_tscp_thresh", type=int, default=4,
                         help="minimum qualifying UMI families per cell and guide (STAR default 4)")
     parser.add_argument("--calling-policy", choices=("supported", "absolute"), default="supported",

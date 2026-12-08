@@ -27,6 +27,9 @@ The overlapping-guide audit with read identifiers and raw UMI family tables is
 under `/mnt/pikachu/parse-guide-hspc-gse320250/r01_overlap_molecules_01/`.
 The r01 and held-out r02 fixed-position comparisons and production guide
 counts are under `/mnt/pikachu/parse-guide-hspc-gse320250/overlap_policy_01/`.
+The check that the default command still reproduces the GSE330222 tables, with
+the `directional` UMI policy run on the same inputs, is under
+`/mnt/pikachu/k562-parse-guides-20261204/directional_counter_check_01/`.
 
 ## Bulk SLAM regression fixtures
 

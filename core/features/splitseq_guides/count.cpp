@@ -217,6 +217,51 @@ size_t mergeTwoPlusOne(Counts& counts) {
     return merged;
 }
 
+// Directional merge, as in UMI-tools. UMIs are visited from most to fewest
+// reads, ties by ascending 2-bit code. Each UMI not yet merged starts a family.
+// A one-substitution neighbor of a family member joins it when twice the
+// neighbor's reads minus one is at most the member's reads; the neighbor's own
+// neighbors are then tested the same way. Returns the number of UMIs absorbed.
+size_t mergeDirectional(Counts& counts) {
+    std::vector<std::pair<unsigned, uint64_t>> umis(counts.families.begin(), counts.families.end());
+    std::sort(umis.begin(), umis.end(), [](const auto& a, const auto& b) {
+        return a.second != b.second ? a.second > b.second : a.first < b.first;
+    });
+    std::unordered_map<unsigned, size_t> index;
+    for (size_t i = 0; i < umis.size(); ++i) index.emplace(umis[i].first, i);
+    std::vector<char> merged(umis.size(), 0);
+    std::vector<size_t> pending;
+    std::unordered_map<unsigned, uint64_t> families;
+    size_t absorbed = 0;
+    for (size_t root = 0; root < umis.size(); ++root) {
+        if (merged[root]) continue;
+        merged[root] = 1;
+        uint64_t reads = umis[root].second;
+        pending.assign(1, root);
+        while (!pending.empty()) {
+            const size_t member = pending.back();
+            pending.pop_back();
+            for (unsigned shift = 0; shift < 20; shift += 2) {
+                for (unsigned delta = 1; delta <= 3; ++delta) {
+                    auto neighbor = index.find(umis[member].first ^ (delta << shift));
+                    if (neighbor == index.end()) continue;
+                    const size_t j = neighbor->second;
+                    if (merged[j] || 2 * umis[j].second - 1 > umis[member].second) continue;
+                    merged[j] = 1;
+                    reads += umis[j].second;
+                    ++absorbed;
+                    pending.push_back(j);
+                }
+            }
+        }
+        families.emplace(umis[root].first, reads);
+    }
+    counts.families.swap(families);
+    return absorbed;
+}
+
+enum class UmiPolicy { Raw, TwoPlusOne, Directional };
+
 int run(int argc, char** argv) {
     // Normalized panel, cells, offset, family floor, round lists and positions, optional thresholds, then mates.
     int firstMate = 11;
@@ -228,14 +273,16 @@ int run(int argc, char** argv) {
         exactPercent = std::stoul(argv[15]);
         firstMate = 16;
     }
-    bool fixedPosition = false, mergeUmis = false;
+    bool fixedPosition = false;
+    UmiPolicy umiPolicy = UmiPolicy::Raw;
     if (argc >= firstMate + 3 && string(argv[firstMate]) == "--policies") {
         string position = argv[firstMate + 1], umi = argv[firstMate + 2];
         if ((position != "anchored" && position != "fixed") ||
-            (umi != "raw" && umi != "merge-2-plus-1"))
+            (umi != "raw" && umi != "merge-2-plus-1" && umi != "directional"))
             throw runtime_error("invalid guide position or UMI policy");
         fixedPosition = position == "fixed";
-        mergeUmis = umi == "merge-2-plus-1";
+        if (umi == "merge-2-plus-1") umiPolicy = UmiPolicy::TwoPlusOne;
+        if (umi == "directional") umiPolicy = UmiPolicy::Directional;
         firstMate += 3;
     }
     size_t tolerance = 0;
@@ -309,7 +356,8 @@ int run(int argc, char** argv) {
     for (auto& cell : counts) for (auto& entry : cell.second) {
         auto& group = entry.second;
         const size_t rawUmis = group.families.size();
-        if (mergeUmis) mergedUmis += mergeTwoPlusOne(group);
+        if (umiPolicy == UmiPolicy::TwoPlusOne) mergedUmis += mergeTwoPlusOne(group);
+        if (umiPolicy == UmiPolicy::Directional) mergedUmis += mergeDirectional(group);
         uint64_t top = 0, total = 0, qualified = 0;
         for (const auto& family : group.families) {
             top = std::max(top, family.second);
@@ -326,7 +374,8 @@ int run(int argc, char** argv) {
     std::cerr << "pairs\t" << pairs << "\nupstream_anchor\t" << sources[1] << "\nimmediate_scaffold\t" << sources[2]
               << "\noverlapping_spacer\t" << sources[3] << "\nunassigned_after_cell_and_umi_filters\t" << sources[0] << '\n';
     if (fixedPosition) std::cerr << "fixed_position\t" << sources[4] << '\n';
-    if (mergeUmis) std::cerr << "merged_two_plus_one\t" << mergedUmis << '\n';
+    if (umiPolicy == UmiPolicy::TwoPlusOne) std::cerr << "merged_two_plus_one\t" << mergedUmis << '\n';
+    if (umiPolicy == UmiPolicy::Directional) std::cerr << "merged_directional\t" << mergedUmis << '\n';
     return 0;
 }
 } // namespace

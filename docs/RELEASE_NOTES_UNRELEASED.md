@@ -9,6 +9,7 @@ Runs that use none of the new options below give the same output as before.
 - `--soloSplitseqTrimAdapter offset_length` and `--soloSplitseqTrimMinOverlap` trim read-through constructs from the cDNA read before the `clip*` steps, using the reverse complement of a region of the barcode read. Requires `--soloSplitseqMode Fixed`.
 - `scripts/preflight_sample_multiplexing.py` reports whether known sample codes suggest a pooled input. It is advisory and is not run by STAR.
 - `--soloSplitseqUMIhomopolymer keep` counts a UMI of one repeated base, such as `AAAAAAAAAA`, instead of rejecting it. Use it for CC-Perturb-seq. The default, `remove`, keeps the previous behaviour, and UMIs with a non-ACGT base are rejected either way. Works with `Fixed` and `FixedEdit2`.
+- `scripts/count_splitseq_guides.py` counts Parse v3 CRISPR Detect guide libraries, separately from the RNA run, and calls guides for each cell. Build it with `make splitseq-guide-counts`. `--umi-family-policy` selects how UMIs one substitution apart are handled before the thresholds: `raw` (the default) keeps every UMI separate, `merge-2-plus-1` pairs a two-read UMI with one singleton, and `directional` merges UMIs by the UMI-tools directional rule. [Parse CRISPR Detect guide libraries](SPLITSEQ_RNA.md#parse-crispr-detect-guide-libraries)
 
 [Split-pool RNA mode](SPLITSEQ_RNA.md)
 
