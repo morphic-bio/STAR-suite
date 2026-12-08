@@ -38,6 +38,8 @@ extern int max_barcode_n;
 extern int max_barcode_mismatches;
 extern int umi_length;
 extern int umi_code_length;
+/* 0 = merge each connected component of one-mismatch UMIs (default); 1 = directional (UMI-tools) */
+extern int umi_dedup_directional;
 extern long long max_reads;
 extern int limit_search;
 /* 0=full fallback (checkAndCorrectFeature), 1=simple fallback (simpleCorrectFeature at limited offsets) */

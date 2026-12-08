@@ -110,6 +110,7 @@ mates is used. Multiple mate-producing positions are rejected as ambiguous.
 | `-m`, `--maxHammingDistance` | `[int]` | Maximum Hamming distance for a feature sequence to be considered a match (inclusive). | `1` |
 | `-s`, `--stringency` | `[int]` | Stringency for UMI deduplication. See [UMI de-duplication](#umi-de-duplication) section for details. | `1` |
 | `-i`, `--min_counts` | `[int]` | Minimum read count for a UMI clique to be considered for counting. | `0` |
+| `--umi_dedup` | `component` or `directional` | How one-mismatch UMIs are grouped into molecules. See [Directional grouping](#directional-grouping). | `component` |
 | `-M`, `--min_posterior` | `[float]` | Minimum posterior probability to rescue a barcode with sequencing errors. | `0.975` |
 | `--max_barcode_mismatches` | `[int]` | Maximum number of mismatches allowed to rescue a sequence barcode. | `3` |
 | `--feature_n` | `[int]` | Maximum number of 'N' bases allowed in a feature sequence. | `1` |
@@ -302,7 +303,18 @@ In scRNA-seq and bulk RNA-seq, counts assigned to a sequence barcode-umi are col
 #### Aggregation into connected components
 Sequencing errors of UMIs can occur and single sequence errors in UMIs are much more likely than having two random UMIs that differ by 1 base pair. To account for this, `assignBarcodes` aggregates barcode-umi sets that differ by 1 base pair in the UMI (connected-component).
 
-Once the connected component is formed. The counts are aggregated based on two variables, `stringency` and `minimum_counts` that are provided by the user using the `-s` and `-i` flags.
+#### Directional grouping
+
+With `--umi_dedup directional`, a connected component is split by the directional rule of UMI-tools
+(Smith, Heger and Sudbery, *Genome Research* 2017). UMI *b* is treated as an amplification or
+sequencing error of a one-mismatch neighbour *a* only if *a* has at least 2 × *b* − 1 reads (reads summed
+over features). Groups start from the UMI with the most reads and take the qualifying neighbours, then
+their neighbours in turn. Two well-supported neighbouring UMIs, such as 20 and 18 reads, therefore stay
+two molecules, whereas the default makes every chain one molecule. Each group then goes through the
+feature vote below, as a component does by default. The older counter in `core/features/feature_barcodes`
+has only the default.
+
+Once the connected component (or directional group) is formed, the counts are aggregated based on two variables, `stringency` and `minimum_counts` that are provided by the user using the `-s` and `-i` flags.
 
 #### De-duping strategy options
 - **`--stringency 0`**: RNA-seq strategy. Any feature with at least `--min_counts` gets a single deduped count for that UMI clique. This is the only case where a UMI clique can yield counts for multiple features.

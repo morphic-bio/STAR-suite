@@ -2496,6 +2496,155 @@ int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_s
     }
     return neighbor_count;
 }
+/* ---- Directional UMI grouping (--umi_dedup directional) ----
+ * The default groups every connected component of one-mismatch UMIs within a cell into one molecule,
+ * however long the chain. The directional rule of UMI-tools (Smith, Heger and Sudbery, Genome Research
+ * 2017) instead treats UMI b as an amplification or sequencing error of a neighbour a only when
+ * reads(a) >= 2 * reads(b) - 1. Starting from the UMI with the most reads, each group takes the
+ * not-yet-grouped neighbours that pass this test, then their neighbours in turn. A UMI's reads are
+ * summed over features, and each group then goes through the same feature vote (add_deduped_count)
+ * as a component does by default. */
+typedef struct {
+    uint64_t key;
+    feature_umi_counts *entry;
+    uint32_t reads;
+} umi_dir_node;
+
+static uint32_t umi_entry_reads(const feature_umi_counts *entry) {
+    uint32_t reads = 0;
+    if (entry->counts) {
+        for (khint_t j = kh_begin(entry->counts); j != kh_end(entry->counts); ++j)
+            if (kh_exist(entry->counts, j) && kh_key(entry->counts, j) > 0) reads += kh_val(entry->counts, j);
+    } else if (entry->inline_feature > 0) {
+        reads = entry->inline_count;
+    }
+    return reads;
+}
+
+static void umi_entry_add_counts(const feature_umi_counts *entry, uint32_t *counts) {
+    if (entry->counts) {
+        for (khint_t j = kh_begin(entry->counts); j != kh_end(entry->counts); ++j)
+            if (kh_exist(entry->counts, j) && kh_key(entry->counts, j) > 0)
+                counts[kh_key(entry->counts, j)] += kh_val(entry->counts, j);
+    } else if (entry->inline_feature > 0) {
+        counts[entry->inline_feature] += entry->inline_count;
+    }
+}
+
+/* All keys one UMI substitution away from key64 (same cell barcode); returns how many. */
+static int umi_substitution_keys(uint64_t key64, uint64_t *out) {
+    int n = 0;
+    unsigned char *umi = (unsigned char *)&key64 + barcode_code_length;
+    for (int base = 0; base < umi_length; ++base) {
+        unsigned char *packed = &umi[base / 4];
+        const unsigned char original = *packed;
+        const unsigned int shift = 6 - 2 * (base % 4);
+        for (unsigned int difference = 1; difference <= 3; ++difference) {
+            *packed = original ^ (difference << shift);
+            out[n++] = key64;
+        }
+        *packed = original;
+    }
+    return n;
+}
+
+static int umi_dir_node_cmp(const void *a, const void *b) {
+    const umi_dir_node *x = a, *y = b;
+    if (x->reads != y->reads) return x->reads > y->reads ? -1 : 1;
+    return x->key < y->key ? -1 : (x->key > y->key);
+}
+
+static khash_t(u32u32) *deduped_hash_for_barcode(data_structures *hashes, khash_t(u32ptr) *barcode_to_deduped_counts,
+                                                 uint32_t bcode_key, uint32_t *s_key_out) {
+    khint_t k3 = kh_get(u32ptr, hashes->filtered_hash, bcode_key);
+    if (k3 == kh_end(hashes->filtered_hash)) return NULL;
+    feature_counts *s = (feature_counts*)kh_val(hashes->filtered_hash, k3);
+    uint32_t s_key = *(uint32_t*)s->sequence_code;
+    *s_key_out = s_key;
+    khint_t k4 = kh_get(u32ptr, barcode_to_deduped_counts, s_key);
+    if (k4 != kh_end(barcode_to_deduped_counts)) return (khash_t(u32u32)*)kh_val(barcode_to_deduped_counts, k4);
+    khash_t(u32u32) *temp = kh_init(u32u32);
+    int ret;
+    khint_t kh = kh_put(u32ptr, barcode_to_deduped_counts, s_key, &ret);
+    kh_val(barcode_to_deduped_counts, kh) = temp;
+    return temp;
+}
+
+static void dedup_component_directional(uint64_t start_key, feature_umi_counts *start, data_structures *hashes,
+                                        khash_t(u32ptr) *barcode_to_deduped_counts, uint16_t stringency,
+                                        uint16_t min_counts, uint32_t *clique_counts, khash_t(u32ptr) *empty_candidates) {
+    size_t n = 0, cap = 16;
+    umi_dir_node *nodes = malloc(cap * sizeof(*nodes));
+    uint64_t neighbours[3 * umi_length];
+    if (!nodes) { fprintf(stderr, "Error: out of memory in directional UMI grouping\n"); exit(EXIT_FAILURE); }
+    /* Gather the connected component, marking it visited as the default path does. */
+    start->visited = 1;
+    nodes[n++] = (umi_dir_node){start_key, start, umi_entry_reads(start)};
+    for (size_t i = 0; i < n; ++i) {
+        const int m = umi_substitution_keys(nodes[i].key, neighbours);
+        for (int j = 0; j < m; ++j) {
+            khint_t k = kh_get(u64ptr, hashes->sequence_umi_hash, neighbours[j]);
+            if (k == kh_end(hashes->sequence_umi_hash)) continue;
+            feature_umi_counts *entry = kh_val(hashes->sequence_umi_hash, k);
+            if (!entry || entry->visited) continue;
+            entry->visited = 1;
+            if (n == cap) {
+                cap *= 2;
+                umi_dir_node *grown = realloc(nodes, cap * sizeof(*nodes));
+                if (!grown) { fprintf(stderr, "Error: out of memory in directional UMI grouping\n"); exit(EXIT_FAILURE); }
+                nodes = grown;
+            }
+            nodes[n++] = (umi_dir_node){neighbours[j], entry, umi_entry_reads(entry)};
+        }
+    }
+    uint32_t s_key = 0;
+    khash_t(u32u32) *temp = deduped_hash_for_barcode(hashes, barcode_to_deduped_counts,
+                                                     *(uint32_t*)start->sequence_umi_code, &s_key);
+    if (!temp) { free(nodes); return; }
+    qsort(nodes, n, sizeof(*nodes), umi_dir_node_cmp);
+    khash_t(u64u32) *index = kh_init(u64u32);
+    for (size_t i = 0; i < n; ++i) {
+        int ret;
+        khint_t k = kh_put(u64u32, index, nodes[i].key, &ret);
+        kh_val(index, k) = (uint32_t)i;
+    }
+    unsigned char *grouped = calloc(n, 1);
+    size_t *queue = malloc(n * sizeof(*queue));
+    if (!grouped || !queue) { fprintf(stderr, "Error: out of memory in directional UMI grouping\n"); exit(EXIT_FAILURE); }
+    for (size_t seed = 0; seed < n; ++seed) {
+        if (grouped[seed]) continue;
+        memset(clique_counts, 0, (number_of_features + 1) * sizeof(uint32_t));
+        size_t head = 0, tail = 0;
+        grouped[seed] = 1;
+        queue[tail++] = seed;
+        while (head < tail) {
+            const size_t u = queue[head++];
+            umi_entry_add_counts(nodes[u].entry, clique_counts);
+            const int m = umi_substitution_keys(nodes[u].key, neighbours);
+            for (int j = 0; j < m; ++j) {
+                khint_t k = kh_get(u64u32, index, neighbours[j]);
+                if (k == kh_end(index)) continue;
+                const uint32_t v = kh_val(index, k);
+                if (grouped[v] || (int64_t)nodes[u].reads < 2 * (int64_t)nodes[v].reads - 1) continue;
+                grouped[v] = 1;
+                queue[tail++] = v;
+            }
+        }
+        pf_current_dedup_barcode_key = s_key;
+        add_deduped_count(temp, clique_counts, stringency, min_counts);
+        pf_current_dedup_barcode_key = 0;
+    }
+    if (kh_size(temp) == 0) {
+        int ret;
+        khint_t kh = kh_put(u32ptr, empty_candidates, s_key, &ret);
+        kh_val(empty_candidates, kh) = NULL;
+    }
+    kh_destroy(u64u32, index);
+    free(grouped);
+    free(queue);
+    free(nodes);
+}
+
 void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts, uint16_t stringency, uint16_t min_counts){
     uint32_t clique_counts[number_of_features+1];
     uint64_t multi_feature_umis = 0;
@@ -2520,6 +2669,11 @@ void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_de
         if (umi_counts->counts) ++multi_feature_umis;
         if (umi_counts->visited) {
             continue; // Already processed if the flag is 1
+        }
+        if (umi_dedup_directional) {
+            dedup_component_directional(lookup_key, umi_counts, hashes, barcode_to_deduped_counts,
+                                        stringency, min_counts, clique_counts, empty_candidates);
+            continue;
         }
         memset(clique_counts, 0, sizeof(clique_counts));
         

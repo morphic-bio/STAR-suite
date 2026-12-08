@@ -47,7 +47,7 @@ all: $(TARGET) $(DEMUX_TARGET) $(DEMUX_BAM_TARGET)
 
 .PHONY: test-umi-neighbors
 test-umi-neighbors: $(TARGET)
-	python3 ../process_features/tests/test_umi_neighbors.py ./$(TARGET)
+	python3 ../process_features/tests/test_umi_neighbors.py ./$(TARGET) --default-only
 
 $(TARGET): $(OBJS)
 	$(CC) -o $@ $^ $(LDFLAGS)

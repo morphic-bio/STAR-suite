@@ -86,6 +86,7 @@ int max_barcode_n = MAX_BARCODE_N;
 int max_barcode_mismatches = MAX_BARCODE_MISMATCHES;
 int umi_length = UMI_LENGTH;
 int umi_code_length = UMI_CODE_LENGTH;
+int umi_dedup_directional = 0;
 long long max_reads = 0;
 int limit_search = -1;
 int feature_limited_fallback_mode = 0;

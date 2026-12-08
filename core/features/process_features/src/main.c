@@ -72,6 +72,8 @@ static void print_usage(const char *prog){
     fprintf(stderr, "  -m, --maxHammingDistance <int>    Max Hamming distance for feature match (default 1)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
+    fprintf(stderr, "      --umi_dedup <component|directional> Group one-mismatch UMIs by connected component (default)\n");
+    fprintf(stderr, "                                  or by the UMI-tools directional rule (see README)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
     fprintf(stderr, "      --max_barcode_mismatches <int> Max mismatches to rescue sequence barcode (default 3)\n");
     fprintf(stderr, "      --legacy-cb-rescue       Use legacy order-dependent pending barcode rescue\n");
@@ -286,6 +288,7 @@ int main(int argc, char *argv[])
         {"hash-min-ratio", required_argument, 0, 50},
         {"hash-sample-table", required_argument, 0, 54},
         {"hash-min-pair-ratio", required_argument, 0, 55},
+        {"umi_dedup", required_argument, 0, 56},
         {"readFilesBgzfMode", required_argument, 0, 51},
         {"bgzfReaderThreads", required_argument, 0, 52},
         {"bgzfCrcCheck", required_argument, 0, 53},
@@ -474,6 +477,14 @@ int main(int argc, char *argv[])
                 break;
             case 50:
                 hash_min_ratio = atof(optarg);
+                break;
+            case 56:
+                if (strcmp(optarg, "component") == 0) umi_dedup_directional = 0;
+                else if (strcmp(optarg, "directional") == 0) umi_dedup_directional = 1;
+                else {
+                    fprintf(stderr, "Error: --umi_dedup must be component or directional\n");
+                    exit(EXIT_FAILURE);
+                }
                 break;
             case 54:
                 if (strlen(optarg) >= sizeof(hash_sample_table)) return 1;
