@@ -1682,6 +1682,9 @@ soloSplitseqCBposition       -
 soloSplitseqUMIposition      -
     string: zero-based offset_length for the UMI (length 1-16); standard STAR UMI counting. Coordinates must not overlap barcode rounds.
 
+soloSplitseqUMIhomopolymer   remove
+    string: remove or keep. remove: a UMI of one repeated base (e.g. AAAAAAAAAA) fails the UMI check, as in the other STARsolo modes. keep: count it like any other UMI; use keep for CC-Perturb-seq. UMIs with a non-ACGT base are rejected either way. Requires soloSplitseqMode Fixed or FixedEdit2.
+
 soloSplitseqTrimAdapter      -
     string: opt-in R1 read-through trimming using reverse complement of raw R2 offset_length (zero-based).
             - disables. Uses built-in libtrim with error rate 0.1, no quality/length filtering;

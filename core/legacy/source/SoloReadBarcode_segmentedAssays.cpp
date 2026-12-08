@@ -69,7 +69,8 @@ void SoloReadBarcode::getCBandUMIsplitseq(char **readSeq, char **readQual, uint6
         cbQual.append(bQual, regions[i].offset, regions[i].length);
     const auto umi = pSolo.splitseqDecoder->umiRegion();
     umiQual = bQual.substr(umi.offset, umi.length);
-    if (convertCheckUMI()) umiCheck = 0;
+    // convertCheckUMI sets -24 only for an all-ACGT homopolymer; non-ACGT UMIs stay rejected.
+    if (convertCheckUMI() || (umiCheck == -24 && pSolo.splitseqKeepHomopolymerUMI)) umiCheck = 0;
     uint64_t key = decoded.cell;
     if (tied) {
         string id = readNameLength == UINT64_MAX ? string(readName) : string(readName, readNameLength);

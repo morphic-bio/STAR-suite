@@ -274,7 +274,11 @@ experiments can be appreciable, so a weak match is not enough to assign labels.
   be pooled under these sequence-only cell IDs.
 
 The UMI follows the normal STAR path, including rejection of non-ACGT UMIs and
-homopolymers, followed by the configured UMI collapse. Split barcode correction
+homopolymers, followed by the configured UMI collapse. For CC-Perturb-seq, add
+`--soloSplitseqUMIhomopolymer keep`: a UMI of one repeated base, such as
+`AAAAAAAAAA`, is then counted like any other UMI. Reads with such UMIs are
+present in public Parse Split Pipe output. UMIs with a non-ACGT base are rejected
+either way, and the default, `remove`, is unchanged. Split barcode correction
 is separate from UMI correction. The mode disables the simple-CB correction and
 inline hash paths that assume a global whitelist. Conflicting assay-owned CLI
 settings are errors.
@@ -288,7 +292,9 @@ matrix. `--soloCellFilter None` is available for upstream-only checks.
 UMI rejection and per-round correction counts. Every read is counted in
 exactly one of `barcode_exact`, `barcode_corrected`, `read_too_short`,
 `barcode_non_acgt`, `barcode_no_match`, `barcode_ambiguous`, `umi_non_acgt` and
-`umi_homopolymer`, so these sum to `reads_total`. `barcode_exact` and
+`umi_homopolymer`, so these sum to `reads_total`. With
+`--soloSplitseqUMIhomopolymer keep`, `umi_homopolymer` is 0 and those reads
+count under `barcode_exact` or `barcode_corrected`. `barcode_exact` and
 `barcode_corrected` are the reads passed to alignment and counting; the
 `roundN_corrected` rows count those reads again per corrected round. The
 standard feature statistics describe the subsequent counting stage.

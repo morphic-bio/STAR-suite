@@ -252,6 +252,37 @@ def main():
         results[label] = {"counts": {c + "/" + g: n for (c, g), n in actual.items()}, "metrics": metrics}
     assert results["default"] == results["threads4"]
 
+    # CC-Perturb-seq keeps homopolymer UMIs. The AAAAAAAAAA reads of cell_a
+    # become one more PLUS molecule; the N-containing UMI stays rejected.
+    target = out / "keep_homopolymer"
+    target.mkdir()
+    run("keep_homopolymer", common + ["--runThreadN", "2", "--soloSplitseqUMIhomopolymer", "keep",
+                                      "--outFileNamePrefix", str(target) + "/"])
+    assert "[SPLIT effective] soloSplitseqUMIhomopolymer = keep\n" in (target / "Log.out").read_text()
+    assert "[SPLIT effective] soloSplitseqUMIhomopolymer = remove\n" in (out / "default/Log.out").read_text()
+    kept = dict(expected)
+    kept[(cell_a, "PLUS")] += 1
+    assert matrix(target / "Solo.out/GeneFull/raw") == kept
+    metrics = dict(csv.reader((target / "Solo.out/Splitseq.metrics.tsv").open(), delimiter="\t"))
+    default_metrics = results["default"]["metrics"]
+    assert metrics["umi_homopolymer"] == "0" and metrics["umi_non_acgt"] == "1500", metrics
+    assert int(metrics["barcode_exact"]) == int(default_metrics["barcode_exact"]) + 1500, metrics
+    assert sum(int(metrics[key]) for key in exclusive) == int(metrics["reads_total"]), metrics
+    # FixedEdit2: the kept homopolymer UMI also counts on a tie resolved after the full pass.
+    target = out / "edit_bayes_keep"
+    target.mkdir()
+    run("edit_bayes_keep", bayes_args + ["--soloSplitseqUMIhomopolymer", "keep", "--outFileNamePrefix", str(target) + "/"])
+    assert matrix(target / "Solo.out/GeneFull/raw") == {(cell_a, "PLUS"): 2, (cell_a, "MINUS"): 1}
+    with (target / "Solo.out/Splitseq.metrics.tsv").open() as stream:
+        counts = dict(csv.reader(stream, delimiter="\t"))
+    assert [int(counts[k]) for k in ("reads_total", "barcode_exact", "barcode_corrected",
+            "umi_homopolymer", "barcode_ambiguous")] == [21, 18, 2, 0, 1], counts
+    run("invalid_umi_homopolymer", common + ["--soloSplitseqUMIhomopolymer", "drop",
+        "--outFileNamePrefix", str(out / "invalid_umi_homopolymer_")], error="must be remove or keep")
+    run("umi_homopolymer_without_mode", base + ["--readFilesIn", rna, cb, "--soloSplitseqUMIhomopolymer", "keep",
+        "--outFileNamePrefix", str(out / "umi_homopolymer_without_mode_")],
+        error="--soloSplitseqUMIhomopolymer requires --soloSplitseqMode Fixed or FixedEdit2")
+
     # One distinct gene per expected positive. Shared exons and two competing
     # exonic loci must add zero entries to the final unique-gene matrix.
     policy_reads = [rescue_chr[pos:pos + 50] for pos in (300, 500, 700, 900, 1560)] + [plus]
