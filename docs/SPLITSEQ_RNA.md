@@ -301,10 +301,105 @@ standard feature statistics describe the subsequent counting stage.
 
 This implementation supports RNA with one feature: `Gene`, `GeneFull`,
 `GeneFull_Ex50pAS` or `GeneFull_ExonOverIntron`.
-Guide capture, BAM/tag output, automatic kit detection, sample demultiplexing,
-Flex, two-pass and restart modes are not integrated. This is a STAR baseline,
-not a reproduction of Parse's pipeline or cell-selection rule. The caller is
-not tuned for this assay.
+The guide library has its own counting command, described below. The RNA path
+does not integrate BAM/tag output, automatic kit detection, Flex, two-pass or
+restart modes. Its baseline cell caller uses ordinary STAR settings without
+assay-specific tuning.
+
+## Parse CRISPR Detect guide libraries
+
+Build the counter once with `make splitseq-guide-counts`. Run it once per
+physical sublibrary. Pass all lanes for that sublibrary together, in the same
+order for R1 and R2. Separate runs preserve sublibrary identity when barcode
+sequences recur. For a comparison on GEX cells, supply that sublibrary’s
+canonical 24-base expression barcodes, one per line.
+
+```bash
+python3 scripts/count_splitseq_guides.py \
+    --r1 guide_R1.fastq.gz --r2 barcode_R2.fastq.gz \
+    --whitelist-dir share/star-suite/barcode_lists/splitseq_v3/48_wells \
+    --panel guides.csv.gz --cells expression_barcodes.txt --output guide_counts.tsv
+```
+
+The guide CSV supplies `#Guide_Name`, `Prefix`, `Guide_Sequence` and `Suffix`.
+This layout uses a shared terminal 12-base upstream anchor, a 20-base spacer
+and the first 16 downstream scaffold bases. Matching uses the forward R1
+orientation. The following rules are defaults for this command.
+
+1. Look for the first exact upstream anchor and test the adjacent spacer if its
+   zero-based start is 20 through 110 inclusive. If the first exact anchor is
+   absent or out of range, search that interval for one-substitution anchors
+   and require agreement across the guide identities they support. At a given
+   position, the closest panel spacer within one substitution wins. Ties leave
+   that position unassigned.
+2. If the upstream search leaves the read unassigned, test the spacer at
+   offset 35, then at 34 and 36 if needed. Conflicting flank identities give
+   no assignment. Require the immediate downstream scaffold within one
+   substitution. For a verified panel overlap, `--overlaps` takes a TSV with
+   columns `guide`, `partner`, `shift`. A read can also support the first guide
+   if it matches the partner spacer starting 1–19 bases later and the
+   scaffold immediately after that partner, each within one substitution.
+   Set `--expected-offset` for a different known start within the search interval.
+3. Decode R2 with the native three-round v3 Edit2 policy, posterior cutoff
+   0.95 and first-million frequency backup. The three 8-base R2 segments start
+   at 50, 30 and 10 by default. For another split-pool layout, supply the
+   round starts in cell-ID order with `--barcode-offsets` and provide the
+   corresponding round lists. The raw 10-base UMI starts at zero.
+   Count exact barcode support from
+   all three rounds, including exact primer aliases. Group accepted reads by
+   canonical cell, guide and raw 10-base UMI. Exclude ambiguous and homopolymer
+   UMIs. A family qualifies at 40 reads and at least 3% of the largest family
+   for that cell and guide. Set these floors with `--min-family-reads`
+   and `--min-family-percent`.
+4. Call a guide with four or more qualifying UMIs, three or more exact-barcode
+   reads, and at least 10% exact-barcode support among its assigned reads in
+   that cell. Set these floors with `--min-guide-umis`,
+   `--min-exact-barcode-reads` and `--min-exact-barcode-percent`.
+   Multiple guides can pass independently.
+
+To reproduce a study’s absolute thresholds, pass `--calling-policy absolute`
+and its read and transcript minimums. For example, GSE320250 used
+`--crsp_read_thresh 3 --crsp_tscp_thresh 1`. These are aliases for
+`--min-family-reads 3 --min-guide-umis 1`. With these three flags, three
+assigned reads sharing a raw UMI qualify one family and one qualifying family
+calls the guide in that cell. This mode disables the relative family-size
+and exact-barcode support filters. Read placement and UMI handling can be
+selected separately. [Study processing record](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM9538365)
+
+These options reproduce the deposited guide calls closely on the GSE320250
+HSPC CRISPR Detect layout.
+
+```text
+--guide-position-policy fixed --expected-offset 35
+--umi-family-policy merge-2-plus-1
+--calling-policy absolute --crsp_read_thresh 3 --crsp_tscp_thresh 1
+```
+
+`fixed` searches for a complete 20-base spacer at the specified zero-based
+R1 offset. Set `--guide-offset-tolerance N` to search up to N bases on
+either side. At offset 37, a tolerance of 1 tests starts 36–38 and a
+tolerance of 2 tests 35–39. The default of 0 tests only the canonical start.
+An exact spacer anywhere in the window wins over a one-substitution match.
+Among matches with the same number of substitutions, the start closest to the
+canonical offset wins. If different guides tie on both measures, the read
+stays unassigned. Each read contributes to at most one guide. The default
+`anchored` policy uses the upstream and downstream evidence described above.
+
+`merge-2-plus-1` pairs a two-read UMI with an unused singleton one base
+away within the same cell and guide. Each UMI participates at most once.
+Parents and eligible children are prioritized by ascending UMI sequence.
+The three reads form one family before the configured filters run. The TSV
+retains the original distinct-UMI count in `raw_umis`; `qualifying_umis`
+uses the merged families. The default UMI policy is `raw`. For overlapping
+spacers a fixed-window call can reproduce a published label even when the
+flanked sequence favors the primary guide.
+
+The sparse TSV reports assigned reads, exact-barcode reads, distinct raw UMIs,
+qualifying UMIs and a 0/1 call for each observed cell–guide pair. An absent
+pair has zero support. Omitting `--cells` counts all accepted barcodes.
+Standard error reports the input pair count and read totals for each matching
+rule. A published guide label can validate the call. Validating molecule
+counts requires a deposited guide-count matrix.
 
 ## Validation
 

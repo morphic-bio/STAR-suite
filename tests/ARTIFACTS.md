@@ -9,6 +9,25 @@ update this file with its output location.
 `test_umi_neighbors.py` writes synthetic FASTQs and feature matrices under
 `$TMPDIR/star_feature_umi_neighbors_*` (normally `/tmp`) and removes them on exit.
 
+## Parse v3 guide counting
+
+`tests/test_splitseq_guide_counts.py` writes synthetic paired FASTQs, a guide panel,
+round lists, overlap definitions and count tables in a system temporary directory.
+The test removes these files on exit. The full GSE330222 count tables for the two
+sublibraries are under `/mnt/pikachu/k562-parse-guides-20261204/default_policy_01/`.
+The CC day-0 count tables (IGVFDS5257JGQO) are under
+`/mnt/pikachu/cc-guide-validation-20261204/k562_policy_day0_01/`.
+The fixed-position and matched anchored runs on the same six CC libraries
+are under `/mnt/pikachu/cc-guide-validation-20261204/fixed_position_day0_01/`.
+The matched ±1 and ±2 guide-position comparisons are under
+`/mnt/pikachu/cc-guide-validation-20261204/offset_tolerance_01/`.
+The GSE320250 replicate-2 r01 study-threshold run and per-call read evidence
+are under `/mnt/pikachu/parse-guide-hspc-gse320250/r01_missed_01/`.
+The overlapping-guide audit with read identifiers and raw UMI family tables is
+under `/mnt/pikachu/parse-guide-hspc-gse320250/r01_overlap_molecules_01/`.
+The r01 and held-out r02 fixed-position comparisons and production guide
+counts are under `/mnt/pikachu/parse-guide-hspc-gse320250/overlap_policy_01/`.
+
 ## Bulk SLAM regression fixtures
 
 `tests/slam/test_bulk_slam.py` writes synthetic FASTQs, an index, masks, count tables, QC and optional Valgrind logs to the fresh directory supplied on the command line. The regression wrapper stores these files under `$OUT_ROOT/bulk`. Without `OUT_ROOT` the test works in a scratch `star-slam-bulk.*` directory under the system temporary directory, removes it after a pass and keeps it after a failure. Passing `--deep` also writes the 140,000-read SNP pileup and mask-caller regressions under `deep/` in that directory. `tests/slam/check_grandr_posterior.R` reads those tables for independent integration and grandR checks.

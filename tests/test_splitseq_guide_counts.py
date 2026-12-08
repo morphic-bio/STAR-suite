@@ -1,0 +1,226 @@
+"""End-to-end Parse v3 guide policy boundaries, using synthetic FASTQs."""
+import csv
+import gzip
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / "scripts/count_splitseq_guides.py"
+ANCHOR = "CGTTCGCTAGCA"
+SCAFFOLD = "GTCGATTCGAGCTATC"
+ALPHA = "ACCTTACCGGTAGTCCGACT"
+PARTNER = ALPHA[4:] + "AGCA"
+CLOSE = "GG" + ALPHA[2:]
+WELLS = ["ATCGACTG", "TTGCAACC", "CGTATGCC"]
+UMIS = ["ACGTACGTAA", "ACGTACGTAC", "ACGTACGTAG", "ACGTACGTAT", "ACGTACGTCA"]
+
+
+def anchored(spacer, offset=35, anchor=ANCHOR):
+    return "T" * (offset - len(anchor)) + anchor + spacer
+
+
+class GuideCounts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        subprocess.run(["make", "splitseq-guide-counts"], cwd=ROOT, check=True, capture_output=True)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.panel = self.tmp / "panel.csv.gz"
+        with gzip.open(self.panel, "wt") as handle:
+            handle.write("#Guide_Name,Prefix,Guide_Sequence,Suffix\n")
+            for name, spacer in [("alpha", ALPHA), ("partner", PARTNER), ("close", CLOSE)]:
+                handle.write(f"{name},{ANCHOR},{spacer},{SCAFFOLD}\n")
+        for i, well in enumerate(WELLS, 1):
+            (self.tmp / f"round{i}.tsv").write_text(well + "\n")
+        (self.tmp / "overlaps.tsv").write_text("guide\tpartner\tshift\nalpha\tpartner\t4\n")
+        self.output = self.tmp / "counts.tsv"
+
+    def fastq(self, lane, records):
+        paths = [self.tmp / f"{lane}.R{mate}.fq" for mate in (1, 2)]
+        with paths[0].open("w") as r1, paths[1].open("w") as r2:
+            for i, (spacer_read, umi, exact) in enumerate(records):
+                first = WELLS[0] if exact else "C" + WELLS[0][1:]
+                barcode = umi + WELLS[2] + "T"*12 + WELLS[1] + "T"*12 + first
+                for mate, handle, seq in [(1, r1, spacer_read), (2, r2, barcode)]:
+                    handle.write(f"@{lane}.{i}/{mate}\n{seq}\n+\n{'I' * len(seq)}\n")
+        return paths
+
+    def command(self, lanes):
+        return [sys.executable, CLI, "--r1", *(p[0] for p in lanes), "--r2", *(p[1] for p in lanes),
+                "--panel", self.panel, "--whitelist-dir", self.tmp, "--overlaps", self.tmp / "overlaps.tsv",
+                "--output", self.output]
+
+    def run_lanes(self, lanes, *options):
+        run = subprocess.run(self.command(lanes) + list(options), capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        with self.output.open() as handle:
+            pairs = {row.pop("guide"): row for row in csv.DictReader(handle, delimiter="\t")}
+        return pairs, dict(ln.split("\t") for ln in run.stderr.splitlines())
+
+    def test_fixed_position_uses_one_guide_per_read(self):
+        shifted = anchored(ALPHA, 31) + PARTNER[-4:]  # partner begins at 35
+        reads = [shifted, "T"*35 + ALPHA[:-1] + "A", "T"*35 + "GC" + ALPHA[2:],
+                 anchored(ALPHA, 30), "T"*35 + ALPHA[:-1]]
+        lane = self.fastq("fixed", [(r, UMIS[0], True) for r in reads])
+        pairs, metrics = self.run_lanes([lane], "--guide-position-policy", "fixed")
+        self.assertEqual({g: r["reads"] for g, r in pairs.items()}, {"alpha": "1", "partner": "1"})
+        self.assertEqual((metrics["fixed_position"], metrics["unassigned_after_cell_and_umi_filters"]), ("2", "3"))
+        # A library whose guide starts in the first cycle.
+        lane = self.fastq("offset", [(ALPHA, UMIS[0], True)])
+        pairs, _ = self.run_lanes([lane], "--guide-position-policy", "fixed", "--expected-offset", "0")
+        self.assertEqual(set(pairs), {"alpha"})
+
+    def test_fixed_radius_both_sides_and_read_ends(self):
+        reads = ["T" * p + ALPHA for p in range(32, 39)]
+        lane = self.fastq("shifts", [(r, UMIS[0], True) for r in reads])
+        fixed = ["--guide-position-policy", "fixed"]
+        for radius, hits in [(0, 1), (1, 3), (2, 5)]:
+            with self.subTest(radius=radius):
+                pairs, _ = self.run_lanes([lane], *fixed, "--guide-offset-tolerance", str(radius))
+                self.assertEqual({g: int(r["reads"]) for g, r in pairs.items()}, {"alpha": hits})
+        lane = self.fastq("edges", [(r, UMIS[0], True) for r in (ALPHA, "TT"+ALPHA, ALPHA[:-1])])
+        pairs, _ = self.run_lanes([lane], *fixed, "--expected-offset", "0", "--guide-offset-tolerance", "2")
+        self.assertEqual(pairs["alpha"]["reads"], "2")
+
+    def test_fixed_radius_ranks_sequence_then_position_and_rejects_ties(self):
+        read = "G" + ALPHA + "T"
+        left, center, right = read[:20], read[1:21], read[2:]
+        lane = self.fastq("rank", [(read, UMIS[0], True)])
+        # Use only these deliberately overlapping spacers.
+        (self.tmp / "overlaps.tsv").write_text("guide\tpartner\tshift\n")
+        def call(spacers, radius):
+            with gzip.open(self.panel, "wt") as handle:
+                handle.write("#Guide_Name,Prefix,Guide_Sequence,Suffix\n")
+                for name, spacer in spacers.items():
+                    handle.write(f"{name},{ANCHOR},{spacer},{SCAFFOLD}\n")
+            pairs, _ = self.run_lanes([lane], "--guide-position-policy", "fixed", "--expected-offset", "1",
+                                      "--guide-offset-tolerance", str(radius))
+            return {g: int(r["reads"]) for g, r in pairs.items()}
+        weak = {"center": "T"+center[1:], "left": left}
+        self.assertEqual(call(weak, 0), {"center": 1})
+        self.assertEqual(call(weak, 1), {"left": 1})
+        self.assertEqual(call({"left":left, "center":center, "right":right}, 1), {"center": 1})
+        self.assertEqual(call({"left":left, "right":right}, 1), {})
+        # Two Hamming-one guides at the left tie with a Hamming-one guide on the right.
+        self.assertEqual(call({"l1":"A"+left[1:], "l2":"C"+left[1:], "r":right[:-1]+"A"}, 1), {})
+        # One repeated spacer on both sides is a single observation.
+        lane = self.fastq("repeat", [("AC"*11, UMIS[0], True)])
+        self.assertEqual(call({"repeated":"AC"*10}, 1), {"repeated": 1})
+
+    def test_fixed_radius_rejects_invalid_arguments(self):
+        lane = self.fastq("invalid", [(ALPHA, UMIS[0], True)])
+        for options in (["--guide-offset-tolerance", "1"],
+                        ["--guide-position-policy", "fixed", "--guide-offset-tolerance", "-1"]):
+            run = subprocess.run(self.command([lane]) + options, capture_output=True, text=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("tolerance", run.stderr)
+
+    def test_umi_pairing_uses_each_singleton_once(self):
+        # AA and AC each have two reads; the AG singleton can pair with either.
+        # The singleton for a different guide and the distant singleton are ineligible.
+        rows = [(anchored(ALPHA), u, True) for u in [UMIS[0], UMIS[1], UMIS[0], UMIS[1],
+                                                     UMIS[2], "TGCATGCAAC"]]
+        rows += [(anchored(PARTNER), UMIS[3], True)]
+        lanes = [self.fastq("a", rows[:3]), self.fastq("b", rows[3:])]
+        options = ["--calling-policy", "absolute", "--min-family-reads", "3", "--min-guide-umis", "1"]
+        raw, _ = self.run_lanes(lanes, *options)
+        self.assertEqual(raw["alpha"]["called"], "0")
+        merged, metrics = self.run_lanes(lanes, "--umi-family-policy", "merge-2-plus-1", *options)
+        self.assertEqual([merged["alpha"][k] for k in ("reads", "raw_umis", "qualifying_umis", "called")],
+                         ["6", "4", "1", "1"])
+        self.assertEqual((merged["partner"]["called"], metrics["merged_two_plus_one"]), ("0", "1"))
+
+    def test_evidence_and_precedence(self):
+        rescue = "T"*35 + ALPHA
+        r1 = [
+            anchored(ALPHA, 20), anchored(ALPHA, 110), anchored(ALPHA, 28, "A"+ANCHOR[1:]),
+            anchored(ALPHA, 22) + anchored(PARTNER),  # first exact anchor wins
+            "T"*34 + ALPHA + SCAFFOLD, "T"*36 + ALPHA + SCAFFOLD[:-1]+"T",
+            rescue + PARTNER[-4:] + SCAFFOLD, rescue, rescue + PARTNER[-4:],
+            anchored("GC" + ALPHA[2:]),  # equally close to alpha and close
+            anchored(ALPHA, 111), anchored(ALPHA, 19),
+            anchored(ALPHA[:-1] + "N"), anchored(ALPHA, 35, "A"+ANCHOR[1:]) + anchored(PARTNER, 35, "A"+ANCHOR[1:]),
+            anchored("T"*20, 20) + anchored(PARTNER, 25),  # no retry at later exact anchor
+        ]
+        pairs, metrics = self.run_lanes([self.fastq("l", [(r, UMIS[0], True) for r in r1])])
+        self.assertEqual(set(pairs), {"alpha"})
+        self.assertEqual((metrics["upstream_anchor"], metrics["immediate_scaffold"], metrics["overlapping_spacer"]),
+                         ("5", "2", "1"))
+        self.assertEqual(pairs["alpha"]["reads"], "8")
+
+    def test_family_and_exact_barcode_boundaries_across_lanes(self):
+        first, second = [], []
+        # At 1,350 reads the relative floor is 41. Split each family across lanes.
+        for i, size in enumerate([1350, 41, 41, 41, 40]):
+            row = (anchored(ALPHA), UMIS[i], True)
+            first.extend([row] * (size//2))
+            second.extend([row] * (size - size//2))
+        # Exactly 10% exact-barcode reads passes. One fewer exact read fails.
+        for spacer, exact_reads in [(PARTNER, 16), (CLOSE, 15)]:
+            first.extend((anchored(spacer), UMIS[j//40], j < exact_reads) for j in range(160))
+        first.extend([(anchored(ALPHA), "A"*10, True), (anchored(ALPHA), "N"+UMIS[0][1:], True)])
+        pairs, _ = self.run_lanes([self.fastq("x", first), self.fastq("y", second)])
+        self.assertEqual(pairs["alpha"]["barcode"], "".join(WELLS))
+        self.assertEqual([pairs["alpha"][k] for k in ("raw_umis", "qualifying_umis", "called")], ["5","4","1"])
+        self.assertEqual([pairs["partner"][k] for k in ("reads","exact_barcode_reads","called")], ["160","16","1"])
+        self.assertEqual(pairs["close"]["called"], "0")
+
+    def test_cc_barcode_geometry(self):
+        pair = self.fastq("cc", [(anchored(ALPHA, 37), UMIS[0], True)])
+        # Keep the UMI and round 3 fixed. CC uses 30- and 22-base linkers in R2.
+        lines = pair[1].read_text().splitlines()
+        lines[1] = UMIS[0] + WELLS[2] + "T"*30 + WELLS[1] + "T"*22 + WELLS[0]
+        lines[3] = "I"*len(lines[1])
+        pair[1].write_text("\n".join(lines)+"\n")
+        subprocess.run(self.command([pair]) + ["--barcode-offsets","78","48","10","--expected-offset","37"],
+                       capture_output=True, check=True)
+        with self.output.open() as handle:
+            row, = csv.DictReader(handle, delimiter="\t")
+        self.assertEqual((row["barcode"], row["guide"], row["exact_barcode_reads"]),
+                         ("".join(WELLS), "alpha", "1"))
+
+    def test_absolute_thresholds_from_fastq(self):
+        reads = [(anchored(ALPHA), umi, False) for umi, n in zip(UMIS, [110, 3, 2])
+                 for _ in range(n)]
+        cmd = self.command([self.fastq("s", reads)]) + ["--calling-policy", "absolute"]
+        for min_reads, min_umis, expected in [(3, 1, (2, 1)), (3, 2, (2, 1)),
+                                              (3, 3, (2, 0)), (4, 2, (1, 0)), (2, 3, (3, 1))]:
+            with self.subTest(min_reads=min_reads, min_umis=min_umis):
+                subprocess.run(cmd + ["--crsp_read_thresh", str(min_reads), "--crsp_tscp_thresh", str(min_umis)],
+                               check=True, capture_output=True)
+                with self.output.open() as handle:
+                    row, = csv.DictReader(handle, delimiter="\t")
+                self.assertEqual((int(row["qualifying_umis"]), int(row["called"])), expected)
+                self.assertEqual(row["exact_barcode_reads"], "0")
+
+    def test_support_threshold_overrides(self):
+        reads = [(anchored(ALPHA), umi, i == 0) for umi, n in zip(UMIS, [90, 10])
+                 for i in range(n)]
+        cmd = self.command([self.fastq("support", reads)]) + ["--min-family-reads", "1", "--min-guide-umis", "2"]
+        for relative, exact_n, exact_pct, expected in [(11, 2, 2, "1"), (12, 2, 2, "0"),
+                                                      (11, 3, 2, "0"), (11, 2, 3, "0")]:
+            subprocess.run(cmd + ["--min-family-percent", str(relative), "--min-exact-barcode-reads",
+                                  str(exact_n), "--min-exact-barcode-percent", str(exact_pct)],
+                           check=True, capture_output=True)
+            with self.output.open() as handle:
+                row, = csv.DictReader(handle, delimiter="\t")
+            self.assertEqual(row["called"], expected)
+
+    def test_mate_error_preserves_existing_output(self):
+        pair = self.fastq("x", [(anchored(ALPHA), UMIS[0], True)])
+        pair[1].write_text(pair[1].read_text().replace("@x.0", "@different"))
+        self.output.write_text("original\n")
+        run = subprocess.run(self.command([pair]), capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("FASTQ mate mismatch", run.stderr)
+        self.assertEqual(self.output.read_text(), "original\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
