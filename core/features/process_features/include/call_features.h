@@ -37,6 +37,7 @@ typedef struct cf_config {
     int dominance_margin;        /* Required count margin over second-best (default: 1) */
     double dominance_min_ratio;   /* Top/second UMI ratio; 0 disables (default: 0) */
     int include_ambiguous;       /* Include ambiguous calls in output (default: 1) */
+    int write_details;           /* cf_process_mex_dir also writes feature_call_details.csv (default: 0) */
 } cf_config;
 
 /**
@@ -68,9 +69,13 @@ typedef struct cf_cell_call {
     char *feature_name;         /* Assigned feature name (NULL if none/ambiguous) */
     int umi_count;              /* UMI count for assigned feature */
     int total_umi_count;        /* Total UMI count across all features */
-    int num_features;           /* Number of features with counts > 0 */
-    int second_feature_index;   /* Second-best feature index (-1 if none) */
-    int second_umi_count;       /* Second-best feature UMI count */
+    int num_features;           /* Number of features with at least min_deduped_counts UMIs */
+    int second_feature_index;   /* Second-best feature index among those (-1 if none) */
+    int second_umi_count;       /* Second-best feature UMI count among those */
+    int top_any_index;          /* Largest count over all features, before min_deduped_counts (-1 if none) */
+    int top_any_count;
+    int second_any_index;       /* Second-largest count over all features: the ratio's denominator (-1 if none) */
+    int second_any_count;
 } cf_cell_call;
 
 /* Collection of all cell calls */
@@ -151,6 +156,15 @@ int cf_write_calls_csv(const cf_call_results *results, const char *output_path);
  * @return 0 on success, -1 on failure.
  */
 int cf_write_summary(const cf_call_results *results, const char *output_path);
+
+/**
+ * Write each cell's call with its top and second features over all features,
+ * their UMI counts, the cell's total and the top/second ratio.
+ * @param results Call results.
+ * @param output_path Path to output CSV file.
+ * @return 0 on success, -1 on failure.
+ */
+int cf_write_call_details_csv(const cf_call_results *results, const char *output_path);
 
 /**
  * Convenience function: load MEX, call features, write outputs.

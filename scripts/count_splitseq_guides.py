@@ -60,6 +60,24 @@ def write_panel(panel, overlaps, out):
                 if not 1 <= shift < 20:
                     raise ValueError("an overlapping spacer must start 1–19 bases after the first")
                 print(names[first], names[second], shift, file=out)
+    return [guide[0] for guide in guides]
+
+
+def write_mex(table, guides, cells, directory):
+    """Write qualifying UMI counts as features.txt, barcodes.txt and matrix.mtx (guides by barcodes)."""
+    with table.open(newline="") as handle:
+        pairs = [(row["barcode"], row["guide"], int(row["qualifying_umis"]))
+                 for row in csv.DictReader(handle, delimiter="\t")]
+    barcodes = cells if cells is not None else sorted({barcode for barcode, _, _ in pairs})
+    column = {barcode: j for j, barcode in enumerate(barcodes, 1)}
+    row = {guide: i for i, guide in enumerate(guides, 1)}
+    entries = sorted((column[barcode], row[guide], n) for barcode, guide, n in pairs if n)
+    (directory / "features.txt").write_text("".join(guide + "\n" for guide in guides))
+    (directory / "barcodes.txt").write_text("".join(barcode + "\n" for barcode in barcodes))
+    with (directory / "matrix.mtx").open("w") as out:
+        out.write("%%MatrixMarket matrix coordinate integer general\n")
+        out.write(f"{len(guides)} {len(barcodes)} {len(entries)}\n")
+        out.writelines(f"{i} {j} {n}\n" for j, i, n in entries)
 
 
 def main():
@@ -98,6 +116,10 @@ def main():
     parser.add_argument("--min-exact-barcode-percent", type=int,
                         help="minimum percent of assigned reads with three exact rounds (supported default 10)")
     parser.add_argument("--output", type=Path, required=True, help="sparse cell–guide count table (TSV)")
+    parser.add_argument("--mex-dir", type=Path,
+                        help="also write the qualifying UMI counts as a MEX matrix (features.txt, barcodes.txt, "
+                             "matrix.mtx) for process_features call_features; barcodes are the --cells list in "
+                             "file order, or else every barcode in the table")
     args = parser.parse_args()
     if len(args.r1) != len(args.r2):
         parser.error("provide one R2 for each R1")
@@ -125,7 +147,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
         config = Path(tmp) / "panel.txt"
         with config.open("w") as handle:
-            write_panel(args.panel, args.overlaps, handle)
+            guides = write_panel(args.panel, args.overlaps, handle)
         command = [BINARY, config, args.cells or "-", str(args.expected_offset), str(args.min_family_reads)]
         command.extend(args.whitelist_dir / f"round{i}.tsv" for i in (1, 2, 3))
         command.extend(f"{offset}_8" for offset in args.barcode_offsets)
@@ -139,6 +161,13 @@ def main():
         table = Path(tmp) / "counts.tsv"
         with table.open("w") as output:
             subprocess.run(command, stdout=output, check=True)
+        if args.mex_dir:
+            cells = list(dict.fromkeys(args.cells.read_text().split())) if args.cells else None
+            args.mex_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=args.mex_dir) as stage:
+                write_mex(table, guides, cells, Path(stage))
+                for name in ("features.txt", "barcodes.txt", "matrix.mtx"):
+                    os.replace(Path(stage) / name, args.mex_dir / name)
         os.replace(table, args.output)
 
 

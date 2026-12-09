@@ -416,6 +416,45 @@ Standard error reports the input pair count and read totals for each matching
 rule. A published guide label can validate the call. Validating molecule
 counts requires a deposited guide-count matrix.
 
+### One guide per cell: the dominance rule
+
+The thresholds above call each guide on its own, so a cell can carry several
+guides. For a screen analysed as one guide per cell, write the qualifying UMI
+counts as a matrix with `--mex-dir` and call them with the dominance rule of
+`call_features` (process_features):
+
+```bash
+python3 scripts/count_splitseq_guides.py \
+    --r1 guide_R1.fastq.gz --r2 barcode_R2.fastq.gz \
+    --whitelist-dir share/star-suite/barcode_lists/splitseq_v3/48_wells \
+    --panel guides.csv.gz --cells expression_barcodes.txt \
+    --umi-family-policy directional --calling-policy absolute --crsp_read_thresh 3 \
+    --output guide_counts.tsv --mex-dir guide_mex
+core/features/process_features/call_features -m 3 -f 0 --min-ratio 2 guide_mex guide_calls
+```
+
+`--mex-dir` writes `features.txt` (panel order), `barcodes.txt` (the `--cells`
+list in file order, or every barcode in the table) and `matrix.mtx`, holding
+each pair's `qualifying_umis`. The read floor and, under the default calling
+policy, the relative family size decide which UMIs count.
+`--crsp_tscp_thresh` and the exact-barcode filters change only the TSV's
+`called` column, not the matrix. Build `call_features` with
+`make process-features-tools`.
+
+`call_features` assigns a cell its top guide when that guide has at least
+`-m` UMIs and at least `--min-ratio` times the UMIs of the second guide. The
+second guide is counted over all guides, including those below `-m`. A cell
+whose top guide reaches `-m` but fails the ratio is a `Multiplet`; otherwise
+it is `Unassigned`. `-f 0` turns off the default requirement that the top
+guide hold 80% of the cell's UMIs. Cells with no counted UMIs are not
+listed. `feature_calls.csv` gives the calls. `feature_call_details.csv` adds
+each cell's top and second guides, their UMIs, the cell total and the
+top/second ratio, so other ratios and UMI minimums can be read from one run.
+Low-read UMIs on other guides raise the second guide's count, so the read
+floor also changes how many cells are multiplets.
+
+There is no single default for these settings; compare the outputs of a few.
+
 ## Validation
 
 ### Tests in the repository
@@ -437,8 +476,9 @@ of its files that fails part way, and the bundled lists against their source
 files).
 `tests/run_perturb_addons_contract.sh` runs these Python tests together.
 Guide counter: `tests/test_splitseq_guide_counts.py` (generated paired FASTQs;
-guide placement, barcode support, thresholds and UMI policies). It builds the
-counter first and runs in the Docker image build.
+guide placement, barcode support, thresholds, UMI policies, and the matrix
+passed to `call_features`). It builds the counter and `call_features` first
+and runs in the Docker image build.
 Public reads: `tests/run_perturb_addons_100k_regression.sh` runs the mode on
 the first 100,000 read pairs of SRR41469160 (GSE352893) with the bundled
 `48_wells` lists and the v1.13.0 rescue-off setting. It compares mapping counts, the raw and filtered matrices

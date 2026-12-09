@@ -35,8 +35,10 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "Dominant mode options:\n");
     fprintf(stderr, "  -m, --min_counts <int>     Minimum UMI count for a feature to be considered (default: 2)\n");
     fprintf(stderr, "  -f, --fraction <float>     Required fraction of total for dominant call (default: 0.8)\n");
-    fprintf(stderr, "  -g, --margin <int>         Required margin over second-best feature (default: 1)\n\n");
-    fprintf(stderr, "      --min-ratio <float>    Required top/second UMI ratio (default: disabled)\n\n");
+    fprintf(stderr, "  -g, --margin <int>         Required margin over second-best feature (default: 1)\n");
+    fprintf(stderr, "      --min-ratio <float>    Required top/second UMI ratio; the second feature counts\n");
+    fprintf(stderr, "                             even below --min_counts (default: disabled)\n");
+    fprintf(stderr, "      For a pure top/second rule use --fraction 0 --min-ratio R.\n\n");
     fprintf(stderr, "GMM mode options:\n");
     fprintf(stderr, "  -u, --min_umi <int>        Minimum UMI threshold for GMM calls (default: 3)\n\n");
     fprintf(stderr, "Ambient-FDR guide options:\n");
@@ -65,7 +67,7 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "  -h, --help                 Show this help\n\n");
     fprintf(stderr, "Output files:\n");
     fprintf(stderr, "  Dominant mode:\n");
-    fprintf(stderr, "    feature_calls.csv, feature_calls_summary.txt\n");
+    fprintf(stderr, "    feature_calls.csv, feature_calls_summary.txt, feature_call_details.csv\n");
     fprintf(stderr, "  GMM mode:\n");
     fprintf(stderr, "    protospacer_calls_per_cell.csv, protospacer_calls_summary.csv,\n");
     fprintf(stderr, "    protospacer_umi_thresholds.csv, protospacer_umi_thresholds.json\n");
@@ -407,7 +409,13 @@ int main(int argc, char *argv[]) {
             printf("Config:\n");
             printf("  min_counts:     %d\n", config->min_deduped_counts);
             printf("  fraction:       %.2f\n", config->dominance_fraction);
-            printf("  margin:         %d\n\n", config->dominance_margin);
+            printf("  margin:         %d\n", config->dominance_margin);
+            if (config->dominance_min_ratio > 0.0) {
+                printf("  min_ratio:      %.6g\n\n", config->dominance_min_ratio);
+            } else {
+                printf("  min_ratio:      disabled\n\n");
+            }
+            config->write_details = 1;
             result = cf_process_mex_dir(mex_dir, output_dir, config);
             break;
     }

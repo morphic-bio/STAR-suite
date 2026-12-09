@@ -512,11 +512,18 @@ The JSON heatmap data files contain:
 ### Dominant Mode (Default)
 Uses deterministic thresholding rules:
 - If no features pass `min_counts`: Unassigned
-- If one feature passes: Assigned
+- If one feature passes: Assigned, if the ratio test passes
 - If multiple pass, dominant assigned if:
   - `max_count/total >= fraction` AND
-  - `max_count - second_max >= margin`
+  - `max_count - second_max >= margin` (second_max among the passing features) AND
+  - the ratio test passes
+- Ratio test (`--min-ratio R`, off by default): the top count is at least R times the
+  second-largest count over all features, including features below `min_counts`
 - Otherwise: Multiplet (ambiguous)
+
+For a pure top/second rule, turn off the fraction test: `-m 3 -f 0 --min-ratio 2` assigns
+the top feature when it has at least 3 UMIs and at least twice the UMIs of any other feature.
+Barcodes with no counts in the matrix are not listed.
 
 ### GMM Mode (CR9-Compatible)
 Uses Gaussian Mixture Model per-feature, compatible with Cell Ranger 9:
@@ -548,6 +555,7 @@ Uses Gaussian Mixture Model per-feature, compatible with Cell Ranger 9:
 | `-m`, `--min_counts` | int | (Dominant) Min UMI count for consideration | 2 |
 | `-f`, `--fraction` | float | (Dominant) Required fraction for dominant | 0.8 |
 | `-g`, `--margin` | int | (Dominant) Required margin over second-best | 1 |
+| `--min-ratio` | float ≥ 1 | (Dominant) Required top/second ratio, second over all features | off |
 | `-u`, `--min_umi` | int | (GMM) Minimum UMI threshold | 3 |
 
 ### Output Files
@@ -555,6 +563,9 @@ Uses Gaussian Mixture Model per-feature, compatible with Cell Ranger 9:
 **Dominant mode:**
 - `feature_calls.csv` – Per-cell feature assignments
 - `feature_calls_summary.txt` – Summary statistics
+- `feature_call_details.csv` – Per-cell call with the top and second features over all
+  features, their UMIs, the cell's total UMIs and the top/second ratio (`inf` when there is
+  no second feature). Written by the CLI; the STAR-integrated dominance call does not write it.
 
 **GMM mode (CR9-compatible):**
 - `protospacer_calls_per_cell.csv` – Per-cell feature calls

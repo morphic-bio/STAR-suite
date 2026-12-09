@@ -9,13 +9,17 @@ Runs that use none of the new options below give the same output as before.
 - `--soloSplitseqTrimAdapter offset_length` and `--soloSplitseqTrimMinOverlap` trim read-through constructs from the cDNA read before the `clip*` steps, using the reverse complement of a region of the barcode read. Requires `--soloSplitseqMode Fixed`.
 - `scripts/preflight_sample_multiplexing.py` reports whether known sample codes suggest a pooled input. It is advisory and is not run by STAR.
 - `--soloSplitseqUMIhomopolymer keep` counts a UMI of one repeated base, such as `AAAAAAAAAA`, instead of rejecting it. Use it for CC-Perturb-seq. The default, `remove`, keeps the previous behaviour, and UMIs with a non-ACGT base are rejected either way. Works with `Fixed` and `FixedEdit2`.
-- `scripts/count_splitseq_guides.py` counts Parse v3 CRISPR Detect guide libraries, separately from the RNA run, and calls guides for each cell. Build it with `make splitseq-guide-counts`. `--umi-family-policy` selects how UMIs one substitution apart are handled before the thresholds: `raw` (the default) keeps every UMI separate, `merge-2-plus-1` pairs a two-read UMI with one singleton, and `directional` merges UMIs by the UMI-tools directional rule. [Parse CRISPR Detect guide libraries](SPLITSEQ_RNA.md#parse-crispr-detect-guide-libraries)
+- `scripts/count_splitseq_guides.py` counts Parse v3 CRISPR Detect guide libraries, separately from the RNA run, and calls guides for each cell. Build it with `make splitseq-guide-counts`. `--umi-family-policy` selects how UMIs one substitution apart are handled before the thresholds: `raw` (the default) keeps every UMI separate, `merge-2-plus-1` pairs a two-read UMI with one singleton, and `directional` merges UMIs by the UMI-tools directional rule. `--mex-dir` also writes the qualifying UMI counts as a matrix for `call_features`, whose dominance rule (`-m 3 -f 0 --min-ratio 2`, for example) assigns one guide per cell. [Parse CRISPR Detect guide libraries](SPLITSEQ_RNA.md#parse-crispr-detect-guide-libraries)
 
 [Split-pool RNA mode](SPLITSEQ_RNA.md)
 
 ## PIP RNA mode (experimental)
 
 Behaviour is unchanged. New tests cover gene assignment at the 50% exon and gene-end boundaries (`tests/test_pipseq_gene_assignment.py`, in the add-on contract) and automatic calibration on 20 complete barcodes of a public library (`pipseq-barcode-ipm`, a local module-suite row). [PIP RNA mode](PIPSEQ_RNA.md)
+
+## Feature calling
+
+- In dominance mode the `call_features` command also writes `feature_call_details.csv`: each cell's call, its top and second features counted over all features, their UMIs, the cell's total UMIs and the top/second ratio. The settings printout now includes `--min-ratio`. `feature_calls.csv`, the summary and the dominance calls made inside STAR are unchanged. [call_features](../core/features/process_features/README.md#call_features--feature-calling-tool)
 
 ## Alignment
 
