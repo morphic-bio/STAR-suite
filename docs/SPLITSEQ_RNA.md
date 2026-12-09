@@ -18,7 +18,11 @@ gene before UMI collapse. For the v1.13.0 split-pool behavior, specify
 `--soloCrMultimapRescue no`.
 
 The current development baseline retains this CR-compatible gene-assignment
-strategy. Experimental rRNA exclusion and alternative multimapper-resolution
+strategy at every locus, including the overlapping genes on chromosome 19.
+Use the shared resolver for these reads and report disagreements with the
+comparison pipeline under the gene IDs each pipeline assigned. When citing a
+run that applied a gene-pair override, identify it as an experimental comparison.
+Experimental rRNA exclusion and alternative multimapper-resolution
 policies are deferred. Keep assay-specific barcode handling, UMI collapse and
 cell calling configured independently of this gene-assignment decision.
 
