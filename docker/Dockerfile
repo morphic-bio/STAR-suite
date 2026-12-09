@@ -87,8 +87,10 @@ RUN make -C core/features/process_features test-umi-neighbors \
     && make -C core/features/feature_barcodes test-umi-neighbors
 
 # The Parse v3 guide counter (built by make all) needs the source tree, so its
-# end-to-end tests run here rather than in Tier A.
-RUN python3 tests/test_splitseq_guide_counts.py
+# end-to-end tests run here rather than in Tier A. The dominance test checks the
+# call_features files and settings printout that one-guide calling relies on.
+RUN python3 tests/test_splitseq_guide_counts.py \
+    && bash tests/multi_feature/test_larry_dominant_calling.sh
 
 # Pre-build SLAM SNP EM test helper so Tier A can run without a compiler.
 RUN g++ -std=c++11 -O2 \
