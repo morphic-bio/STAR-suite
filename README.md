@@ -542,7 +542,8 @@ What "experimental add-on" means here:
   (`Solo.out/<feature>/raw` and `filtered`). Guide capture, `--pfMultiConfig`,
   the `crispr_analysis/` outputs and the Cell Ranger-compatible layout are not
   connected to these modes. For a perturbation screen on these platforms the
-  guide library has to be processed separately.
+  guide library has to be processed separately; for Parse v3 CRISPR Detect
+  guide libraries use the guide counter below.
 - **STAR's own rules.** Alignment, gene assignment and cell calling are
   STAR's. Neither mode reproduces a kit vendor's pipeline or its
   cell-selection rule, and the cell caller is not tuned for these assays.
@@ -580,7 +581,8 @@ Checked so far:
   the deposited ones (Pearson 0.9997 on log10 totals) and per-gene totals
   correlate at 0.956 on log(1 + count).
 
-Not covered: guide reads in either mode; split-pool kits newer than the v3
+Not covered: guide reads inside either RNA mode (Parse v3 CRISPR Detect guide
+libraries have a separate counter, below); split-pool kits newer than the v3
 chemistry; split-pool reads whose linker is displaced (positions are fixed);
 BAM output in the split-pool mode; the older PIP chemistry with a 12-base UMI.
 
@@ -591,6 +593,44 @@ generated inputs, and the list and reference tools),
 generated reads with the packaged lists) and
 `tests/run_perturb_addons_100k_regression.sh` (each mode on the first 100,000
 read pairs of a public library, against pinned matrices and metrics).
+
+#### Parse CRISPR Detect guide libraries (experimental)
+
+`scripts/count_splitseq_guides.py` counts a Parse v3 CRISPR Detect guide
+library apart from the RNA run, one physical sublibrary at a time. Build it
+with `make splitseq-guide-counts`. It writes a table of reads and UMIs for each
+cell and guide and calls each guide on its own with two settings: the reads a
+UMI needs (`--min-family-reads`, also accepted as `--crsp_read_thresh`) and the
+UMIs a guide needs (`--min-guide-umis`, also `--crsp_tscp_thresh`). A cell can
+receive several guides this way. `--cells` restricts counting to a list of
+canonical 24-base cell barcodes.
+
+For a screen analysed as one guide per cell, `--mex-dir` also writes the UMI
+counts as a matrix. `call_features` (process_features) then gives each cell
+its top guide when that guide has at least `-m` UMIs and at least
+`--min-ratio` times the UMIs of the second guide; otherwise the cell is a
+`Multiplet` or `Unassigned`:
+
+```bash
+python3 scripts/count_splitseq_guides.py \
+  --r1 guide_R1.fastq.gz --r2 barcode_R2.fastq.gz \
+  --whitelist-dir share/star-suite/barcode_lists/splitseq_v3/48_wells \
+  --panel guides.csv.gz --cells cells.txt \
+  --umi-family-policy directional --calling-policy absolute --crsp_read_thresh 3 \
+  --output guide_counts.tsv --mex-dir guide_mex
+core/features/process_features/call_features -m 3 -f 0 --min-ratio 2 guide_mex guide_calls
+```
+
+These values are an example, not a default: the right read and UMI settings
+depend on the library, so try a few and compare the outputs.
+`guide_calls/feature_call_details.csv` lists each cell's top and second
+guides, their UMIs and the ratio, so other ratios and UMI settings can be
+read from one run. Cell calling for the RNA library stays `EmptyDrops_CR`.
+Details and the counter's own rules:
+[docs/SPLITSEQ_RNA.md](docs/SPLITSEQ_RNA.md#parse-crispr-detect-guide-libraries).
+Tests: `tests/test_splitseq_guide_counts.py` and
+`tests/multi_feature/test_larry_dominant_calling.sh`, both run in the image
+build.
 
 ### OCM scRNA-seq
 
