@@ -154,6 +154,10 @@ documented Make commands instead.
     every single-base substitution of 9- to 16-base feature UMIs, with
     transitive, competing-feature and tied-vote controls, from paired FASTQs
     to the matrix of each standalone counter
+  - Docker image construction also runs `tests/test_splitseq_guide_counts.py`:
+    guide placement, barcode support, family and call thresholds and the
+    three UMI policies of the Parse v3 guide counter, from generated paired
+    FASTQs to its count table
   - `tests/run_solo_cell_filtering_contract.sh` checks cell filtering of a raw
     matrix (`--runMode soloCellFiltering`) and `--soloCellFilter TopCells` on
     generated matrices

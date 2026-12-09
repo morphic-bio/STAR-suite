@@ -436,6 +436,9 @@ restriction, labels, errors, an output directory used again, a replacement
 of its files that fails part way, and the bundled lists against their source
 files).
 `tests/run_perturb_addons_contract.sh` runs these Python tests together.
+Guide counter: `tests/test_splitseq_guide_counts.py` (generated paired FASTQs;
+guide placement, barcode support, thresholds and UMI policies). It builds the
+counter first and runs in the Docker image build.
 Public reads: `tests/run_perturb_addons_100k_regression.sh` runs the mode on
 the first 100,000 read pairs of SRR41469160 (GSE352893) with the bundled
 `48_wells` lists and the v1.13.0 rescue-off setting. It compares mapping counts, the raw and filtered matrices

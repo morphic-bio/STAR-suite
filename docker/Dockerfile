@@ -86,6 +86,10 @@ RUN make -C core/legacy/source test_MultiGeneUmiCr \
 RUN make -C core/features/process_features test-umi-neighbors \
     && make -C core/features/feature_barcodes test-umi-neighbors
 
+# The Parse v3 guide counter (built by make all) needs the source tree, so its
+# end-to-end tests run here rather than in Tier A.
+RUN python3 tests/test_splitseq_guide_counts.py
+
 # Pre-build SLAM SNP EM test helper so Tier A can run without a compiler.
 RUN g++ -std=c++11 -O2 \
     -I/build/slam/source -I/build/slam/source/libem \
