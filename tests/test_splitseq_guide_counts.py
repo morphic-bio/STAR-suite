@@ -277,14 +277,50 @@ class GuideCounts(unittest.TestCase):
                 row, = csv.DictReader(handle, delimiter="\t")
             self.assertEqual(row["called"], expected)
 
+    def test_mex_feeds_dominance_caller(self):
+        cell = "".join(WELLS)
+        cells = self.tmp / "cells.txt"
+        # File order is kept and a repeated barcode is listed once.
+        cells.write_text(f"{'T' * 24}\n{cell}\n{'T' * 24}\n")
+        reads = [(anchored(ALPHA), umi, True) for umi in UMIS[:3] for _ in range(3)]
+        reads += [(anchored(CLOSE), UMIS[3], True)] * 3 + [(anchored(CLOSE), UMIS[4], True)]
+        mex = self.tmp / "mex"
+        run = subprocess.run(self.command([self.fastq("mex", reads)]) + [
+            "--cells", cells, "--calling-policy", "absolute", "--crsp_read_thresh", "2",
+            "--crsp_tscp_thresh", "1", "--mex-dir", mex], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(sorted(p.name for p in mex.iterdir()), ["barcodes.txt", "features.txt", "matrix.mtx"])
+        self.assertEqual((mex / "features.txt").read_text(), "alpha\npartner\nclose\n")
+        self.assertEqual((mex / "barcodes.txt").read_text(), f"{'T' * 24}\n{cell}\n")
+        self.assertEqual((mex / "matrix.mtx").read_text(),
+                         "%%MatrixMarket matrix coordinate integer general\n3 2 2\n1 2 3\n3 2 1\n")
+
+        subprocess.run(["make", "-C", "core/features/process_features", "call_features"],
+                       cwd=ROOT, check=True, capture_output=True)
+        caller = ROOT / "core/features/process_features/call_features"
+        for ratio, expected in [("3", "alpha"), ("4", "Multiplet")]:
+            with self.subTest(ratio=ratio):
+                calls = self.tmp / f"calls_{ratio}"
+                subprocess.run([caller, "-m", "1", "-f", "0", "-g", "1", "--min-ratio", ratio, mex, calls],
+                               check=True, capture_output=True)
+                with (calls / "feature_calls.csv").open() as handle:
+                    row, = csv.DictReader(handle)
+                self.assertEqual((row["barcode"], row["feature_call"]), (cell, expected))
+                with (calls / "feature_call_details.csv").open() as handle:
+                    row, = csv.DictReader(handle)
+                self.assertEqual([row[k] for k in ("top_feature", "top_umis", "second_feature", "second_umis",
+                                                   "total_umis", "top_second_ratio")],
+                                 ["alpha", "3", "close", "1", "4", "3"])
+
     def test_mate_error_preserves_existing_output(self):
         pair = self.fastq("x", [(anchored(ALPHA), UMIS[0], True)])
         pair[1].write_text(pair[1].read_text().replace("@x.0", "@different"))
         self.output.write_text("original\n")
-        run = subprocess.run(self.command([pair]), capture_output=True, text=True)
+        run = subprocess.run(self.command([pair]) + ["--mex-dir", self.tmp / "mex"], capture_output=True, text=True)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("FASTQ mate mismatch", run.stderr)
         self.assertEqual(self.output.read_text(), "original\n")
+        self.assertFalse((self.tmp / "mex").exists())
 
 
 if __name__ == "__main__":
