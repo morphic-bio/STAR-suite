@@ -30,6 +30,11 @@ Before a preprint is posted or a manuscript submitted, check every statement abo
 
 ## Scope and Goals
 
+- Use the validated algorithm and stage order for the workflow. Ask the user
+  before adding, removing, bypassing or replacing an algorithmic stage, or
+  changing an assignment, tie-breaking or counting rule, unless the user
+  has already authorized that specific change. This also applies to choices
+  made in benchmark scripts and to selecting which counts feed a caller.
 - STAR-suite reorganizes STAR into modules while keeping `core/legacy` as the
   single source of truth for the STAR core.
 - **Note on naming**: `core/legacy/` is the *current* canonical STAR core tree.
