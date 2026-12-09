@@ -17,6 +17,10 @@ Runs that use none of the new options below give the same output as before.
 
 Behaviour is unchanged. New tests cover gene assignment at the 50% exon and gene-end boundaries (`tests/test_pipseq_gene_assignment.py`, in the add-on contract) and automatic calibration on 20 complete barcodes of a public library (`pipseq-barcode-ipm`, a local module-suite row). [PIP RNA mode](PIPSEQ_RNA.md)
 
+## Feature calling
+
+- In dominance mode the `call_features` command also writes `feature_call_details.csv`: each cell's call, its top and second features counted over all features, their UMIs, the cell's total UMIs and the top/second ratio. The settings printout now includes `--min-ratio`. `feature_calls.csv`, the summary and the dominance calls made inside STAR are unchanged. [call_features](../core/features/process_features/README.md#call_features--feature-calling-tool)
+
 ## Alignment
 
 - `--alignExcludeRegions regions.bed` excludes genomic placements in the listed regions at run time, with the same index. It is off by default, and alignments without it are unchanged. Short-read genomic alignment only: Flex, chimeric detection, long-read builds and transformed indexes are rejected. [Runtime alignment exclusion](RUNTIME_ALIGNMENT_EXCLUSION.md)

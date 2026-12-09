@@ -97,6 +97,7 @@ cf_config* cf_config_create(void) {
     config->dominance_margin = 1;
     config->dominance_min_ratio = 0.0;
     config->include_ambiguous = 1;
+    config->write_details = 0;
     
     return config;
 }
@@ -475,6 +476,7 @@ cf_call_results* cf_call_features(const cf_sparse_matrix *matrix, const cf_confi
         default_config.dominance_margin = 1;
         default_config.dominance_min_ratio = 0.0;
         default_config.include_ambiguous = 1;
+        default_config.write_details = 0;
         config = &default_config;
     }
     
@@ -533,6 +535,7 @@ cf_call_results* cf_call_features(const cf_sparse_matrix *matrix, const cf_confi
             int max_idx = -1, max_count = 0;
             int second_idx = -1, second_count = 0;
             int raw_max_count = 0, raw_second_count = 0;
+            int raw_max_idx = -1, raw_second_idx = -1;
             int total_count = 0;
             int num_passing = 0;
             
@@ -541,9 +544,12 @@ cf_call_results* cf_call_features(const cf_sparse_matrix *matrix, const cf_confi
                     total_count += feature_counts[f];
                     if (feature_counts[f] > raw_max_count) {
                         raw_second_count = raw_max_count;
+                        raw_second_idx = raw_max_idx;
                         raw_max_count = feature_counts[f];
+                        raw_max_idx = f;
                     } else if (feature_counts[f] > raw_second_count) {
                         raw_second_count = feature_counts[f];
+                        raw_second_idx = f;
                     }
                     
                     if (feature_counts[f] >= config->min_deduped_counts) {
@@ -569,6 +575,10 @@ cf_call_results* cf_call_features(const cf_sparse_matrix *matrix, const cf_confi
             call->num_features = num_passing;
             call->second_feature_index = second_idx;
             call->second_umi_count = second_count;
+            call->top_any_index = raw_max_idx;
+            call->top_any_count = raw_max_count;
+            call->second_any_index = raw_second_idx;
+            call->second_any_count = raw_second_count;
             
             if (num_passing == 0) {
                 /* No features pass threshold */
@@ -636,6 +646,23 @@ void cf_free_results(cf_call_results *results) {
  * Output Writers
  * ============================================================================ */
 
+static const char *cf_call_label(const cf_cell_call *call) {
+    switch (call->call_type) {
+        case CF_CALL_ASSIGNED:
+            return call->feature_name ? call->feature_name : "Unknown";
+        case CF_CALL_AMBIGUOUS:
+            return "Multiplet";
+        case CF_CALL_NONE:
+        default:
+            return "Unassigned";
+    }
+}
+
+static const char *cf_feature_label(const cf_call_results *results, int index) {
+    if (index < 0 || index >= results->num_features || !results->feature_names) return "";
+    return results->feature_names[index] ? results->feature_names[index] : "";
+}
+
 int cf_write_calls_csv(const cf_call_results *results, const char *output_path) {
     if (!results || !output_path) return -1;
     
@@ -651,29 +678,55 @@ int cf_write_calls_csv(const cf_call_results *results, const char *output_path) 
     /* Write calls */
     for (int i = 0; i < results->num_calls; i++) {
         const cf_cell_call *call = &results->calls[i];
-        
-        const char *call_str;
-        switch (call->call_type) {
-            case CF_CALL_ASSIGNED:
-                call_str = call->feature_name ? call->feature_name : "Unknown";
-                break;
-            case CF_CALL_AMBIGUOUS:
-                call_str = "Multiplet";
-                break;
-            case CF_CALL_NONE:
-            default:
-                call_str = "Unassigned";
-                break;
-        }
-        
         fprintf(fp, "%s,%s,%d,%d\n",
                 call->barcode,
-                call_str,
+                cf_call_label(call),
                 call->num_features,
                 call->umi_count);
     }
     
     fclose(fp);
+    return 0;
+}
+
+int cf_write_call_details_csv(const cf_call_results *results, const char *output_path) {
+    if (!results || !output_path) return -1;
+
+    FILE *fp = fopen(output_path, "w");
+    if (!fp) {
+        fprintf(stderr, "Failed to open output file: %s\n", output_path);
+        return -1;
+    }
+
+    /* Top and second are over all features, including those below min_counts. */
+    fprintf(fp, "barcode,feature_call,top_feature,top_umis,second_feature,second_umis,"
+                "total_umis,top_second_ratio\n");
+    for (int i = 0; i < results->num_calls; i++) {
+        const cf_cell_call *call = &results->calls[i];
+        char ratio[64] = "";
+        if (call->top_any_count > 0) {
+            if (call->second_any_count > 0) {
+                snprintf(ratio, sizeof(ratio), "%.6g",
+                         (double)call->top_any_count / call->second_any_count);
+            } else {
+                snprintf(ratio, sizeof(ratio), "inf");
+            }
+        }
+        fprintf(fp, "%s,%s,%s,%d,%s,%d,%d,%s\n",
+                call->barcode,
+                cf_call_label(call),
+                cf_feature_label(results, call->top_any_index),
+                call->top_any_count,
+                cf_feature_label(results, call->second_any_index),
+                call->second_any_count,
+                call->total_umi_count,
+                ratio);
+    }
+
+    if (fclose(fp) != 0) {
+        fprintf(stderr, "Failed to write output file: %s\n", output_path);
+        return -1;
+    }
     return 0;
 }
 
@@ -781,6 +834,17 @@ int cf_process_mex_dir(const char *mex_dir, const char *output_dir, const cf_con
         cf_free_results(results);
         cf_free_matrix(matrix);
         return -1;
+    }
+
+    if (config && config->write_details) {
+        char details_path[MAX_LINE_LENGTH];
+        snprintf(details_path, sizeof(details_path), "%s/feature_call_details.csv", output_dir);
+        printf("Writing call details to: %s\n", details_path);
+        if (cf_write_call_details_csv(results, details_path) != 0) {
+            cf_free_results(results);
+            cf_free_matrix(matrix);
+            return -1;
+        }
     }
     
     printf("Done. Assigned: %d, Ambiguous: %d, Unassigned: %d\n",

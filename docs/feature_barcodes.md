@@ -225,7 +225,10 @@ thresholded call table.
 The integrated caller uses the same `process_features` dominance engine as
 `call_features --guide-caller dominant`. Its standalone CLI now also accepts
 `--min-ratio`; use `--fraction 0 --min_counts 1 --min-ratio 1 --margin 1`
-to reproduce the integrated defaults. `--crGuideCaller` and `--crMinUmi`
+to reproduce the integrated defaults. The standalone CLI also writes
+`feature_call_details.csv`, with each cell's top and second features over all
+features, their UMIs, the cell total and the top/second ratio; the integrated
+path writes only `feature_calls.csv` and the summary. `--crGuideCaller` and `--crMinUmi`
 continue to control CRISPR GMM/FDR calling only.
 
 Regression checks:
