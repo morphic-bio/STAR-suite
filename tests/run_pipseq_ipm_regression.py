@@ -108,7 +108,9 @@ def main():
         out.mkdir(parents=True, exist_ok=False)
     lists = [str(args.lists.resolve() / name) for name in PROFILES["pipseq"]["lists"]]
     argv = command("pipseq", star, args.genome.resolve(), args.threads, args.fixture.resolve(), lists, out)
-    argv += ["--soloPipseqIPM", "0", "--soloPipseqTrim", "Kit", "--soloCellFilter", "None"]
+    # The frozen expectations leave reads past a gene end without a gene.
+    argv += ["--soloPipseqIPM", "0", "--soloPipseqTrim", "Kit", "--soloCellFilter", "None",
+             "--soloPipseqGeneEnd", "Reject"]
     (out / "run.command.json").write_text(json.dumps(argv, indent=2) + "\n")
     with (out / "run.log").open("w") as log:
         subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, check=True)

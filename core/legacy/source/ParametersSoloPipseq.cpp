@@ -10,7 +10,7 @@ void ParametersSolo::initializePipseq() {
                       std::cerr, pP->inOut->logMain, EXIT_CODE_PARAMETER, *pP);
     };
     if (pipseqMode == "None") {
-        if (pipseqIPM != 0 || pipseqMultiMatch != "Reject" || pipseqTrim != "Kit" || pipseqGeneEnd != "Reject" ||
+        if (pipseqIPM != 0 || pipseqMultiMatch != "Reject" || pipseqTrim != "Kit" || pipseqGeneEnd != "Body20" ||
             (!pipseqWhitelist.empty() && pipseqWhitelist != vector<string>{"-"}))
             fail("--soloPipseqWhitelist/IPM/MultiMatch/Trim/GeneEnd require --soloPipseqMode Illumina");
         return;
@@ -30,10 +30,10 @@ void ParametersSolo::initializePipseq() {
         fail("--soloPipseqMultiMatch must be Reject or FirstListed");
     if (pipseqTrim != "Kit" && pipseqTrim != "None")
         fail("--soloPipseqTrim must be Kit or None");
-    if (pipseqGeneEnd == "Reject") pipseqGeneEndRule = 0;
-    else if (pipseqGeneEnd == "Body20") pipseqGeneEndRule = 1;
+    if (pipseqGeneEnd == "Body20") pipseqGeneEndRule = 1;
     else if (pipseqGeneEnd == "Exon50") pipseqGeneEndRule = 2;
-    else fail("--soloPipseqGeneEnd must be Reject, Body20 or Exon50");
+    else if (pipseqGeneEnd == "Reject") pipseqGeneEndRule = 0;
+    else fail("--soloPipseqGeneEnd must be Body20, Exon50 or Reject");
 
     // Assay-owned settings bypass ordinary CB/UMI algorithms. An explicit
     // conflicting value is an error, not a silently ignored request.
@@ -65,9 +65,17 @@ void ParametersSolo::initializePipseq() {
                                   featureIn[0] != "GeneFull_Ex50pAS" && featureIn[0] != "GeneFull_ExonOverIntron"))
         fail("requires exactly one --soloFeatures Gene, GeneFull, GeneFull_Ex50pAS or GeneFull_ExonOverIntron");
     // The rule extends GeneFull_Ex50pAS, the only feature that requires an
-    // alignment to lie within a transcript.
-    if (pipseqGeneEndRule != 0 && featureIn[0] != "GeneFull_Ex50pAS")
-        fail("--soloPipseqGeneEnd " + pipseqGeneEnd + " requires --soloFeatures GeneFull_Ex50pAS");
+    // alignment to lie within a transcript. With another feature the default
+    // does not apply, and a rule given on the command line is an error.
+    const bool geneEndApplies = featureIn[0] == "GeneFull_Ex50pAS";
+    if (!geneEndApplies) {
+        bool given = false;
+        for (auto* p : pP->parArray)
+            if (p->nameString == "soloPipseqGeneEnd") given = p->inputLevel > 0;
+        if (pipseqGeneEndRule != 0 && given)
+            fail("--soloPipseqGeneEnd " + pipseqGeneEnd + " requires --soloFeatures GeneFull_Ex50pAS");
+        pipseqGeneEndRule = 0;
+    }
     if (pipseqTrim == "Kit") {
         // cDNA trimming as in the published pipeline description. The clip
         // type is the mode's; its sequences and thresholds can be replaced.
@@ -91,7 +99,8 @@ void ParametersSolo::initializePipseq() {
         << (pipseqMultiMatch == "FirstListed" ? "several candidates: first listed" : "several candidates: rejected")
         << "); phase ties rejected; cDNA trimming " << (pipseqTrim == "Kit" ? "by the mode (leading base, 5-prime adapters, poly-A/G)" : "not applied by the mode")
         << "; IMI=strand-aware aligned 5-prime base; sample=one biological library per invocation"
-        << "; alignments past a gene end: " << (pipseqGeneEndRule == 0 ? "rejected" :
+        << "; alignments past a gene end: " << (!geneEndApplies ? "not applicable to --soloFeatures " + featureIn[0] :
+            pipseqGeneEndRule == 0 ? "rejected" :
             pipseqGeneEndRule == 1 ? "Body20 (one gene, >=20% of the read in its body)" :
             "Exon50 (one gene, >=50% of the read in its exons)") << "\n";
 }

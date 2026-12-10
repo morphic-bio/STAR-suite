@@ -21,14 +21,14 @@ class Case(NamedTuple):
     name: str
     reads: tuple
     gene_full: str
-    exon_priority: str
+    exon_priority: str   # GeneFull_Ex50pAS with --soloPipseqGeneEnd Reject
     fragments: int = 1
-    body20: str = None   # GeneFull_Ex50pAS with --soloPipseqGeneEnd Body20; None: as exon_priority
+    body20: str = None   # GeneFull_Ex50pAS with the default, Body20; None: as exon_priority
     exon50: str = None   # GeneFull_Ex50pAS with --soloPipseqGeneEnd Exon50; None: as exon_priority
     flags: tuple = ()    # extra STAR options for every run of the case
 
     def outcome(self, policy):
-        value = {"GeneFull": self.gene_full, "GeneFull_Ex50pAS": self.exon_priority,
+        value = {"GeneFull": self.gene_full, "Reject": self.exon_priority,
                  "Body20": self.body20, "Exon50": self.exon50}[policy]
         return self.exon_priority if value is None else value
 
@@ -195,13 +195,15 @@ def main():
             with path.open("w") as fastq:
                 for i, sequence in enumerate(reads):
                     fastq.write(f"@{case.name}_{i}\n{sequence}\n+\n{'I' * len(sequence)}\n")
-        for policy in ("GeneFull", "GeneFull_Ex50pAS", "Body20", "Exon50"):
+        for policy in ("GeneFull", "Reject", "Body20", "Exon50"):
             target = source / policy
             target.mkdir()
             feature = "GeneFull" if policy == "GeneFull" else "GeneFull_Ex50pAS"
-            # Omit --soloFeatures for the bare CLI. This also pins its default.
+            # Omit --soloFeatures for the bare CLI and --soloPipseqGeneEnd for
+            # Body20. This also pins both defaults, and that the gene-end
+            # default does nothing with GeneFull.
             flags = [] if feature == "GeneFull" else ["--soloFeatures", feature]
-            if policy in ("Body20", "Exon50"):
+            if policy in ("Reject", "Exon50"):
                 flags += ["--soloPipseqGeneEnd", policy]
             run_star(base + ["--readFilesIn", cdna, barcode] + flags + list(case.flags), target)
             check_counts(target / "Solo.out" / feature, case, case.outcome(policy),
@@ -213,7 +215,7 @@ def main():
     refusals = [
         (["--soloPipseqGeneEnd", "Body20"], "requires --soloFeatures GeneFull_Ex50pAS"),
         (["--soloFeatures", "GeneFull", "--soloPipseqGeneEnd", "Exon50"], "requires --soloFeatures GeneFull_Ex50pAS"),
-        (["--soloFeatures", "GeneFull_Ex50pAS", "--soloPipseqGeneEnd", "Body25"], "must be Reject, Body20 or Exon50"),
+        (["--soloFeatures", "GeneFull_Ex50pAS", "--soloPipseqGeneEnd", "Body25"], "must be Body20, Exon50 or Reject"),
     ]
     for number, (flags, message) in enumerate(refusals):
         target = out / f"refused_{number}"
@@ -228,7 +230,7 @@ def main():
     target.mkdir()
     try:
         run_star([star, "--genomeDir", index, "--readFilesIn", sample / "cDNA.fastq", "--outSAMtype", "None",
-                  "--soloPipseqGeneEnd", "Body20"], target)
+                  "--soloPipseqGeneEnd", "Exon50"], target)
     except RuntimeError as error:
         assert "require --soloPipseqMode Illumina" in str(error), str(error)[-400:]
     else:

@@ -117,6 +117,7 @@ output does not depend on the order of a list.
 | `--alignIntronMax` | 25000 | same |
 | Alignments counted | reads with one alignment | this mode's rule; the documentation counts the primary alignment above a mapping-quality limit |
 | `--soloFeatures` | `GeneFull` unless given | one of `Gene`, `GeneFull`, `GeneFull_Ex50pAS`, `GeneFull_ExonOverIntron` |
+| `--soloPipseqGeneEnd` | `Body20` unless given; acts with `GeneFull_Ex50pAS` only | DRAGEN 4.6 documentation, read classes: reads that overlap a gene by at least 20% of the read length are counted by default; see **Reads past a gene end** below |
 | `--soloCellFilter` | `EmptyDrops_CR` unless given | STAR's existing caller on the estimated-transcript matrix; `None` writes no `filtered/` matrix |
 
 A value given on the command line replaces a default. The barcode, UMI and
@@ -143,11 +144,13 @@ section states them as strict. The gene-assignment test under "Tests in the
 repository" below records STAR's behavior at both boundaries. [Illumina read classification](https://help.dragen.illumina.com/dragen-v4.6/product-guides/dragen-v4.6/dragen-single-cell-pipeline/dragen-scrna-illumina#mapping)
 
 **Reads past a gene end.** `GeneFull_Ex50pAS` considers only transcripts
-that contain the whole alignment, so a read that runs past the annotated end
-of a gene gets no gene. `--soloPipseqGeneEnd` can assign such reads; the
-default, `Reject`, leaves them without a gene, as before. The option applies
-to a unique alignment that no transcript contains and requires
-`--soloFeatures GeneFull_Ex50pAS`.
+that contain the whole alignment, so on its own it gives no gene to a read
+that runs past the annotated end of a gene. `--soloPipseqGeneEnd` decides what
+happens to such a read. The default, `Body20`, assigns it to the gene. `Exon50`
+is stricter. `Reject` leaves it without a gene, as STAR did before the option.
+The option applies to a unique alignment that no transcript contains. It acts
+only with `--soloFeatures GeneFull_Ex50pAS`. With another feature the default
+does nothing, and `Body20` or `Exon50` given on the command line is an error.
 
 - `Body20` assigns the alignment to a gene when four conditions hold. That
   gene's body is the only gene body, on either strand, that overlaps the
@@ -159,7 +162,10 @@ to a unique alignment that no transcript contains and requires
 
 The read length is the cDNA read as sequenced, before trimming, which is the
 length of the read in the BAM record. Both thresholds are inclusive. They are
-the two percentages of Illumina's read classes. A read inside a gene body but
+the two percentages of Illumina's read classes. Illumina's pipeline counts
+both its exon-matching and its intron-matching reads by default. `Body20`
+applies that default to reads past a gene end, and `Exon50` corresponds to
+counting exon-matching reads only. A read inside a gene body but
 in none of its transcripts, between two of them, crosses no gene end and is
 not assigned. In BAM output the `GX` and `GN` tags carry the assigned gene,
 and `sF` reports the read as exonic when more than half of its aligned bases
@@ -315,9 +321,10 @@ Under `Solo.out/<feature>/`:
   calibration population, raw/effective IPM, calibration size and barcode/read
   rejection categories. `reads_total` equals `barcode_exact +
   barcode_corrected + barcode_invalid + barcode_nonmatch + barcode_phase_tie +
-  barcode_ambiguous`. With `--soloPipseqGeneEnd Body20` or `Exon50`, two rows
-  follow: `gene_end_policy` and `reads_counted_gene_end`, the counted reads
-  that the rule assigned, which are included in `reads_counted`.
+  barcode_ambiguous`. When a gene-end rule applies (`Body20`, the default,
+  or `Exon50`, with `GeneFull_Ex50pAS`), two rows follow: `gene_end_policy`
+  and `reads_counted_gene_end`, the counted reads that the rule assigned,
+  which are included in `reads_counted`. `Reject` writes neither row.
 - `Summary.csv`: read, barcode and mapping fractions, distinct BI/IMI
   fragments, estimated transcripts, IPM and, with a cell filter, the called-cell
   summary. Sequencing saturation is 1 − estimated transcripts / counted reads.
@@ -358,9 +365,11 @@ chemistry, guide reads.
   control, antisense, splicing and two genomic placements. Of 49, 50 and 51
   exonic bases in a 100-base read overlapping two gene bodies, the recipe
   resolves the exonic gene at 51. For 19, 20 and 21 bases across the end of
-  a single gene, the CLI default counts all three and the recipe rejects all
-  three. These partial overlaps extend outside the transcript span. Every case
-  also runs with `--soloPipseqGeneEnd Body20` and `Exon50`. The added cases
+  a single gene, the CLI default counts all three. The recipe feature counts
+  20 and 21 with its default gene-end rule, `Body20`, and none with
+  `--soloPipseqGeneEnd Reject`. These partial overlaps extend outside the
+  transcript span. Every case runs with `Body20`, `Exon50` and `Reject`. The
+  added cases
   cover reads that cross either end of a gene with 19 to 21 bases in its body
   or 49 to 51 bases in its exons. They also cover clipped bases that count
   toward the read length, two same-strand genes, a gene on the other strand, a
@@ -407,7 +416,9 @@ read by read.
 
 The runs used the raw read pair, the mode's defaults, tier lists derived from
 reads, 16 threads and the reference of [Reference](#reference) on a GRCh38
-primary-assembly genome. Its 39,523 genes are all in the deposit's list; the
+primary-assembly genome. They predate `--soloPipseqGeneEnd`: the
+`GeneFull_Ex50pAS` figures in this section leave reads past a gene end
+without a gene, as `--soloPipseqGeneEnd Reject` does. Its 39,523 genes are all in the deposit's list; the
 906 read-through genes it leaves out hold 0.2% of the deposited counts.
 
 | | `GeneFull` | `GeneFull_Ex50pAS` |

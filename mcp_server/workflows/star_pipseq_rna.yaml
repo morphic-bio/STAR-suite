@@ -170,10 +170,10 @@ parameters:
     cli_flag: --soloPipseqGeneEnd
     type: enum
     required: false
-    default: Reject
-    choices: [Reject, Body20, Exon50]
+    default: Body20
+    choices: [Body20, Exon50, Reject]
     skip_when_default: true
-    description: "Unique alignments that extend past the end of a gene, which GeneFull_Ex50pAS leaves without a gene. Body20 assigns one to that gene when no other gene overlaps it and at least 20% of the read lies in the gene body; Exon50 requires at least 50% of the read in the gene's exons. Requires GeneFull_Ex50pAS."
+    description: "Unique alignments that extend past the end of a gene, which GeneFull_Ex50pAS alone leaves without a gene. Body20 (default) assigns one to that gene when no other gene overlaps it and at least 20% of the read lies in the gene body; Exon50 requires at least 50% of the read in the gene's exons; Reject leaves it without a gene. Applies with GeneFull_Ex50pAS; Body20 or Exon50 with another feature is an error."
     category: counting
   - name: solo_strand
     cli_flag: --soloStrand
