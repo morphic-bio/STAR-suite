@@ -232,12 +232,13 @@ def test_pipseq_optional_settings_render_when_changed(recipes, tmp_path):
     params = pipseq_params(genome, "R2.fastq", "R1.fastq", tmp_path / "out/")
     del params["read_files_command"]
     params.update(solo_pipseq_trim="None", solo_pipseq_ipm=1.35, solo_pipseq_multi_match="FirstListed",
-                  solo_cell_filter="None")
+                  solo_pipseq_gene_end="Body20", solo_cell_filter="None")
     assert validate_workflow_parameters(PIPSEQ, params).valid
     argv = render_workflow_command(PIPSEQ, params).argv
     assert "--readFilesCommand" not in argv
     for flag, value in (("--soloPipseqTrim", "None"), ("--soloPipseqIPM", "1.35"),
-                        ("--soloPipseqMultiMatch", "FirstListed"), ("--soloCellFilter", "None")):
+                        ("--soloPipseqMultiMatch", "FirstListed"), ("--soloPipseqGeneEnd", "Body20"),
+                        ("--soloCellFilter", "None")):
         assert argv[argv.index(flag) + 1] == value
     params["solo_pipseq_ipm"] = -1
     assert not validate_workflow_parameters(PIPSEQ, params).valid

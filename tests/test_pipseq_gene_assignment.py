@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the released PIP RNA gene policies with isolated, hand-labeled reads."""
+"""Check the PIP RNA gene policies, and the --soloPipseqGeneEnd rules, with isolated, hand-labeled reads."""
 import argparse
 import csv
 import random
@@ -23,11 +23,21 @@ class Case(NamedTuple):
     gene_full: str
     exon_priority: str
     fragments: int = 1
+    body20: str = None   # GeneFull_Ex50pAS with --soloPipseqGeneEnd Body20; None: as exon_priority
+    exon50: str = None   # GeneFull_Ex50pAS with --soloPipseqGeneEnd Exon50; None: as exon_priority
+    flags: tuple = ()    # extra STAR options for every run of the case
+
+    def outcome(self, policy):
+        value = {"GeneFull": self.gene_full, "GeneFull_Ex50pAS": self.exon_priority,
+                 "Body20": self.body20, "Exon50": self.exon50}[policy]
+        return self.exon_priority if value is None else value
 
 
 def write_reference(out):
     rng = random.Random(1742)
-    genome = list("".join(rng.choices("ACGT", k=10000)))
+    # The first 10,000 bases are those of the original fixture; the genes
+    # after them test --soloPipseqGeneEnd.
+    genome = list("".join(rng.choices("ACGT", k=12500)))
     genome[6200:6202] = "GT"
     genome[6398:6400] = "AG"
     genome[9100:9220] = genome[8400:8520]
@@ -42,12 +52,24 @@ def write_reference(out):
         "END": [(5000, 5100), (5310, 5320)], "SPLICE": [(6000, 6200), (6400, 6600)],
         "SHARED_A": [(7500, 7800)], "SHARED_B": [(7500, 7800)],
         "COPY_A": [(8400, 8520)], "COPY_B": [(9100, 9220)],
+        # Gene-end rules: one exon per gene unless stated.
+        "TAIL": [(10000, 10350)], "LEAD": [(10500, 10600)],
+        "NEAR_A": [(10700, 10800)], "NEAR_B": [(10820, 10900)],
+        "SOLO": [(11000, 11100)],
     }
+    transcripts = [(gene, gene + ".1", "+", blocks) for gene, blocks in exons.items()]
+    transcripts += [
+        ("ANTI", "ANTI.1", "-", [(11150, 11300)]),
+        # TWO spans 11500-11650, but no transcript covers 11550-11600.
+        ("TWO", "TWO.1", "+", [(11500, 11550)]), ("TWO", "TWO.2", "+", [(11600, 11650)]),
+        # The exons of MULTI's two transcripts overlap: 11850-11950 is in both.
+        ("MULTI", "MULTI.1", "+", [(11800, 11950)]), ("MULTI", "MULTI.2", "+", [(11850, 11950)]),
+    ]
     with (out / "genes.gtf").open("w") as gtf:
-        for gene, blocks in exons.items():
+        for gene, transcript, strand, blocks in transcripts:
             for start, end in blocks:
-                gtf.write(f'chrPip\tfixture\texon\t{start + 1}\t{end}\t.\t+\t.\t'
-                          f'gene_id "{gene}"; transcript_id "{gene}.1"; gene_name "{gene}";\n')
+                gtf.write(f'chrPip\tfixture\texon\t{start + 1}\t{end}\t.\t{strand}\t.\t'
+                          f'gene_id "{gene}"; transcript_id "{transcript}"; gene_name "{gene}";\n')
     return genome
 
 
@@ -57,9 +79,13 @@ def cases(genome):
 
     # The three junction reads occupy one BI. Two share a 5' coordinate;
     # the third starts one base earlier, so the group has two fragments.
+    def reverse(sequence):
+        return sequence.translate(str.maketrans("ACGT", "TGCA"))[::-1]
+
     junction = genome[6150:6200] + genome[6400:6450]
     shifted = genome[6149:6200] + genome[6400:6449]
-    antisense = read(5000).translate(str.maketrans("ACGT", "TGCA"))[::-1]
+    antisense = reverse(read(5000))
+    clip = ("--clip3pNbases", "30")
     return [
         Case("nested_exon", (read(1000),), NO_GENE, "INNER"),
         Case("outer_intron", (read(1500),), "OUTER", "OUTER"),
@@ -69,12 +95,30 @@ def cases(genome):
         # Each read crosses the END gene boundary. At most ten bases are
         # exonic; 19, 20 or 21 bases overlap its gene body.
         Case("gene_body_19", (read(5301),), "END", NO_GENE),
-        Case("gene_body_20", (read(5300),), "END", NO_GENE),
-        Case("gene_body_21", (read(5299),), "END", NO_GENE),
+        Case("gene_body_20", (read(5300),), "END", NO_GENE, body20="END"),
+        Case("gene_body_21", (read(5299),), "END", NO_GENE, body20="END"),
+        # The read length counts the clipped bases: 130 bases, 20% is 26.
+        Case("clipped_gene_body_25", (read(5295) + "A" * 30,), "END", NO_GENE, flags=clip),
+        Case("clipped_gene_body_26", (read(5294) + "A" * 30,), "END", NO_GENE, body20="END", flags=clip),
         Case("antisense", (antisense,), NO_GENE, NO_GENE),
         Case("splice", (junction, junction, shifted), "SPLICE", "SPLICE", fragments=2),
         Case("shared_exon", (read(7550),), NO_GENE, NO_GENE),
         Case("two_genomic_placements", (read(8410),), MULTIMAPPED, MULTIMAPPED),
+        # Past the 3' end of TAIL with 49, 50 or 51 exonic bases.
+        Case("tail_exon_49", (read(10301),), "TAIL", NO_GENE, body20="TAIL"),
+        Case("tail_exon_50", (read(10300),), "TAIL", NO_GENE, body20="TAIL", exon50="TAIL"),
+        Case("tail_exon_51", (read(10299),), "TAIL", NO_GENE, body20="TAIL", exon50="TAIL"),
+        Case("tail_antisense", (reverse(read(10300)),), NO_GENE, NO_GENE),
+        Case("five_prime_end", (read(10450),), "LEAD", NO_GENE, body20="LEAD", exon50="LEAD"),
+        # 40 bases in each of two same-strand genes.
+        Case("two_gene_bodies", (read(10760),), NO_GENE, NO_GENE),
+        # 40 bases in SOLO and 10 in ANTI on the other strand: GeneFull counts
+        # same-strand genes only; the gene-end rules allow no other gene.
+        Case("opposite_strand_neighbor", (read(11060),), "SOLO", NO_GENE),
+        # Inside the TWO gene body, in neither transcript: no gene end is crossed.
+        Case("between_transcripts", (read(11520),), "TWO", NO_GENE),
+        # 45 bases in the exons of both MULTI transcripts count once.
+        Case("overlapping_transcripts", (read(11905),), "MULTI", NO_GENE, body20="MULTI"),
     ]
 
 
@@ -87,9 +131,15 @@ def run_star(command, target):
                            + (target / "stdout.log").read_text()[-2000:])
 
 
-def check_counts(solo, case, outcome):
+def check_counts(solo, case, outcome, policy=None):
     with (solo / "Pipseq.metrics.tsv").open() as stream:
         metrics = dict(csv.reader(stream, delimiter="\t"))
+    if policy is None:
+        assert "gene_end_policy" not in metrics and "reads_counted_gene_end" not in metrics, solo
+    else:
+        by_rule = outcome not in (NO_GENE, MULTIMAPPED) and case.exon_priority == NO_GENE
+        assert metrics["gene_end_policy"] == policy, (solo, metrics["gene_end_policy"])
+        assert int(metrics["reads_counted_gene_end"]) == (len(case.reads) if by_rule else 0), solo
     with (solo / "Pipseq.groups.tsv").open() as stream:
         rows = list(csv.DictReader(stream, delimiter="\t"))
     _, barcodes, matrix = read_mex(solo / "raw")
@@ -145,14 +195,45 @@ def main():
             with path.open("w") as fastq:
                 for i, sequence in enumerate(reads):
                     fastq.write(f"@{case.name}_{i}\n{sequence}\n+\n{'I' * len(sequence)}\n")
-        for feature, outcome in (("GeneFull", case.gene_full), ("GeneFull_Ex50pAS", case.exon_priority)):
-            target = source / feature
+        for policy in ("GeneFull", "GeneFull_Ex50pAS", "Body20", "Exon50"):
+            target = source / policy
             target.mkdir()
+            feature = "GeneFull" if policy == "GeneFull" else "GeneFull_Ex50pAS"
             # Omit --soloFeatures for the bare CLI. This also pins its default.
             flags = [] if feature == "GeneFull" else ["--soloFeatures", feature]
-            run_star(base + ["--readFilesIn", cdna, barcode] + flags, target)
-            check_counts(target / "Solo.out" / feature, case, outcome)
-    print(f"PASS: {len(probes)} PIP gene-assignment cases under both feature policies")
+            if policy in ("Body20", "Exon50"):
+                flags += ["--soloPipseqGeneEnd", policy]
+            run_star(base + ["--readFilesIn", cdna, barcode] + flags + list(case.flags), target)
+            check_counts(target / "Solo.out" / feature, case, case.outcome(policy),
+                         policy if policy in ("Body20", "Exon50") else None)
+
+    # Settings the rule does not accept.
+    sample = out / probes[0].name
+    reads = ["--readFilesIn", sample / "cDNA.fastq", sample / "barcode.fastq"]
+    refusals = [
+        (["--soloPipseqGeneEnd", "Body20"], "requires --soloFeatures GeneFull_Ex50pAS"),
+        (["--soloFeatures", "GeneFull", "--soloPipseqGeneEnd", "Exon50"], "requires --soloFeatures GeneFull_Ex50pAS"),
+        (["--soloFeatures", "GeneFull_Ex50pAS", "--soloPipseqGeneEnd", "Body25"], "must be Reject, Body20 or Exon50"),
+    ]
+    for number, (flags, message) in enumerate(refusals):
+        target = out / f"refused_{number}"
+        target.mkdir()
+        try:
+            run_star(base + reads + flags, target)
+        except RuntimeError as error:
+            assert message in str(error), (flags, str(error)[-400:])
+        else:
+            raise AssertionError(f"STAR accepted {flags}")
+    target = out / "refused_without_pip"
+    target.mkdir()
+    try:
+        run_star([star, "--genomeDir", index, "--readFilesIn", sample / "cDNA.fastq", "--outSAMtype", "None",
+                  "--soloPipseqGeneEnd", "Body20"], target)
+    except RuntimeError as error:
+        assert "require --soloPipseqMode Illumina" in str(error), str(error)[-400:]
+    else:
+        raise AssertionError("STAR accepted --soloPipseqGeneEnd without PIP mode")
+    print(f"PASS: {len(probes)} PIP gene-assignment cases under four policies; {len(refusals) + 1} refused settings")
 
 
 if __name__ == "__main__":

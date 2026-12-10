@@ -26,6 +26,7 @@ void SoloReadFeature::recordPipseq(SoloReadBarcode &soloBar, uint nTr, Transcrip
         (reverse ? a.exons[block][EX_L] - 1 : 0);
     pipFragments.add(decoded.cell, *genes.begin(), decoded.bin, coordinate, reverse);
     ++pipReadStats[5];
+    if (readAnnot.annotFeatures[featureType].geneEnd) ++pipReadStats[6];
 }
 
 void SoloFeature::countPipseq() {
@@ -35,7 +36,7 @@ void SoloFeature::countPipseq() {
     };
     pipseq::Fragments fragments;
     std::array<uint64_t, 8> barcodeStats{};
-    std::array<uint64_t, 6> readStats{};
+    std::array<uint64_t, 7> readStats{};
     try {
         for (int t = 0; t < P.runThreadN; ++t) {
             auto* sr = RAchunk[t]->RA->soloRead;
@@ -115,7 +116,10 @@ void SoloFeature::countPipseq() {
     const char* readNames[] = {"reads_rejected_barcode", "reads_rejected_bi", "reads_unmapped",
         "reads_multimapped", "reads_no_unique_gene", "reads_counted"};
     for (size_t i = 0; i < barcodeStats.size(); ++i) metrics << barcodeNames[i] << '\t' << barcodeStats[i] << '\n';
-    for (size_t i = 0; i < readStats.size(); ++i) metrics << readNames[i] << '\t' << readStats[i] << '\n';
+    for (size_t i = 0; i < 6; ++i) metrics << readNames[i] << '\t' << readStats[i] << '\n';
+    // Written only when the rule is on, so default runs keep the released file.
+    if (pSolo.pipseqGeneEndRule != 0)
+        metrics << "gene_end_policy\t" << pSolo.pipseqGeneEnd << "\nreads_counted_gene_end\t" << readStats[6] << '\n';
     metrics.close();
     if (!metrics) fail("could not write Pipseq.metrics.tsv");
     P.inOut->logMain << "[PIP] groups=" << nGroups << " barcodes=" << nCB

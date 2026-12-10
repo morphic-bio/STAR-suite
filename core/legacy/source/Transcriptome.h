@@ -60,6 +60,7 @@ public:
     //void geneFullAlignOverlap_CR(uint nA, Transcript **aAll, int32 strandType, ReadAnnotations &readAnnot);
     void classifyAlign(Transcript **alignG, uint64 nAlignG, ReadAnnotations &readAnnot, SlamCompat* slamCompat = nullptr);
     void alignExonOverlap(uint nA, Transcript **aAll, int32 strandType, ReadAnnotFeature &annFeat);
+    void geneEndOverlap(Transcript &aG, int32 strandType, bool requireExon50, ReadAnnotFeature &annFeat);
 
 private:
     Parameters &P; //normal "genomic" parameters

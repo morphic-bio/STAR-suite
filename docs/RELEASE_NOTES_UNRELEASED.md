@@ -15,7 +15,10 @@ Runs that use none of the new options below give the same output as before.
 
 ## PIP RNA mode (experimental)
 
-Behaviour is unchanged. New tests cover gene assignment at the 50% exon and gene-end boundaries (`tests/test_pipseq_gene_assignment.py`, in the add-on contract) and automatic calibration on 20 complete barcodes of a public library (`pipseq-barcode-ipm`, a local module-suite row). [PIP RNA mode](PIPSEQ_RNA.md)
+- `--soloPipseqGeneEnd Body20` or `Exon50` assigns a unique alignment that extends past the end of one gene, which `GeneFull_Ex50pAS` leaves without a gene, when at least 20% of the read is in that gene's body (`Body20`) or at least 50% in its exons (`Exon50`), no other gene overlaps the read and the gene is on the read's strand. It requires `GeneFull_Ex50pAS`. `Pipseq.metrics.tsv` then reports how many counted reads the rule assigned. The default, `Reject`, gives the same output as before. The `star_pipseq_rna` recipe offers the setting as `solo_pipseq_gene_end`.
+- New tests cover gene assignment at the 50% exon and gene-end boundaries, with and without the new setting (`tests/test_pipseq_gene_assignment.py`, in the add-on contract), and automatic calibration on 20 complete barcodes of a public library (`pipseq-barcode-ipm`, a local module-suite row).
+
+[PIP RNA mode](PIPSEQ_RNA.md)
 
 ## Feature calling
 

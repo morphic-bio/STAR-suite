@@ -142,6 +142,29 @@ section states both thresholds as inclusive and its read-matching metrics
 section states them as strict. The gene-assignment test under "Tests in the
 repository" below records STAR's behavior at both boundaries. [Illumina read classification](https://help.dragen.illumina.com/dragen-v4.6/product-guides/dragen-v4.6/dragen-single-cell-pipeline/dragen-scrna-illumina#mapping)
 
+**Reads past a gene end.** `GeneFull_Ex50pAS` considers only transcripts
+that contain the whole alignment, so a read that runs past the annotated end
+of a gene gets no gene. `--soloPipseqGeneEnd` can assign such reads; the
+default, `Reject`, leaves them without a gene, as before. The option applies
+to a unique alignment that no transcript contains and requires
+`--soloFeatures GeneFull_Ex50pAS`.
+
+- `Body20` assigns the alignment to a gene when four conditions hold. That
+  gene's body is the only gene body, on either strand, that overlaps the
+  aligned bases. The gene is on the read's strand. Some aligned bases lie
+  outside the gene. The aligned bases inside the gene body are at least 20%
+  of the read length.
+- `Exon50` adds a fifth condition: at least 50% of the read length aligns
+  within the gene's annotated exons, taken over all its transcripts.
+
+The read length is the cDNA read as sequenced, before trimming, which is the
+length of the read in the BAM record. Both thresholds are inclusive. They are
+the two percentages of Illumina's read classes. A read inside a gene body but
+in none of its transcripts, between two of them, crosses no gene end and is
+not assigned. In BAM output the `GX` and `GN` tags carry the assigned gene,
+and `sF` reports the read as exonic when more than half of its aligned bases
+are in the gene's exons and as intronic otherwise.
+
 ### BAM output
 
 `--outSAMtype BAM Unsorted` or `SortedByCoordinate` may be used. With
@@ -292,7 +315,9 @@ Under `Solo.out/<feature>/`:
   calibration population, raw/effective IPM, calibration size and barcode/read
   rejection categories. `reads_total` equals `barcode_exact +
   barcode_corrected + barcode_invalid + barcode_nonmatch + barcode_phase_tie +
-  barcode_ambiguous`.
+  barcode_ambiguous`. With `--soloPipseqGeneEnd Body20` or `Exon50`, two rows
+  follow: `gene_end_policy` and `reads_counted_gene_end`, the counted reads
+  that the rule assigned, which are included in `reads_counted`.
 - `Summary.csv`: read, barcode and mapping fractions, distinct BI/IMI
   fragments, estimated transcripts, IPM and, with a cell filter, the called-cell
   summary. Sequencing saturation is 1 − estimated transcripts / counted reads.
@@ -334,7 +359,14 @@ chemistry, guide reads.
   exonic bases in a 100-base read overlapping two gene bodies, the recipe
   resolves the exonic gene at 51. For 19, 20 and 21 bases across the end of
   a single gene, the CLI default counts all three and the recipe rejects all
-  three. These partial overlaps extend outside the transcript span.
+  three. These partial overlaps extend outside the transcript span. Every case
+  also runs with `--soloPipseqGeneEnd Body20` and `Exon50`. The added cases
+  cover reads that cross either end of a gene with 19 to 21 bases in its body
+  or 49 to 51 bases in its exons. They also cover clipped bases that count
+  toward the read length, two same-strand genes, a gene on the other strand, a
+  read between two transcripts of one gene, exons that two transcripts share
+  (counted once) and antisense reads. Four settings that the option refuses
+  are checked as well.
 - `tests/test_pipseq_edges.py`: EmptyDrops, empty matrices, merging across
   threads and calibration failures, on the smoke fixture's index.
 - `tests/test_make_pipseq_reference_gtf.py`: the reference tool on a small
@@ -488,7 +520,8 @@ every gene named is in all three lists.
   begin with reversed barcode sequence and have several alignments.
 - **Gene ends.** `GeneFull_Ex50pAS` skips a transcript when the alignment
   extends beyond its span. `GeneFull` accepts a partial overlap with a unique
-  same-strand gene. At MT-CO2 the deposit has 118,960 counts and the
+  same-strand gene. `--soloPipseqGeneEnd` assigns some of these reads (see
+  [What the mode sets](#what-the-mode-sets)). At MT-CO2 the deposit has 118,960 counts and the
   `GeneFull_Ex50pAS` run on the reference has 62,768.
 - **Cell set.** 675 barcodes outside the deposit total at least as much as the
   lowest deposited cell. None is one substitution from a deposited label;
