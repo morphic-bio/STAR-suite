@@ -577,7 +577,9 @@ Checked so far:
 - **PIP, one library with a deposited matrix** (GEO GSE295097, 180 million
   read pairs, 8 minutes on 16 threads, 34 GB). 93.2% of the reads have an
   accepted barcode, and all 5,675 deposited cell labels have counts. With
-  `GeneFull_Ex50pAS` on the mode's reference, per-cell totals are 6.3% above
+  `GeneFull_Ex50pAS` on the mode's reference, measured before reads past a
+  gene end were counted (`--soloPipseqGeneEnd Reject` gives the same counts),
+  per-cell totals are 6.3% above
   the deposited ones (Pearson 0.9997 on log10 totals) and per-gene totals
   correlate at 0.956 on log(1 + count).
 

@@ -1712,6 +1712,9 @@ soloPipseqIPM                0
 soloPipseqTrim               Kit
     string: Kit or None. Kit trims the cDNA read before alignment: one leading base, the template-switch and SMART PCR adapter sequences at the 5p end, polyA and polyG at the 3p end (sets --clipAdapterType PIPseq --clip5pNbases 1 --clip5pAdapterSeq AGAGTGAATGGG,TCAACGCAGAGT --clip3pAdapterSeq polyA,polyG unless given). None leaves the clip parameters alone, for reads trimmed beforehand.
 
+soloPipseqGeneEnd            Body20
+    string: Body20, Exon50 or Reject. Applies with --soloFeatures GeneFull_Ex50pAS; with another feature the default does nothing and Body20 or Exon50 given on the command line is an error. A unique alignment that no transcript contains and that extends past the end of a gene: Body20 assigns it to that gene when no other gene body, on either strand, overlaps the alignment, the gene is on the read's strand and at least 20% of the read length aligns inside the gene body; Exon50 also requires at least 50% of the read length in the gene's annotated exons; Reject leaves it without a gene. The read length is the cDNA read as sequenced, before trimming.
+
 soloType                    None
     string(s): type of single-cell RNA-seq
                             CB_UMI_Simple   ... (a.k.a. Droplet) one UMI and one Cell Barcode of fixed length in read2, e.g. Drop-seq and 10X Chromium.

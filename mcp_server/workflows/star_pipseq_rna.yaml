@@ -57,6 +57,7 @@ parameter_groups:
     parameters:
       - solo_pipseq_trim
       - solo_pipseq_ipm
+      - solo_pipseq_gene_end
       - solo_strand
       - solo_features
       - solo_cell_filter
@@ -165,6 +166,15 @@ parameters:
     skip_when_default: true
     description: Fragments per molecule. 0 estimates it from the run; a value of 1 or more supplies it.
     category: counting
+  - name: solo_pipseq_gene_end
+    cli_flag: --soloPipseqGeneEnd
+    type: enum
+    required: false
+    default: Body20
+    choices: [Body20, Exon50, Reject]
+    skip_when_default: true
+    description: "Unique alignments that extend past the end of a gene, which GeneFull_Ex50pAS alone leaves without a gene. Body20 (default) assigns one to that gene when no other gene overlaps it and at least 20% of the read lies in the gene body; Exon50 requires at least 50% of the read in the gene's exons; Reject leaves it without a gene. Applies with GeneFull_Ex50pAS; Body20 or Exon50 with another feature is an error."
+    category: counting
   - name: solo_strand
     cli_flag: --soloStrand
     type: enum
@@ -235,6 +245,7 @@ rendering:
     - solo_pipseq_multi_match
     - solo_pipseq_trim
     - solo_pipseq_ipm
+    - solo_pipseq_gene_end
     - solo_strand
     - solo_features
     - solo_cell_filter

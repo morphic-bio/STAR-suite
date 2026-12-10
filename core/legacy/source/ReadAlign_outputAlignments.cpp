@@ -1389,6 +1389,11 @@ void ReadAlign::alignedAnnotation()
     };
     //solo-GeneFull_Ex50pAS
     if ( P.quant.geneFull_Ex50pAS.yes ) {
-        chunkTr->alignExonOverlap(nTr, trMult, P.pSolo.strand, readAnnot.annotFeatures[SoloFeatureTypes::GeneFull_Ex50pAS]);
+        ReadAnnotFeature &ex50 = readAnnot.annotFeatures[SoloFeatureTypes::GeneFull_Ex50pAS];
+        chunkTr->alignExonOverlap(nTr, trMult, P.pSolo.strand, ex50);
+        // PIP --soloPipseqGeneEnd: a unique alignment that no transcript contains
+        if ( P.pSolo.pipseqGeneEndRule != 0 && nTr == 1 && ex50.fSet.empty()
+             && ex50.ovType == ReadAnnotFeature::overlapTypes::intergenic )
+            chunkTr->geneEndOverlap(*trMult[0], P.pSolo.strand, P.pSolo.pipseqGeneEndRule == 2, ex50);
     };    
 };

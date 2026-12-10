@@ -89,21 +89,21 @@
       "matrices": {
         "raw": {
           "genes": 38606,
-          "barcodes": 14253,
-          "nnz": 47191,
-          "counts": 47557,
+          "barcodes": 14355,
+          "nnz": 47830,
+          "counts": 48209,
           "features_sha256": "a43b88e9ab0b251f30ee794d3809b0ea94603f4cd2336fd146a8bb1a5307b440",
-          "barcodes_sha256": "4c1ab48fea7da936d61f2ca8cc5e6e8baef4f1926230ee9d02f470da8135f661",
-          "counts_sha256": "b9605f67db550d3b293bbbbd8aa7bdb6862d0140ef8a0d17123bd9e990a58dc9"
+          "barcodes_sha256": "c51f7bf0e9ba9c5c9399d83ffa28440a5bbcd355b143a9e068f40ac64cd76050",
+          "counts_sha256": "f1386792e0146d5995323a94d59aa0f1d103369e1342c6f6933df8bd745e0e48"
         },
         "filtered": {
           "genes": 38606,
-          "barcodes": 4791,
-          "nnz": 34791,
-          "counts": 35125,
+          "barcodes": 5027,
+          "nnz": 35908,
+          "counts": 36254,
           "features_sha256": "a43b88e9ab0b251f30ee794d3809b0ea94603f4cd2336fd146a8bb1a5307b440",
-          "barcodes_sha256": "360d8e943e338965e106ba0c29c3c17e59e2121e623f80811ea12a1548877f45",
-          "counts_sha256": "0094c39cd0a0be21246a750eabc52dbfbf69fe4b6a335c16863182df01fdc3e0"
+          "barcodes_sha256": "94f5e35ca9653ff40be9d163fbb35f35d1d56aa954678eb7f6137fe4d38b0d2c",
+          "counts_sha256": "7f6310b4076c819c1986851dfb23303b1dc6bd751c58b13a7a64c7389f381d51"
         }
       },
       "metrics": {
@@ -121,9 +121,9 @@
         "ipm_effective": "1",
         "ipm_calibration_groups": "1",
         "ipm_floor_applied": "1",
-        "observed_barcodes_with_counts": "14253",
-        "unique_bi_imi": "47638",
-        "estimated_transcripts": "47557",
+        "observed_barcodes_with_counts": "14355",
+        "unique_bi_imi": "48291",
+        "estimated_transcripts": "48209",
         "reads_total": "100000",
         "barcode_exact": "91003",
         "barcode_corrected": "2084",
@@ -136,15 +136,18 @@
         "reads_rejected_bi": "0",
         "reads_unmapped": "5768",
         "reads_multimapped": "9939",
-        "reads_no_unique_gene": "11499",
-        "reads_counted": "65881"
+        "reads_no_unique_gene": "10682",
+        "reads_counted": "66698",
+        "gene_end_policy": "Body20",
+        "reads_counted_gene_end": "817"
       },
-      "groups_sha256": "793a883f44059b98616e9182aa1ffa805a7b87526f138e6e99c3e9253819e6c2"
+      "groups_sha256": "5bb3ac3317e62c1a8b0ca8ebccf4cde4450ca3977f18356ac97ab44007d94ba5"
     }
   },
   "baseline_provenance": {
     "date": "2026-11-18",
     "basis": "Recorded with a build of the v1.13.0 source (master 7bf2189; no STAR source file differs from tag v1.13.0), 8 threads, genome index of the PBMC 100K regression. The full-depth runs of the same two libraries with this source equal the pre-merge runs byte for byte (docs/RELEASE_NOTES_v1.13.0.md, Validation).",
-    "fixtures": "tests/setup_perturb_addons_100k_fixture.py: the first 100,000 read pairs of SRR41469160 (GSE352893) and of SRR33231853 (GSE295097)"
+    "fixtures": "tests/setup_perturb_addons_100k_fixture.py: the first 100,000 read pairs of SRR41469160 (GSE352893) and of SRR33231853 (GSE295097)",
+    "pipseq_profile": "Re-recorded on 2026-12-10 when --soloPipseqGeneEnd Body20 became the PIP default (binary sha256 758b9248dfb3cfd39ff674dc4845705bfae359c369cb6342eb3850af9d5c513b, built on 8b55044 with that change). With --soloPipseqGeneEnd Reject the same binary reproduces the earlier profile exactly. The split-seq profile is unchanged."
   }
 }

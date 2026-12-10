@@ -233,6 +233,95 @@ void Transcriptome::alignExonOverlap(uint nA, Transcript **aAll, int32 strandTyp
     };
 };
 
+// PIP --soloPipseqGeneEnd. Called for a unique alignment that no transcript
+// contains (alignExonOverlap found no gene). The alignment is assigned to a gene
+// when exactly one gene body, on either strand, overlaps its aligned blocks;
+// that gene is on the read's strand; some aligned bases lie outside the gene;
+// and the aligned bases inside the gene body are at least 20% of the read
+// length (Body20). Exon50 instead requires the aligned bases in the union of
+// the gene's annotated exons to be at least 50% of the read length. The read
+// length is the read as sequenced, before any clipping, as in the BAM record.
+void Transcriptome::geneEndOverlap(Transcript &aG, int32 strandType, bool requireExon50, ReadAnnotFeature &annFeat)
+{
+    if (aG.nExons == 0)
+        return;
+
+    int64 giHit = -1;
+    uint64 nAligned = 0, nBody = 0;
+    for (uint64 ib = 0; ib < aG.nExons; ib++) {
+        const uint64 bs = aG.exons[ib][EX_G], be = bs + aG.exons[ib][EX_L] - 1; // inclusive
+        nAligned += aG.exons[ib][EX_L];
+        int64 gi = binarySearch1a<uint64>(be, geneFull.s, (int32) nGe);
+        while (gi >= 0 && geneFull.eMax[gi] >= bs) {
+            if (geneFull.e[gi] >= bs) {// this gene body overlaps the block
+                if (giHit >= 0 && giHit != gi)
+                    return; // a second gene, on either strand
+                giHit = gi;
+            };
+            --gi;
+        };
+    };
+    if (giHit < 0)
+        return;
+
+    const int32 str1 = geneFull.str[giHit] == 1 ? aG.Str : 1 - aG.Str;
+    if ( !(strandType == -1 || strandType == str1) )
+        return;
+
+    const uint64 gS = geneFull.s[giHit], gE = geneFull.e[giHit];
+    for (uint64 ib = 0; ib < aG.nExons; ib++) {
+        const uint64 bs = aG.exons[ib][EX_G], be = bs + aG.exons[ib][EX_L] - 1;
+        const uint64 s1 = max(bs, gS), e1 = min(be, gE);
+        if (s1 <= e1)
+            nBody += e1 - s1 + 1;
+    };
+    const uint64 readLength = aG.readLengthPairOriginal;
+    if (nBody >= nAligned || 5 * nBody < readLength)
+        return; // contained in the gene body, or under 20% of the read
+
+    // aligned bases in the union of the gene's exons, from the transcripts
+    // that can overlap the alignment
+    const uint64 aGstart = aG.exons[0][EX_G];
+    const uint64 aGend = aG.exons[aG.nExons-1][EX_G] + aG.exons[aG.nExons-1][EX_L] - 1;
+    const uint32 g = geneFull.g[giHit];
+    vector<array<uint64,2>> exons;
+    uint32 tr1 = binarySearch1a<uint>(aGend, trS, nTr);
+    if (tr1 != (uint32) -1) {
+        for (int64 it = tr1; it >= 0; it--) {
+            if (trGene[it] == g && trE[it] >= aGstart) {
+                const uint32 *ex = exSE + 2 * trExI[it];
+                for (uint32 ie = 0; ie < trExN[it]; ie++)
+                    exons.push_back({trS[it] + ex[2*ie], trS[it] + ex[2*ie+1]});
+            };
+            if (trEmax[it] < aGstart)
+                break; // trEmax: the largest end among the transcripts before this one
+        };
+    };
+    sort(exons.begin(), exons.end());
+    uint64 nExonic = 0, covered = 0; // covered: first base not yet counted
+    for (auto &ex : exons) {
+        const uint64 es = max(ex[0], covered), ee = ex[1];
+        if (es > ee)
+            continue;
+        for (uint64 ib = 0; ib < aG.nExons; ib++) {
+            const uint64 bs = aG.exons[ib][EX_G], be = bs + aG.exons[ib][EX_L] - 1;
+            const uint64 s1 = max(bs, es), e1 = min(be, ee);
+            if (s1 <= e1)
+                nExonic += e1 - s1 + 1;
+        };
+        covered = ee + 1;
+    };
+    if (requireExon50 && 2 * nExonic < readLength)
+        return;
+
+    annFeat.fSet.insert(g);
+    annFeat.fAlign.resize(1);
+    annFeat.fAlign[0].insert(g);
+    annFeat.ovType = nExonic > nAligned/2 ? ReadAnnotFeature::overlapTypes::exonic50p
+                                         : ReadAnnotFeature::overlapTypes::intronic;
+    annFeat.geneEnd = true;
+};
+
 int32 alignBlocksOverlapExons(Transcript &aG, uint16 exN1, uint32 *exSE1, uint64 trStart1, bool &sjConcord)
 {//calculate overlap between blocks of align and transcript
 

@@ -91,6 +91,8 @@ public:
     double pipseqIPM = 0;
     string pipseqMultiMatch = "Reject";
     string pipseqTrim = "Kit";
+    string pipseqGeneEnd = "Body20";
+    int pipseqGeneEndRule = 0; // 0 Reject or not applicable, 1 Body20, 2 Exon50 (set by initializePipseq)
     std::shared_ptr<pipseq::Decoder> pipseqDecoder;
     void initializePipseq();
     string splitseqMode = "None";
