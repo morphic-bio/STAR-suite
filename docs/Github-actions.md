@@ -157,7 +157,10 @@ documented Make commands instead.
   - Docker image construction also runs `tests/test_splitseq_guide_counts.py`:
     guide placement, barcode support, family and call thresholds and the
     three UMI policies of the Parse v3 guide counter, from generated paired
-    FASTQs to its count table, and its matrix through `call_features`; and
+    FASTQs to its count table, and its matrix through `call_features`;
+    `tests/test_pipseq_guide_counts.py`: barcode decoding, target and spacer
+    matching, BI bins, cell lists and the matrix of the PIP-seq guide
+    counter, from generated paired FASTQs; and
     `tests/multi_feature/test_larry_dominant_calling.sh`: the dominance rule of
     `call_features`, its `feature_calls.csv` and `feature_call_details.csv`
     and its settings printout

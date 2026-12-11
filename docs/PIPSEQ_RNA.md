@@ -3,7 +3,8 @@
 `--soloPipseqMode Illumina` counts RNA for the newer PIP/Illumina single-cell
 chemistry, whose barcode read carries a four-tier cell barcode and a three-base
 binning index (BI) and has no UMI. It does not process the older v3 chemistry
-with a 12-base UMI, or guide-capture libraries.
+with a 12-base UMI. Guide libraries are counted apart from the RNA run; see
+[Guide libraries](#guide-libraries).
 
 The mode is written from public descriptions only:
 
@@ -341,7 +342,114 @@ given, none with `--soloCellFilter None`. The caller is not tuned for this
 assay. The threshold rule of the published description is not implemented.
 
 Not in this mode: Flex, two-pass, restart, pfMulti guide integration, the v3
-chemistry, guide reads.
+chemistry, guide reads (see [Guide libraries](#guide-libraries)).
+
+## Guide libraries
+
+`scripts/count_pipseq_guides.py` counts the reads of a guide library for each
+cell and guide, apart from the RNA run. Build the counter once with
+`make pipseq-guide-counts`. Give the R1 and R2 files of each lane in the same
+order:
+
+```bash
+python3 scripts/count_pipseq_guides.py \
+  --r1 guide_R1.fastq.gz --r2 guide_R2.fastq.gz \
+  --panel guides.csv \
+  --cells /path/to/rna_run/Solo.out/GeneFull_Ex50pAS/filtered/barcodes.tsv \
+  --output guide_counts.tsv --mex-dir guide_mex
+```
+
+Its rules come from Illumina's published description of
+[direct capture](https://help.dragen.illumina.com/dragen-v4.6/product-guides/dragen-v4.6/dragen-single-cell-pipeline/dragen-scrna-illumina#direct-capture-mode-previously-crispr-mode)
+and of the [sgRNA enrichment primers](https://support-docs.illumina.com/LP/Enrich_sgRNA_T2/Content/LP/PIPseq/Enrichment/OligoNuc_sgRNA.htm);
+where those leave a detail open, the rule below is the counter's own. We found
+no public guide library from a current kit, so the counter has been run on
+generated reads only.
+
+**Barcodes.** R1 goes through the RNA mode's decoder, with the same four tier
+lists (`--tiers`; the bundled read-derived lists by default) and the same
+multi-match setting (`--multi-match reject|first-listed`, as
+`--soloPipseqMultiMatch`). A read's cell is therefore the 28-base barcode the
+RNA run writes, provided both runs use the same lists and setting.
+`--barcode-offset N` skips N bases before the phase bases. The documentation
+says direct-capture reads carry the cell barcode at another position but does
+not give it, so this option is untested.
+
+**The panel.** A CSV, plain or gzipped, in the published direct-capture
+reference format: columns `id`, `read`, `target`, `position` and `sequence`.
+`name`, `feature_type` and other columns may be present and are ignored.
+
+- `read` must be `R2`; R1 is the barcode read.
+- `target` is a sequence in the guide read, or `5p` (or empty) for the read
+  start.
+- `position` is the displacement from the target's start to the spacer's
+  start; with `5p` it is 0 or more.
+- Guides that share a target and position need spacers of one length and
+  different sequences.
+
+Two layouts, for example:
+
+- **Direct capture**, as in the documentation's example: the scaffold start
+  as target, position `-20`; the spacer ends where the scaffold starts.
+- **Polyadenylated CROP-seq guides** amplified with the documented U6-end
+  primer: the read starts with that primer and the spacer follows it. Use the
+  primer's 3' end as target and its length as position.
+
+**Assignment.**
+
+1. Every placement of a target in R2 with at most one substitution is a
+   candidate. `5p` gives one placement, at the read start. The spacer has to
+   lie inside the read.
+2. A spacer matches a guide exactly, or the one guide a single substitution
+   away; N counts as a substitution. A sequence one substitution from two
+   guides matches neither.
+3. Over all candidates, the guide with the fewest substitutions in target and
+   spacer together is assigned. If different guides tie, the read is left
+   unassigned. A read counts for at most one guide.
+
+**Counting.** The count is reads per cell and guide, as documented ("counting
+the gRNA reads (disregarding BIs and IMIs)"). A guide read starts at a fixed
+place, so its position carries no molecule information. The table also gives
+the reads whose barcode matched exactly and the number of distinct BI values
+among the reads (0 to 64). `--mex-count bins` puts the BI count in the matrix
+in place of reads.
+
+**Outputs.**
+
+- `--output`: `barcode`, `guide`, `reads`, `exact_barcode_reads`, `bi_bins`;
+  one row for each cell and guide with an assigned read.
+- `--metrics` (default `<output stem>.metrics.tsv`): `pairs`; the barcode
+  outcomes, named as in `Pipseq.metrics.tsv` and adding up to `pairs`; then,
+  for reads with an accepted barcode, `target_not_found`,
+  `target_without_guide`, `guide_ambiguous` and `guide_assigned`, adding up to
+  the accepted reads. With `--cells`, `listed_cells` and
+  `assigned_outside_listed_cells`.
+- `--mex-dir`: `features.txt`, `barcodes.txt` and `matrix.mtx` for
+  `call_features`. The barcodes are the `--cells` list in file order, or every
+  barcode in the table.
+
+With `--cells`, reads of other barcodes are left out of the table and matrix.
+
+**One guide per cell.** The counter calls nothing. As for Parse guide
+libraries, `call_features` applies the dominance rule to the matrix:
+
+```bash
+core/features/process_features/call_features -m 3 -f 0 --min-ratio 2 guide_mex guide_calls
+```
+
+With read counts, `-m` is a read minimum. These values are an example, not a
+default; choose them for the library.
+
+**Checking a panel.** `--guide-reads-only` takes `--r2` alone and writes read
+totals per guide and the assignment outcomes, without barcodes. Use it to
+check a panel and the read layout before counting cells.
+
+Tests: `tests/test_pipseq_guide_counts.py`, run in the image build, from
+generated paired FASTQs to the table, metrics and matrix: all four phases,
+barcode correction, rejection and ties, both multi-match settings, targets
+before and after the spacer and at the read start, one-substitution matches,
+ambiguous spacers and tied placements, BI bins, cell lists, lanes,
+`--barcode-offset`, `--guide-reads-only` and malformed input.
 
 ## Validation
 
@@ -386,6 +494,8 @@ chemistry, guide reads.
   order of the reads, from gzipped and plain FASTQ; the counts in
   `summary.json`, `--compare`, and input with no usable read.
 - `tests/run_perturb_addons_contract.sh` runs these Python tests together.
+- `tests/test_pipseq_guide_counts.py` (the guide counter, run in the image
+  build; see [Guide libraries](#guide-libraries)).
 - `tests/run_perturb_addons_100k_regression.sh`: the mode on the first 100,000
   read pairs of SRR33231853 (GSE295097) with the bundled tier lists and
   `GeneFull_Ex50pAS`; mapping counts, the raw and filtered matrices, every row
