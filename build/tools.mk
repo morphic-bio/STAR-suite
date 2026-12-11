@@ -5,7 +5,7 @@
 # Default tool composition is selected in top-level Makefile.
 # process_features is the canonical feature stack; keep feature-barcodes-tools
 # as a compatibility alias that points to the same binaries.
-tools: flex-tools slam-tools vbem-tools yremove-tools process-features-tools star-feature-call splitseq-guide-counts
+tools: flex-tools slam-tools vbem-tools yremove-tools process-features-tools star-feature-call splitseq-guide-counts pipseq-guide-counts
 
 vbem-tools: vbem-compute-expected-gc vbem-sample-fld vbem-compute-gc-bias vbem-em-quant vbem-ec-filter-test vbem-tximport-compat vbem-trimvalidate vbem-transcriptvb-finalize
 
@@ -57,6 +57,7 @@ star-feature-call:
 
 tools-clean:
 	$(RM) $(CORE_DIR)/features/splitseq_guides/splitseq_guide_counts
+	$(RM) $(CORE_DIR)/features/pipseq_guides/pipseq_guide_counts
 	$(MAKE) -C $(VBEM_DIR)/tools/compute_expected_gc clean
 	$(MAKE) -C $(VBEM_DIR)/tools/sample_fld clean
 	$(MAKE) -C $(VBEM_DIR)/tools/compute_gc_bias clean
@@ -76,4 +77,10 @@ tools-clean:
 splitseq-guide-counts: $(CORE_DIR)/features/splitseq_guides/splitseq_guide_counts
 
 $(CORE_DIR)/features/splitseq_guides/splitseq_guide_counts: $(CORE_DIR)/features/splitseq_guides/count.cpp $(LEGACY_SRC_DIR)/SplitSeq.cpp $(addprefix $(LEGACY_SRC_DIR)/,SplitSeq.h BarcodeEditDistance.h BarcodeAlignmentLikelihood.h)
+	$(CXX) $(CPPFLAGS) -O3 $(CXXFLAGS) -std=c++17 -I$(LEGACY_SRC_DIR) $(filter %.cpp,$^) $(LDFLAGS) -lz -o $@
+
+.PHONY: pipseq-guide-counts
+pipseq-guide-counts: $(CORE_DIR)/features/pipseq_guides/pipseq_guide_counts
+
+$(CORE_DIR)/features/pipseq_guides/pipseq_guide_counts: $(CORE_DIR)/features/pipseq_guides/count.cpp $(LEGACY_SRC_DIR)/PipSeq.cpp $(LEGACY_SRC_DIR)/PipSeq.h
 	$(CXX) $(CPPFLAGS) -O3 $(CXXFLAGS) -std=c++17 -I$(LEGACY_SRC_DIR) $(filter %.cpp,$^) $(LDFLAGS) -lz -o $@

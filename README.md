@@ -542,8 +542,8 @@ What "experimental add-on" means here:
   (`Solo.out/<feature>/raw` and `filtered`). Guide capture, `--pfMultiConfig`,
   the `crispr_analysis/` outputs and the Cell Ranger-compatible layout are not
   connected to these modes. For a perturbation screen on these platforms the
-  guide library has to be processed separately; for Parse v3 CRISPR Detect
-  guide libraries use the guide counter below.
+  guide library has to be processed separately; Parse v3 CRISPR Detect and
+  PIP-seq guide libraries have guide counters, below.
 - **STAR's own rules.** Alignment, gene assignment and cell calling are
   STAR's. Neither mode reproduces a kit vendor's pipeline or its
   cell-selection rule, and the cell caller is not tuned for these assays.
@@ -583,8 +583,8 @@ Checked so far:
   the deposited ones (Pearson 0.9997 on log10 totals) and per-gene totals
   correlate at 0.956 on log(1 + count).
 
-Not covered: guide reads inside either RNA mode (Parse v3 CRISPR Detect guide
-libraries have a separate counter, below); split-pool kits newer than the v3
+Not covered: guide reads inside either RNA mode (Parse v3 CRISPR Detect and
+PIP-seq guide libraries have separate counters, below); split-pool kits newer than the v3
 chemistry; split-pool reads whose linker is displaced (positions are fixed);
 BAM output in the split-pool mode; the older PIP chemistry with a 12-base UMI.
 
@@ -633,6 +633,21 @@ Details and the counter's own rules:
 Tests: `tests/test_splitseq_guide_counts.py` and
 `tests/multi_feature/test_larry_dominant_calling.sh`, both run in the image
 build.
+
+#### PIP-seq guide libraries (experimental)
+
+`scripts/count_pipseq_guides.py` counts the reads of a PIP-seq guide library
+for each cell and guide, apart from the RNA run. Build it with
+`make pipseq-guide-counts`. It decodes the barcode read with the RNA mode's
+decoder, so a read's cell is the barcode the RNA run writes, and finds the
+spacer in the guide read from a target sequence (or the read start) and a
+displacement, as in the published direct-capture reference format. The
+count is reads per cell and guide, as documented for direct capture;
+`--mex-dir` writes a matrix for the same `call_features` dominance rule.
+No public guide library from a current kit was found, so it is tested on
+generated reads only. Details:
+[docs/PIPSEQ_RNA.md](docs/PIPSEQ_RNA.md#guide-libraries). Test:
+`tests/test_pipseq_guide_counts.py`, run in the image build.
 
 ### OCM scRNA-seq
 

@@ -14,7 +14,7 @@ include build/tools.mk
 #   make default INCLUDE="core flex-tools"
 #   make default EXCLUDE="slam-tools yremove-tools"
 DEFAULT_TARGETS := core flex-tools slam-tools vbem-tools yremove-tools feature-barcodes-tools
-ALL_TARGETS := core flex-tools slam-tools vbem-tools yremove-tools feature-barcodes-tools process-features-tools star-feature-call splitseq-guide-counts
+ALL_TARGETS := core flex-tools slam-tools vbem-tools yremove-tools feature-barcodes-tools process-features-tools star-feature-call splitseq-guide-counts pipseq-guide-counts
 
 DEFAULT_BUILD := $(DEFAULT_TARGETS)
 ifneq ($(strip $(INCLUDE)),)
@@ -47,6 +47,7 @@ help:
 	@echo "  make core            Build the STAR core binary (bundled HTSlib)"
 	@echo "  make core-portable   Alias for make core"
 	@echo "  make splitseq-guide-counts  Build the Parse v3 guide counter"
+	@echo "  make pipseq-guide-counts    Build the PIP-seq guide counter"
 	@echo "  make star-host-lib   Build libstar_suite.a for host programs (docs/HOST_API.md)"
 	@echo "  make host-api-tests  Build STAR + host library and run tests/host_api"
 	@echo "  make flex            Build core + Flex tools"
