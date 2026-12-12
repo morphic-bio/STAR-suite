@@ -402,9 +402,11 @@ Two layouts, for example:
    lie inside the read.
 2. A spacer matches a guide exactly, or the one guide a single substitution
    away; N counts as a substitution. A sequence one substitution from two
-   guides matches neither.
-3. Over all candidates, the guide with the fewest substitutions in target and
-   spacer together is assigned. If different guides tie, the read is left
+   guides in the same target and offset group matches neither. That
+   placement drops out before the groups are compared. A single surviving
+   guide in a different group can therefore win at the same distance.
+3. Over the remaining candidates, the guide with the fewest substitutions
+   in target and spacer together is assigned. If different guides tie, the read is left
    unassigned. A read counts for at most one guide.
 
 **Counting.** The count is reads per cell and guide, as documented ("counting

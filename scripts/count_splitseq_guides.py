@@ -3,11 +3,11 @@
 import argparse
 import csv
 import gzip
-import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+from guide_outputs import guide_outputs, write_mex
 
 ROOT = Path(__file__).resolve().parents[1]
 LISTS = ROOT / "share/star-suite/barcode_lists/splitseq_v3"
@@ -61,23 +61,6 @@ def write_panel(panel, overlaps, out):
                     raise ValueError("an overlapping spacer must start 1–19 bases after the first")
                 print(names[first], names[second], shift, file=out)
     return [guide[0] for guide in guides]
-
-
-def write_mex(table, guides, cells, directory):
-    """Write qualifying UMI counts as features.txt, barcodes.txt and matrix.mtx (guides by barcodes)."""
-    with table.open(newline="") as handle:
-        pairs = [(row["barcode"], row["guide"], int(row["qualifying_umis"]))
-                 for row in csv.DictReader(handle, delimiter="\t")]
-    barcodes = cells if cells is not None else sorted({barcode for barcode, _, _ in pairs})
-    column = {barcode: j for j, barcode in enumerate(barcodes, 1)}
-    row = {guide: i for i, guide in enumerate(guides, 1)}
-    entries = sorted((column[barcode], row[guide], n) for barcode, guide, n in pairs if n)
-    (directory / "features.txt").write_text("".join(guide + "\n" for guide in guides))
-    (directory / "barcodes.txt").write_text("".join(barcode + "\n" for barcode in barcodes))
-    with (directory / "matrix.mtx").open("w") as out:
-        out.write("%%MatrixMarket matrix coordinate integer general\n")
-        out.write(f"{len(guides)} {len(barcodes)} {len(entries)}\n")
-        out.writelines(f"{i} {j} {n}\n" for j, i, n in entries)
 
 
 def main():
@@ -144,8 +127,10 @@ def main():
         parser.error("percentages must be 0–100 and the exact read minimum a nonnegative 32-bit integer")
     if not BINARY.is_file():
         parser.error("build the guide counter with make splitseq-guide-counts")
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
-        config = Path(tmp) / "panel.txt"
+    inputs = [args.panel, args.cells, args.overlaps, *args.r1, *args.r2,
+              *(args.whitelist_dir / f"round{i}.tsv" for i in (1, 2, 3))]
+    with guide_outputs(inputs, args.output, args.mex_dir) as (tmp, table, matrix, _):
+        config = tmp / "panel.txt"
         with config.open("w") as handle:
             guides = write_panel(args.panel, args.overlaps, handle)
         command = [BINARY, config, args.cells or "-", str(args.expected_offset), str(args.min_family_reads)]
@@ -158,17 +143,11 @@ def main():
             command.extend(["--offset-tolerance", str(args.guide_offset_tolerance)])
         for pair in zip(args.r1, args.r2):
             command.extend(pair)
-        table = Path(tmp) / "counts.tsv"
         with table.open("w") as output:
             subprocess.run(command, stdout=output, check=True)
-        if args.mex_dir:
+        if matrix:
             cells = list(dict.fromkeys(args.cells.read_text().split())) if args.cells else None
-            args.mex_dir.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=args.mex_dir) as stage:
-                write_mex(table, guides, cells, Path(stage))
-                for name in ("features.txt", "barcodes.txt", "matrix.mtx"):
-                    os.replace(Path(stage) / name, args.mex_dir / name)
-        os.replace(table, args.output)
+            write_mex(table, guides, cells, "qualifying_umis", matrix)
 
 
 if __name__ == "__main__":

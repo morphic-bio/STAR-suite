@@ -7,11 +7,11 @@ target ("hook") sequence, or 5p for the read start, and the displacement from th
 import argparse
 import csv
 import gzip
-import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
+
+from guide_outputs import guide_outputs, write_mex
 
 ROOT = Path(__file__).resolve().parents[1]
 LISTS = ROOT / "share/star-suite/barcode_lists/pipseq_readderived"
@@ -81,22 +81,6 @@ def read_cells(path):
     return list(dict.fromkeys(cells))
 
 
-def write_mex(table, guides, cells, column, directory):
-    """Write one count column as features.txt, barcodes.txt and matrix.mtx (guides by barcodes)."""
-    with table.open(newline="") as handle:
-        pairs = [(row["barcode"], row["guide"], int(row[column])) for row in csv.DictReader(handle, delimiter="\t")]
-    barcodes = cells if cells is not None else sorted({barcode for barcode, _, _ in pairs})
-    col = {barcode: j for j, barcode in enumerate(barcodes, 1)}
-    row = {guide: i for i, guide in enumerate(guides, 1)}
-    entries = sorted((col[barcode], row[guide], n) for barcode, guide, n in pairs if n)
-    (directory / "features.txt").write_text("".join(guide + "\n" for guide in guides))
-    (directory / "barcodes.txt").write_text("".join(barcode + "\n" for barcode in barcodes))
-    with (directory / "matrix.mtx").open("w") as out:
-        out.write("%%MatrixMarket matrix coordinate integer general\n")
-        out.write(f"{len(guides)} {len(barcodes)} {len(entries)}\n")
-        out.writelines(f"{i} {j} {n}\n" for j, i, n in entries)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--r1", type=Path, nargs="+", help="barcode reads, in lane order")
@@ -137,11 +121,11 @@ def main():
     metrics = args.metrics or args.output.with_name(args.output.stem + ".metrics.tsv")
     guides = read_panel(args.panel)
     cells = read_cells(args.cells) if args.cells else None
-    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
-        tmp = Path(tmp)
+    inputs = [args.panel, args.cells, *(args.r1 or []), *args.r2, *args.tiers]
+    with guide_outputs(inputs, args.output, args.mex_dir, metrics) as (tmp, table, matrix, report):
         config = tmp / "panel.txt"
         config.write_text(f"{len(guides)}\n" + "".join(f"{g} {t} {p} {s}\n" for g, t, p, s in guides))
-        command = [str(BINARY), "--panel", str(config), "--metrics", str(tmp / "metrics.tsv")]
+        command = [str(BINARY), "--panel", str(config), "--metrics", str(report)]
         if args.guide_reads_only:
             command += ["--guide-reads-only", "--reads", *map(str, args.r2)]
         else:
@@ -153,18 +137,11 @@ def main():
             command.append("--reads")
             for pair in zip(args.r1, args.r2):
                 command += [str(pair[0]), str(pair[1])]
-        table = tmp / "counts.tsv"
         with table.open("w") as output:
             subprocess.run(command, stdout=output, check=True)
-        if args.mex_dir:
-            args.mex_dir.mkdir(parents=True, exist_ok=True)
+        if matrix:
             column = "reads" if args.mex_count == "reads" else "bi_bins"
-            with tempfile.TemporaryDirectory(dir=args.mex_dir) as stage:
-                write_mex(table, [g[0] for g in guides], cells, column, Path(stage))
-                for name in ("features.txt", "barcodes.txt", "matrix.mtx"):
-                    os.replace(Path(stage) / name, args.mex_dir / name)
-        os.replace(tmp / "metrics.tsv", metrics)
-        os.replace(table, args.output)
+            write_mex(table, [g[0] for g in guides], cells, column, matrix)
 
 
 if __name__ == "__main__":

@@ -115,6 +115,31 @@ class GuideCounts(unittest.TestCase):
             ("ACGTACGTATG", upstream(BETA)),                                  # too short
         ]
 
+    def test_output_aliases_preserve_inputs_and_old_counts(self):
+        mex = self.tmp / "mex"
+        mex.mkdir()
+        matrix = mex / "matrix.mtx"
+        matrix.write_text("previous matrix")
+        panel = self.panel.read_bytes()
+        lane = self.fastq("alias", [(barcode_read(X), upstream(ALPHA))])
+
+        def reject(*args):
+            result = self.run_cli([lane], "--mex-dir", mex, *args, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(matrix.read_text(), "previous matrix")
+
+        self.output.write_text("previous table")
+        reject("--metrics", self.output)
+        reject("--metrics", self.tmp / "missing" / "metrics")
+        self.assertEqual(self.output.read_text(), "previous table")
+
+        self.output = matrix
+        reject()
+        self.output = self.tmp / "alias.tsv"
+        self.output.hardlink_to(self.panel)
+        reject()
+        self.assertEqual(self.panel.read_bytes(), panel)
+
     def test_counts_and_outcomes(self):
         self.run_cli([self.fastq("L1", self.standard_records())])
         self.assertEqual(self.table(), {
@@ -204,6 +229,19 @@ class GuideCounts(unittest.TestCase):
         self.assertEqual(m["reads"], 17)
         self.assertEqual(m["guide_assigned"] + m["guide_ambiguous"] + m["target_without_guide"]
                          + m["target_not_found"], 17)
+
+    def test_existing_within_group_ambiguity_precedes_global_ranking(self):
+        read = "ACGTTGACCATGCAGTTCGAT"
+        shifted = read[1:11] + "A" + read[12:]
+        self.assertEqual(sum(a != b for a, b in zip(shifted, read[1:])), 1)
+        panel = self.panel_file("groups.csv", [
+            ("first", "5p", 0, read[:19] + "C"),
+            ("second", "5p", 0, read[:19] + "G"),
+            ("third", "5p", 1, shifted),
+        ])
+        lane = self.fastq("groups", [(barcode_read(X), read)])
+        self.run_cli([lane], panel=panel)
+        self.assertEqual(set(self.table()), {(cell(X), "third")})
 
     def test_rejects_bad_input(self):
         lane = self.fastq("L1", self.standard_records()[:2])

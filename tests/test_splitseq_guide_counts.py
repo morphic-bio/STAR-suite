@@ -63,6 +63,26 @@ class GuideCounts(unittest.TestCase):
             pairs = {row.pop("guide"): row for row in csv.DictReader(handle, delimiter="\t")}
         return pairs, dict(ln.split("\t") for ln in run.stderr.splitlines())
 
+    def test_output_aliases_preserve_inputs_and_old_counts(self):
+        mex = self.tmp / "mex"
+        mex.mkdir()
+        matrix = mex / "matrix.mtx"
+        matrix.write_text("previous matrix")
+        panel = self.panel.read_bytes()
+        lane = self.fastq("alias", [(anchored(ALPHA), UMIS[0], True)])
+
+        def reject():
+            result = subprocess.run(self.command([lane]) + ["--mex-dir", mex], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(matrix.read_text(), "previous matrix")
+
+        self.output = matrix
+        reject()
+        self.output = self.tmp / "alias.tsv"
+        self.output.hardlink_to(self.panel)
+        reject()
+        self.assertEqual(self.panel.read_bytes(), panel)
+
     def test_fixed_position_uses_one_guide_per_read(self):
         shifted = anchored(ALPHA, 31) + PARTNER[-4:]  # partner begins at 35
         reads = [shifted, "T"*35 + ALPHA[:-1] + "A", "T"*35 + "GC" + ALPHA[2:],
