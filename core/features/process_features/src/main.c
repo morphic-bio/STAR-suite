@@ -1,4 +1,5 @@
 #include "pf_bgzf_input.h"
+#include "../../feature_io.h"
 #include "../include/common.h"
 #include "../include/globals.h"
 #include "../include/prototypes.h"
@@ -7,21 +8,6 @@
 #include "../include/pf_api.h"
 #include <stdio.h>
 #include <errno.h>
-
-/* Preserve failures from every child, including children reaped to make room
- * for the next sample under --threads. A later successful sample must not
- * hide an earlier native input error. */
-static int wait_for_sample(void) {
-    int status = 0;
-    pid_t child;
-    do { child = waitpid(-1, &status, 0); } while (child < 0 && errno == EINTR);
-    if (child < 0) { perror("waitpid"); return 1; }
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        fprintf(stderr, "Sample process %d failed (wait status %d)\n", (int)child, status);
-        return 1;
-    }
-    return 0;
-}
 
 static void print_usage(const char *prog){
     fprintf(stderr, "\nUsage: %s [options] <FASTQ directories or files>\n\n", prog);

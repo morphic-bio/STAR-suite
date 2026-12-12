@@ -42,9 +42,7 @@ release-companion-tools:
 yremove-tools:
 	$(MAKE) -C $(YREMOVE_FASTQ_DIR)/tools/remove_y_reads
 
-feature-barcodes-tools:
-	@echo "feature-barcodes-tools is a compatibility alias for process-features-tools"
-	$(MAKE) -C $(PROCESS_FEATURES_DIR) tools
+feature-barcodes-tools: process-features-tools
 
 process-features-tools:
 	$(MAKE) -C $(PROCESS_FEATURES_DIR) tools

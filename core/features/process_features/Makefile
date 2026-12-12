@@ -109,7 +109,13 @@ $(PF_BGZF_TEST): ../../../tests/pf_bgzf_harness.cpp $(LIB_TARGET) $(LIBSCRNA)
 
 all: lib tools
 
-test: $(TEST_API_TARGET) $(TEST_PF_COUNTS_TARGET) $(TEST_MEX_WRITER_TARGET) $(TEST_MEX_PARITY_TARGET) $(TEST_BARCODE_FILTER_TARGET) $(TEST_OFFSET_DETECTION_TARGET) $(TEST_ANCHOR_PATTERN_TARGET) $(TEST_FILTERED_NAMESPACE_TARGET) $(TEST_PF_API_ISOLATION_TARGET) $(TEST_PREHASH_AMBIGUITY_TARGET) $(TEST_UNION_WHITELIST_TARGET) $(TEST_PREHASH_MEMORY_TARGET) $(TEST_FEATURE_DUPLICATES_TARGET) $(TEST_ZERO_N_FALLBACK_TARGET) $(TEST_FASTQ_PAIRING_TARGET) test-regression
+NATIVE_TESTS = $(TEST_PF_COUNTS_TARGET) $(TEST_MEX_WRITER_TARGET) $(TEST_MEX_PARITY_TARGET) $(TEST_BARCODE_FILTER_TARGET) $(TEST_OFFSET_DETECTION_TARGET) $(TEST_ANCHOR_PATTERN_TARGET) $(TEST_FILTERED_NAMESPACE_TARGET) $(TEST_PF_API_ISOLATION_TARGET) $(TEST_PREHASH_AMBIGUITY_TARGET) $(TEST_UNION_WHITELIST_TARGET) $(TEST_PREHASH_MEMORY_TARGET) $(TEST_FEATURE_DUPLICATES_TARGET) $(TEST_ZERO_N_FALLBACK_TARGET) $(TEST_FASTQ_PAIRING_TARGET)
+.PHONY: test-native
+test-native: $(NATIVE_TESTS) $(TEST_API_TARGET) $(TARGET)
+	@set -e; for program in $(NATIVE_TESTS); do echo "Running $$program"; ./$$program; done
+	python3 tests/test_barcode_rescue.py ./$(TARGET) ./$(TEST_API_TARGET)
+
+test: test-native test-regression
 
 lib: $(LIB_TARGET)
 
@@ -152,17 +158,17 @@ $(CALL_FEATURES_TARGET): call_features_main.o $(LIB_TARGET) $(LIBSCRNA)
 
 # plot_histogram.o is needed by assignBarcodes but not in core lib
 plot_histogram.o: plot_histogram.c
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 pf_bgzf_input.o: src/pf_bgzf_input.cpp include/pf_bgzf_input.h $(BGZF_SOURCE)/input/BgzfRangeReader.h
-	$(CXX) $(BGZF_CXXFLAGS) -c $< -o $@
+	$(CXX) $(BGZF_CXXFLAGS) -MMD -MP -c $< -o $@
 
 pf_Bgzf%.o: $(BGZF_SOURCE)/input/Bgzf%.cpp $(BGZF_SOURCE)/input/BgzfRangeReader.h $(BGZF_SOURCE)/input/BgzfBlockReader.h
-	$(CXX) $(BGZF_CXXFLAGS) -c $< -o $@
+	$(CXX) $(BGZF_CXXFLAGS) -MMD -MP -c $< -o $@
 
 # The implicit rule will now use VPATH to find the .c files in src/
 %.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(TEST_API_TARGET): tests/test_pf_api.c $(LIB_TARGET) $(LIBSCRNA)
 	$(CXX) $(CFLAGS) -o $@ $< $(LIB_TARGET) $(LIBSCRNA) $(LDFLAGS)
@@ -251,7 +257,10 @@ test-hash-demux-mex: $(TARGET)
 	@chmod +x tests/test_hash_demux_mex.sh
 	@./tests/test_hash_demux_mex.sh
 
+-include $(wildcard *.d)
+
 clean:
+	rm -f *.d
 	rm -f $(TEST_FASTQ_DISCOVERY_TARGET)
 	rm -f $(TEST_ZERO_N_FALLBACK_TARGET)
 	rm -f *.o $(TARGET) $(DEMUX_TARGET) $(DEMUX_BAM_TARGET) $(CALL_FEATURES_TARGET) $(LIB_TARGET) $(INTEGRATED_LIB_TARGET) $(TEST_API_TARGET) $(TEST_PF_COUNTS_TARGET) $(TEST_MEX_WRITER_TARGET) $(TEST_MEX_PARITY_TARGET) $(TEST_BARCODE_FILTER_TARGET) $(TEST_OFFSET_DETECTION_TARGET) $(TEST_ANCHOR_PATTERN_TARGET) $(TEST_FILTERED_NAMESPACE_TARGET) $(TEST_PF_API_ISOLATION_TARGET) $(TEST_PREHASH_AMBIGUITY_TARGET) $(TEST_UNION_WHITELIST_TARGET) $(TEST_PREHASH_MEMORY_TARGET) $(TEST_CATATAC_SPLIT_TARGET) $(TEST_FEATURE_DUPLICATES_TARGET) $(TEST_FASTQ_PAIRING_TARGET) tests/*.o $(PF_BGZF_TEST)

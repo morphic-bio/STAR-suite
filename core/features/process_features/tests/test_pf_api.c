@@ -37,6 +37,9 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     
+    if (argc > 5) pf_config_set_barcode_offset(config, atoi(argv[5]));
+    if (argc > 6) pf_config_set_umi_length(config, atoi(argv[6]));
+
     /* Initialize context */
     printf("Initializing context...\n");
     pf_context *ctx = pf_init(config);

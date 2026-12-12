@@ -7,6 +7,7 @@
  * ensure byte-identical results.
  */
 
+#include "../../feature_io.h"
 #include "../include/mex_writer.h"
 #include "../include/globals.h"
 #include "../include/prototypes.h"
@@ -302,7 +303,7 @@ int mex_write_stats(
     fprintf(statsfp, "Resolve_multi_alt_ambiguous_tie %zu\n", stats->resolve_multi_alt_ambiguous_tie);
     fprintf(statsfp, "Resolve_multi_alt_ambiguous_no_feature %zu\n", stats->resolve_multi_alt_ambiguous_no_feature);
     
-    fclose(statsfp);
+    if (close_count_file(statsfp, stats_file)) return -1;
     return 0;
 }
 
@@ -366,7 +367,7 @@ int mex_write_feature_per_cell(
         fprintf(fpcfp, "%s,%zu,%u,%u\n", barcode, n_feats_in_bc, top_feat, total_umi);
     }
     
-    fclose(fpcfp);
+    if (close_count_file(fpcfp, fpc_file)) return -1;
     return 0;
 }
 
@@ -529,8 +530,9 @@ static int mex_write_barcodes_matrix(
     fprintf(stderr, "Skipped barcodes: %d\n", skipped_barcodes);
     fprintf(stderr, "Processed barcodes: %d\n", processed_barcodes);
     
-    fclose(barcodesfp);
-    fclose(matrixfp);
+    int barcode_status = close_count_file(barcodesfp, barcodes_file);
+    int matrix_status = close_count_file(matrixfp, matrix_file);
+    if (barcode_status || matrix_status) return -1;
     fprintf(stderr, "closing matrix file\n");
     fprintf(stderr, "writing stats file\n");
     
@@ -559,7 +561,7 @@ static int mex_write_features_file(
         fprintf(featuresfp, "%s\n", features->feature_names[idx]);
     }
     
-    fclose(featuresfp);
+    if (close_count_file(featuresfp, features_file)) return -1;
     return 0;
 }
 
