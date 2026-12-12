@@ -325,3 +325,80 @@ class TestGetLogTail:
         tail = get_log_tail(run_id)
         assert tail is not None
         assert "Hello World" in tail
+
+
+def wait_until(predicate, timeout=8):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if predicate():
+            return
+        time.sleep(0.025)
+    raise AssertionError("timed out waiting for executor state")
+
+
+def test_cancel_process_group(setup_executor_config, temp_dir):
+    import json
+    import os
+
+    script = temp_dir / "tests/success.sh"
+    pidfile = temp_dir / "child.pid"
+    # The child holds stdout open and ignores the first signal.
+    script.write_text(
+        "#!/bin/bash\n"
+        f"""bash -c 'trap "" TERM; echo $$ > "{pidfile}"; exec sleep 30' &\nwait\n"""
+    )
+    queue = ExecutorQueue(max_concurrent=1)
+    first, _ = queue.submit(RunConfig(script="success"))
+    try:
+        wait_until(pidfile.exists)
+        child = int(pidfile.read_text())
+        state = queue.get_state(first)
+        parent = state.process.pid
+        second, _ = queue.submit(RunConfig(script="fail"))
+        assert queue.cancel(first)
+        time.sleep(0.2)
+        assert first in queue._running
+        assert queue.get_state(second).status == RunStatus.QUEUED
+        wait_until(lambda: first in queue._completed)
+        for pid in (parent, child):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                continue
+            # Orphan zombies may await reaping by the container's init.
+            assert Path(f"/proc/{pid}/stat").read_text().split()[2] == "Z"
+        assert state.status == RunStatus.CANCELLED
+        assert json.loads((state.log_dir / "summary.json").read_text())["status"] == "cancelled"
+        assert not queue.cancel(first)
+        wait_until(lambda: second in queue._completed)
+    finally:
+        queue.stop()
+
+
+def test_cancel_during_startup(setup_executor_config):
+    import json
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+    original = executor_module.subprocess.Popen
+
+    def start(*args, **kwargs):
+        entered.set()
+        assert release.wait(4)
+        return original(*args, **kwargs)
+
+    queue = ExecutorQueue()
+    with patch.object(executor_module.subprocess, "Popen", start):
+        try:
+            first, _ = queue.submit(RunConfig(script="slow"))
+            assert entered.wait(4)
+            assert queue.cancel(first)
+            assert first in queue._running
+            release.set()
+            wait_until(lambda: first in queue._completed)
+            state = queue.get_state(first)
+            assert state.status == RunStatus.CANCELLED
+            assert json.loads((state.log_dir / "summary.json").read_text())["status"] == "cancelled"
+        finally:
+            release.set()
+            queue.stop()
