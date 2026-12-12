@@ -20,6 +20,8 @@
 // SAindex are never read.
 
 #include "TranscriptVBSidecar.h"
+#include "RangeIO.h"
+#include <cerrno>
 #include "em_types.h"
 #include "vb_engine.h"
 #include "em_engine.h"
@@ -177,7 +179,8 @@ bool writeGeneQuant(const std::string& path,
             << formatNum(efflen,4) << '\t' << formatNum(gTPM[g],6) << '\t'
             << formatNum(gCnt[g],3) << '\n';
     }
-    return true;
+    out.close();
+    return static_cast<bool>(out);
 }
 
 // Shard outputs in sorted name order. Sorting matters only for reproducible
@@ -186,13 +189,18 @@ bool writeGeneQuant(const std::string& path,
 static std::vector<std::string> globShardOutputs(const std::string& dir) {
     std::vector<std::string> out;
     DIR* d = ::opendir(dir.c_str());
-    if (d == nullptr) return out;
-    while (struct dirent* e = ::readdir(d)) {
+    if (!d) throw std::runtime_error("cannot open worker output directory " + dir);
+    while (true) {
+        errno = 0;
+        struct dirent* e = ::readdir(d);
+        if (!e) break;
         const std::string n = e->d_name;
         if (n.size() > 4 && n.compare(n.size()-4, 4, ".bin") == 0)
             out.push_back(dir + "/" + n);
     }
-    ::closedir(d);
+    const int readError = errno;
+    if (::closedir(d) != 0 || readError)
+        throw std::runtime_error("cannot list worker output directory " + dir);
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -219,7 +227,7 @@ void usage() {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
     std::string genome_dir, tx_fasta, out_prefix;
     int threads = 0;
     double tolerance = 0.0;   // 0 = engine default
@@ -265,35 +273,32 @@ int main(int argc, char** argv) {
     // no other input.
     if (!range_file.empty()) {
         const double t0 = nowSec();
-        std::ifstream in(range_file, std::ios::binary);
-        if (!in) { std::cerr << "EXITING: cannot read " << range_file << "\n"; return 1; }
-        auto R32=[&]{ std::uint32_t v; in.read((char*)&v,4); return v; };
-        auto R64=[&]{ std::uint64_t v; in.read((char*)&v,8); return v; };
-        auto RD =[&]{ double v; in.read((char*)&v,8); return v; };
-        if (R32() != 0x52425654u) { std::cerr << "EXITING: bad range magic\n"; return 1; }
-        R32();
+        range_io::Reader in(range_file, range_io::rangeMagic);
+        auto R32 = [&]{ return in.get<std::uint32_t>(); };
+        auto R64 = [&]{ return in.get<std::uint64_t>(); };
         const std::uint32_t nR = R32(), idx = R32();
         const std::uint64_t nTxL = R64(), nEcL = R64(), nTxG = R64();
+        if (idx >= nR || nTxL > nTxG || nTxG > UINT32_MAX || nEcL > UINT32_MAX)
+            in.fail("invalid range dimensions or ordinal");
         EMParams rp; rp.use_vb = true; rp.threads = 1;
-        rp.vb_prior = RD(); rp.tolerance = RD();
+        rp.vb_prior = in.get<double>(); rp.tolerance = in.get<double>();
         rp.min_iters = R32(); rp.max_iters = R32();
         rp.num_active_override = (std::size_t)nTxG;
-        std::vector<std::uint32_t> l2g(nTxL);
-        for (auto& v : l2g) v = R32();
-        std::vector<double> a0(nTxL), efl(nTxL);
-        for (auto& v : a0)  v = RD();
-        for (auto& v : efl) v = RD();
-        std::vector<std::uint32_t> rawl(nTxL);
-        for (auto& v : rawl) v = R32();
+        const auto l2g = in.getVector<std::uint32_t>(nTxL);
+        const auto a0 = in.getVector<double>(nTxL);
+        const auto efl = in.getVector<double>(nTxL);
+        const auto rawl = in.getVector<std::uint32_t>(nTxL);
         const std::uint64_t nnz = R64();
-        std::vector<std::uint32_t> off(nEcL + 1);
-        for (auto& v : off) v = R32();
-        std::vector<std::uint32_t> ids(nnz);
-        for (auto& v : ids) v = R32();
-        std::vector<double> wts(nnz), cnts(nEcL);
-        for (auto& v : wts)  v = RD();
-        for (auto& v : cnts) v = RD();
-        if (!in) { std::cerr << "EXITING: range file truncated\n"; return 1; }
+        if (nnz > UINT32_MAX) in.fail("invalid range entry count");
+        const auto off = in.getVector<std::uint32_t>(nEcL + 1);
+        const auto ids = in.getVector<std::uint32_t>(nnz);
+        const auto wts = in.getVector<double>(nnz);
+        const auto cnts = in.getVector<double>(nEcL);
+        in.finish();
+        if (off.front() != 0 || off.back() != nnz || !std::is_sorted(off.begin(), off.end()))
+            in.fail("invalid EC offsets");
+        for (auto id : ids) if (id >= nTxL) in.fail("invalid local transcript ID");
+        for (auto id : l2g) if (id >= nTxG) in.fail("invalid global transcript ID");
         const double t_read = nowSec();
 
         ECTable e; e.n_transcripts = nTxL; e.ecs.resize(nEcL); e.n_ecs = nEcL;
@@ -322,14 +327,13 @@ int main(int argc, char** argv) {
         double t_write = 0.0;
         if (!range_out.empty()) {
             const double tw = nowSec();
-            std::ofstream o(range_out, std::ios::binary);
-            if (!o) { std::cerr << "EXITING: cannot write " << range_out << "\n"; return 1; }
-            const std::uint64_t n = nTxL;
-            o.write((const char*)&n, 8);
-            o.write((const char*)l2g.data(), (std::streamsize)(nTxL * 4));
-            o.write((const char*)r.counts.data(), (std::streamsize)(nTxL * 8));
-            o.write((const char*)st.eff_lengths.data(), (std::streamsize)(nTxL * 8));
-            o.close();
+            range_io::Writer o(range_out, range_io::resultMagic, in.setup);
+            o.put(nR);
+            o.put(idx);
+            o.put(nTxL);
+            o.putVector(l2g);
+            o.putVector(r.counts);
+            o.finish();
             t_write = nowSec() - tw;
         }
         std::printf("range %u/%u: %llu tx, %llu ECs | read %.3f s | vb %.3f s (%u iters) | write %.3f s | total %.3f s\n",
@@ -349,47 +353,58 @@ int main(int argc, char** argv) {
         if (!loadTxIndex(genome_dir, atx, aerr)) {
             std::cerr << "EXITING: " << aerr << "\n"; return 1;
         }
-        // Effective lengths come from the setup manifest, counts from the
-        // workers. No sidecars and no transcriptome are read here: the gather
-        // is a pure scatter-back, which is what keeps it cheap.
-        std::vector<double> aeff(atx.n, 0.0);
-        {
-            const std::string mpath = range_dir + "/manifest.tvbm";
-            std::ifstream m(mpath, std::ios::binary);
-            if (!m) { std::cerr << "EXITING: cannot read " << mpath << "\n"; return 1; }
-            std::uint32_t magic=0, ver=0; std::uint64_t n64=0;
-            m.read((char*)&magic,4); m.read((char*)&ver,4); m.read((char*)&n64,8);
-            if (magic != 0x4D425654u || n64 != atx.n) {
-                std::cerr << "EXITING: manifest does not match this index ("
-                          << n64 << " vs " << atx.n << ")\n"; return 1;
-            }
-            m.read((char*)aeff.data(), (std::streamsize)(atx.n * 8));
+        std::vector<std::string> agenes;
+        if (!loadGeneNames(genome_dir, agenes, aerr)) {
+            std::cerr << "EXITING: " << aerr << "\n"; return 1;
         }
-        std::vector<double> acnt(atx.n, 0.0);
+        // The manifest is authoritative. Zero-support transcripts need no
+        // owner, but every emitted range must return a result, even if empty.
+        range_io::Reader manifest(range_dir + "/manifest.tvbm", range_io::manifestMagic);
+        const auto nRanges = manifest.get<std::uint32_t>();
+        if (!nRanges || manifest.get<std::uint64_t>() != atx.n)
+            manifest.fail("invalid range count or transcript count for this index");
+        std::string dictionary(64, ' ');
+        manifest.bytes(&dictionary[0], dictionary.size());
+        if (dictionary != transcript_vb_sidecar::dictionaryDigest(
+                atx.names, atx.lengths.data(), atx.gene.data(), agenes))
+            manifest.fail("transcript dictionary differs from this index");
+        const auto aeff = manifest.getVector<double>(atx.n);
+        const auto files = globShardOutputs(shard_out);
+        if (files.size() != nRanges) {
+            manifest.fail("expected " + std::to_string(nRanges) + " worker .bin files in " +
+                          shard_out + ", found " + std::to_string(files.size()));
+        }
+        std::vector<std::vector<std::uint32_t>> expected(nRanges);
         std::vector<char> filled(atx.n, 0);
-        std::size_t nfiles = 0, ndup = 0;
-        for (const std::string& f : globShardOutputs(shard_out)) {
-            std::ifstream in(f, std::ios::binary);
-            if (!in) { std::cerr << "EXITING: cannot read " << f << "\n"; return 1; }
-            std::uint64_t n = 0;
-            in.read((char*)&n, 8);
-            std::vector<std::uint32_t> l2g(n);
-            std::vector<double> c(n), e(n);
-            in.read((char*)l2g.data(), (std::streamsize)(n*4));
-            in.read((char*)c.data(),   (std::streamsize)(n*8));
-            in.read((char*)e.data(),   (std::streamsize)(n*8));
-            if (!in) { std::cerr << "EXITING: truncated " << f << "\n"; return 1; }
-            for (std::uint64_t k = 0; k < n; ++k) {
-                const std::uint32_t g = l2g[k];
-                if (g >= atx.n) { std::cerr << "EXITING: bad global id in " << f << "\n"; return 1; }
-                if (filled[g]++) ++ndup;      // ranges partition components, so
-                acnt[g] = c[k];               // an overlap means the split is wrong
+        for (auto& ids : expected) {
+            const auto n = manifest.get<std::uint64_t>();
+            if (n > atx.n) manifest.fail("invalid range size");
+            ids = manifest.getVector<std::uint32_t>(n);
+            for (auto id : ids) {
+                if (id >= atx.n || filled[id]) manifest.fail("invalid or duplicate transcript ID");
+                filled[id] = 1;
             }
-            ++nfiles;
         }
-        if (ndup) {
-            std::cerr << "EXITING: " << ndup << " transcripts claimed by more than one shard\n";
-            return 1;
+        manifest.finish();
+
+        std::vector<double> acnt(atx.n, 0.0);
+        std::vector<char> seen(nRanges, 0);
+        for (const auto& file : files) {
+            range_io::Reader in(file, range_io::resultMagic);
+            if (in.setup != manifest.setup || in.get<std::uint32_t>() != nRanges)
+                in.fail("worker result belongs to a different setup");
+            const auto idx = in.get<std::uint32_t>();
+            if (idx >= nRanges || seen[idx]) in.fail("invalid or duplicate range " + std::to_string(idx));
+            seen[idx] = 1;
+            const auto n = in.get<std::uint64_t>();
+            if (n != expected[idx].size() || in.getVector<std::uint32_t>(n) != expected[idx])
+                in.fail("worker transcript IDs differ from range " + std::to_string(idx));
+            const auto counts = in.getVector<double>(n);
+            in.finish();
+            for (std::size_t k = 0; k < n; ++k) {
+                if (!std::isfinite(counts[k]) || counts[k] < 0) in.fail("invalid transcript count");
+                acnt[expected[idx][k]] = counts[k];
+            }
         }
         // Salmon TPM, identical to the in-process formula.
         double total_norm = 0.0;
@@ -413,10 +428,7 @@ int main(int argc, char** argv) {
             q.precision(3); q << acnt[i] << '\n';
         }
         q.close();
-        std::vector<std::string> agenes;
-        if (!loadGeneNames(genome_dir, agenes, aerr)) {
-            std::cerr << "EXITING: " << aerr << "\n"; return 1;
-        }
+        if (!q) { std::cerr << "EXITING: cannot write " << qpath << "\n"; return 1; }
         const std::string gpath = out_prefix + "quant.genes.sf";
         if (!writeGeneQuant(gpath, agenes, atx.gene, atx.lengths, aeff, atpm, acnt)) {
             std::cerr << "EXITING: cannot write " << gpath << "\n"; return 1;
@@ -425,7 +437,7 @@ int main(int argc, char** argv) {
         for (std::size_t i = 0; i < atx.n; ++i) covered += filled[i] ? 1 : 0;
         std::printf("assembled %zu shard outputs: %zu of %zu transcripts covered, "
                     "%zu zero-support (%.2f s)\n",
-                    nfiles, covered, atx.n, atx.n - covered, nowSec() - ta0);
+                    files.size(), covered, atx.n, atx.n - covered, nowSec() - ta0);
         return 0;
     }
 
@@ -440,6 +452,12 @@ int main(int argc, char** argv) {
     if (!loadTxIndex(genome_dir, tx, err)) {
         std::cerr << "EXITING: " << err << "\n"; return 1;
     }
+    std::vector<std::string> gene_names;
+    if (!loadGeneNames(genome_dir, gene_names, err)) {
+        std::cerr << "EXITING: " << err << "\n"; return 1;
+    }
+    const auto dictionary = transcript_vb_sidecar::dictionaryDigest(
+        tx.names, tx.lengths.data(), tx.gene.data(), gene_names);
     const double t_index = nowSec();
     std::printf("transcript index: %zu transcripts (%.2f s)\n", tx.n, t_index - t_start);
 
@@ -474,6 +492,10 @@ int main(int argc, char** argv) {
     if (ecs.n_transcripts != tx.n) {
         std::cerr << "EXITING: sidecar transcript count " << ecs.n_transcripts
                   << " != index " << tx.n << "\n"; return 1;
+    }
+    if (gathered.metadata.transcript_dictionary_sha256 != dictionary) {
+        std::cerr << "EXITING: sidecar transcript dictionary differs from this index\n";
+        return 1;
     }
     std::printf("gathered %zu sidecars: %zu pairs, %zu ECs (%.2f s)\n",
                 shards.size(), (std::size_t)gathered.metadata.pair_count,
@@ -606,6 +628,13 @@ int main(int argc, char** argv) {
         }
         std::printf("  setup burn-in (%u iters + GC length correction): %.2f s\n",
                     rp.effective_length_update_target_iter + 2, nowSec() - t_burn);
+        // Write the manifest checksum last, after every range closes successfully.
+        const auto setup = range_io::newSetupId();
+        range_io::Writer manifest(range_dir + "/manifest.tvbm", range_io::manifestMagic, setup);
+        manifest.put(static_cast<std::uint32_t>(W));
+        manifest.put(static_cast<std::uint64_t>(n_tx));
+        manifest.bytes(dictionary.data(), dictionary.size());
+        manifest.putVector(effS);
         std::size_t bytes_total = 0;
         for (int w = 0; w < W; ++w) {
             std::vector<std::uint32_t> loc;
@@ -615,24 +644,25 @@ int main(int argc, char** argv) {
             loc.erase(std::unique(loc.begin(), loc.end()), loc.end());
             std::unordered_map<std::uint32_t,std::uint32_t> rm;
             for (std::uint32_t i = 0; i < loc.size(); ++i) rm[loc[i]] = i;
-            char path[1024];
-            std::snprintf(path, sizeof path, "%s/range_%04d.tvbr", range_dir.c_str(), w);
-            std::ofstream o(path, std::ios::binary);
-            if (!o) { std::cerr << "EXITING: cannot write " << path << "\n"; return 1; }
-            auto W32=[&](std::uint32_t v){ o.write((const char*)&v,4); };
-            auto W64=[&](std::uint64_t v){ o.write((const char*)&v,8); };
-            auto WD =[&](double v){ o.write((const char*)&v,8); };
-            const std::uint32_t magic = 0x52425654u; // "TVBR"
-            W32(magic); W32(1); W32((std::uint32_t)W); W32((std::uint32_t)w);
+            manifest.put(static_cast<std::uint64_t>(loc.size()));
+            manifest.putVector(loc);
+            std::ostringstream path;
+            path << range_dir << "/range_" << std::setfill('0') << std::setw(4) << w << ".tvbr";
+            range_io::Writer o(path.str(), range_io::rangeMagic, setup);
+            auto W32=[&](std::uint32_t v){ o.put(v); };
+            auto W64=[&](std::uint64_t v){ o.put(v); };
+            auto WD =[&](double v){ o.put(v); };
+            W32(W); W32(w);
             W64(loc.size()); W64(rng[w].size()); W64(n_tx);
             WD(rp.vb_prior); WD(rp.tolerance);
             W32(rp.min_iters); W32(rp.max_iters);
-            for (std::uint32_t g : loc) W32(g);                     // local -> global
+            o.putVector(loc);  // local -> global
             for (std::uint32_t g : loc) WD(alpha0[g]);              // seeded alpha
             for (std::uint32_t g : loc) WD(effS[g]);                // GC-corrected eff lengths
             for (std::uint32_t g : loc) W32((std::uint32_t)tx.lengths[g]);
             std::uint64_t nnz = 0;
             for (std::size_t e : rng[w]) nnz += ecs.ecs[e].transcript_ids.size();
+            if (nnz > UINT32_MAX) o.fail("too many EC entries for 32-bit offsets");
             W64(nnz);
             std::uint32_t off = 0;
             for (std::size_t e : rng[w]) { W32(off); off += ecs.ecs[e].transcript_ids.size(); }
@@ -643,26 +673,11 @@ int main(int argc, char** argv) {
                     WD(ecs.ecs[e].weights.empty() ? 1.0/ecs.ecs[e].transcript_ids.size()
                                                   : ecs.ecs[e].weights[k]);
             for (std::size_t e : rng[w]) WD(ecs.ecs[e].count);
-            bytes_total += (std::size_t)o.tellp();
-            o.close();
+            bytes_total += o.finish();
         }
+        manifest.finish();
         std::printf("emitted %d range files to %s (%.1f MB total, %.2f s)\n",
                     W, range_dir.c_str(), bytes_total/1048576.0, nowSec()-t_r0);
-        // Effective lengths for every transcript, including the zero-support
-        // ones no shard owns. Workers never touch eff_lengths (they run without
-        // the GC callback), so this is the whole picture and the assembler
-        // needs nothing else to reconstruct quant.sf.
-        {
-            const std::string mpath = range_dir + "/manifest.tvbm";
-            std::ofstream m(mpath, std::ios::binary);
-            if (!m) { std::cerr << "EXITING: cannot write " << mpath << "\n"; return 1; }
-            const std::uint32_t magic = 0x4D425654u; // "TVBM"
-            const std::uint32_t ver = 1;
-            const std::uint64_t n64 = n_tx;
-            m.write((const char*)&magic,4); m.write((const char*)&ver,4);
-            m.write((const char*)&n64,8);
-            m.write((const char*)effS.data(), (std::streamsize)(n_tx * 8));
-        }
         std::size_t mn=load[0], mx=load[0];
         for (std::size_t l : load) { mn=std::min(mn,l); mx=std::max(mx,l); }
         std::printf("  balance: max/mean %.4f  min/mean %.4f\n",
@@ -735,10 +750,7 @@ int main(int argc, char** argv) {
     }
     q.close();
 
-    std::vector<std::string> gene_names;
-    if (!loadGeneNames(genome_dir, gene_names, err)) {
-        std::cerr << "EXITING: " << err << "\n"; return 1;
-    }
+    if (!q) { std::cerr << "EXITING: cannot write " << qpath << "\n"; return 1; }
     const std::string gpath = out_prefix + "quant.genes.sf";
     if (!writeGeneQuant(gpath, gene_names, tx.gene, tx.lengths, efflen, tpm, counts)) {
         std::cerr << "EXITING: cannot write " << gpath << "\n"; return 1;
@@ -747,4 +759,7 @@ int main(int argc, char** argv) {
     std::printf("wrote %s and %s (%.2f s)\ntotal %.2f s\n",
             qpath.c_str(), gpath.c_str(), t_end - t_vb, t_end - t_start);
     return 0;
+} catch (const std::exception& error) {
+    std::cerr << "EXITING: " << error.what() << "\n";
+    return 1;
 }

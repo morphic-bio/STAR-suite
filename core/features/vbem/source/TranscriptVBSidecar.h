@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,27 @@ struct Sidecar {
 };
 
 std::string sha256Hex(const std::string& value);
+
+// Shared by STAR and the standalone range setup and assembler. The length
+// tables have different signedness in STAR and the standalone reader.
+template <typename Length>
+std::string dictionaryDigest(const std::vector<std::string>& transcripts,
+                             const Length* lengths, const std::uint32_t* geneIds,
+                             const std::vector<std::string>& genes) {
+    std::ostringstream serialized;
+    serialized << "star-suite-transcript-dictionary-v1\n" << transcripts.size() << '\n' << genes.size() << '\n';
+    for (std::uint32_t i = 0; i < transcripts.size(); ++i) {
+        const std::string& transcript = transcripts[i];
+        const std::uint32_t gene_index = geneIds == nullptr ? UINT32_MAX : geneIds[i];
+        serialized << transcript.size() << ':' << transcript << '\t'
+                   << lengths[i] << '\t' << gene_index << '\n';
+    }
+    for (std::uint32_t i = 0; i < genes.size(); ++i) {
+        const std::string& gene = genes[i];
+        serialized << gene.size() << ':' << gene << '\n';
+    }
+    return sha256Hex(serialized.str());
+}
 
 bool writeAtomic(const std::string& path, const Sidecar& sidecar,
                  std::string& error);

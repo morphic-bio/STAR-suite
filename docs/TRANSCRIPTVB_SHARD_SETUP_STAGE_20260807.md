@@ -3,6 +3,27 @@
 Date: 2026-08-07
 Scope: `core/features/vbem/source/libem/`, `core/features/vbem/tools/transcriptvb_finalize/`
 
+## Range files and recovery
+
+Use the same build of `transcriptvb_finalize` for setup, workers and assembly.
+Version 2 records the ordered transcript dictionary digest, effective lengths
+and exact transcript IDs for each worker in `manifest.tvbm`. Every setup gets
+a new ID. The manifest, range inputs and worker outputs each include that ID
+and a SHA-256 checksum. These intermediate files use native byte order.
+
+Run one worker per `range_*.tvbr` file, including empty ranges. Give each
+worker its own `--range-out` path ending in `.bin` inside a directory dedicated
+to this setup. Assembly reads every `.bin` there and requires each expected
+ordinal exactly once. A transcript with no evidence can legitimately appear
+in no range and retain a zero count.
+
+For an interrupted worker, rerun it with its original range input and replace
+the incomplete result. If setup was repeated, regenerate all worker results
+from the new ranges. To migrate version 1 files, first run `--emit-ranges`
+with the original STAR sidecars. No new alignment is needed. The
+[scatter/gather smoke test](../tests/run_transcriptvb_scatter_gather_smoke.sh)
+checks both complete and incomplete sets.
+
 ## Problem
 
 The Lustre-friendly finalizer architecture splits the VB/EM into W independent

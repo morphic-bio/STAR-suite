@@ -121,3 +121,5 @@ PY
 
 [ -s "$work/gathered_quant.genes.sf" ] || { echo "FAIL: no gene output" >&2; exit 1; }
 echo "PASS: gene-level output produced"
+
+python3 "$here/transcriptvb/check_range_assembly.py" "$TRANSCRIPTVB_FINALIZE_BIN" "$work"

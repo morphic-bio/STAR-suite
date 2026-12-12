@@ -302,19 +302,7 @@ void writeTranscriptVBEqDump(const std::string& path, const ECTable& ecTable, co
 }
 
 std::string transcriptVBDictionaryDigest(const Transcriptome& tr) {
-    std::ostringstream serialized;
-    serialized << "star-suite-transcript-dictionary-v1\n" << tr.nTr << '\n' << tr.nGe << '\n';
-    for (uint32_t i = 0; i < tr.nTr; ++i) {
-        const std::string& transcript = tr.trID[i];
-        const uint32_t gene_index = tr.trGene == nullptr ? UINT32_MAX : tr.trGene[i];
-        serialized << transcript.size() << ':' << transcript << '\t'
-                   << tr.trLen[i] << '\t' << gene_index << '\n';
-    }
-    for (uint32_t i = 0; i < tr.nGe; ++i) {
-        const std::string& gene = tr.geID[i];
-        serialized << gene.size() << ':' << gene << '\n';
-    }
-    return transcript_vb_sidecar::sha256Hex(serialized.str());
+    return transcript_vb_sidecar::dictionaryDigest(tr.trID, tr.trLen, tr.trGene, tr.geID);
 }
 
 std::string transcriptVBFileFingerprint(const std::string& path) {

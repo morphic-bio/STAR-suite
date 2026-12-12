@@ -2240,9 +2240,10 @@ JSONs, `final_bridge_comparison.json`, `bucket_comparison.json` and
   `driver_snapshots/` holds read-only driver/helper copies for future approved
   runs. Completion is not an acceptance verdict.
 - `tests/run_transcriptvb_scatter_gather_smoke.sh` accepts `THREADS` (default
-  4; use 1 for order-sensitive cross-version controls) and `OUT_ROOT` (must
-  not exist). Explicit output roots are retained; default temporary outputs
-  are removed on exit.
+  4, use 1 for order-sensitive cross-version controls) and a fresh `OUT_ROOT`.
+  The `range_checks/` subdirectory contains the manifest, worker files,
+  invalid-input controls and reference quantifications. Only an explicit
+  output root retains these files after the test exits.
 
 - `/mnt/pikachu/star_suite_v1100_gates_20260928/fixes_20260928/`: permit stress,
   clean-build logs, historical policy-versioned replay, modern H0/H1X2 100K
