@@ -1,3 +1,4 @@
+#include "ErrorWarning.h"
 #include "ReadAlignChunk.h"
 #include "alignment_model.h"  // For Transcriptome
 #include "SlamQuant.h"
@@ -107,7 +108,7 @@ ReadAlignChunk::ReadAlignChunk(Parameters& Pin, Genome &genomeIn, Transcriptome 
                 std::string partPath = dumpPath + ".part." + std::to_string(iThread);
                 std::string err;
                 if (!slamQuant->enableDumpWriter(partPath, P.quant.slam.dumpMaxReads, P.slamDumpGlobalCount.get(), &err)) {
-                    P.inOut->logMain << "WARNING: failed to enable SLAM dump stream: " << err << "\n";
+                    exitWithError("Failed to open SLAM dump stream: " + err, cerr, P.inOut->logMain, EXIT_CODE_FILE_OPEN, P);
                 }
             } else {
                 slamQuant->enableDumpBuffer(P.quant.slam.dumpMaxReads);
@@ -268,9 +269,7 @@ ReadAlignChunk::ReadAlignChunk(Parameters& Pin, Genome &genomeIn, Transcriptome 
     };
 
     if ( P.quant.trSAM.bamYes ) {
-        chunkOutBAMquant = new BAMoutput (P.inOut->outQuantBAMfile,P);
-        // Transcriptome BAM goes to separate file, skip g_unsortedTagBuffer routing
-        chunkOutBAMquant->setSkipGlobalBuffer(true);
+        chunkOutBAMquant = new BAMoutput(P.inOut->outQuantBAMfile, P, /*transcriptome=*/true);
         RA->outBAMquant = chunkOutBAMquant;
     } else {
         chunkOutBAMquant=NULL;

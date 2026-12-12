@@ -41,7 +41,7 @@ public:
     void coordBins ();
     void coordFlush ();
     //unsorted output
-    BAMoutput (BGZF *bgzfBAMin, Parameters &Pin);
+    BAMoutput (BGZF *bgzfBAMin, Parameters &Pin, bool transcriptome = false);
     ~BAMoutput();
     
     void unsortedOneAlign (char *bamIn, uint bamSize, uint bamSize2, uint64_t iReadAll, uint8_t sampleByte, 
@@ -50,8 +50,6 @@ public:
     void unsortedFlush ();
     void coordUnmappedPrepareBySJout();
     
-    // Set flag to skip g_unsortedTagBuffer routing (used for transcriptome BAM output)
-    void setSkipGlobalBuffer(bool skip) { skipGlobalBuffer_ = skip; }
 
     uint32 nBins; //number of bins to split genome into
     uint* binTotalN; //total number of aligns in each bin
@@ -84,7 +82,7 @@ private:
     
     // Flag to skip g_unsortedTagBuffer routing (for transcriptome output)
     // When true, records are written directly even if g_unsortedTagBuffer is active
-    bool skipGlobalBuffer_;
+    bool transcriptome_ = false;
     
     // Ambiguous CB spillover file (optional)
     std::ofstream ambiguousCbSpilloverFile_;

@@ -774,6 +774,10 @@ bool CbqWriter::finish(std::string* error) {
         return false;
     }
     impl_->out.close();
+    if (!impl_->out) {
+        if (error) *error = "failed to close CBQ output: " + impl_->path;
+        return false;
+    }
     impl_->finished = true;
     return true;
 }

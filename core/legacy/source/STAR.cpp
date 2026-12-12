@@ -3249,6 +3249,10 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                         RAchunk[ichunk]->slamQuant->closeDumpWriter();
                         const SlamDumpPartWriter* writer = RAchunk[ichunk]->slamQuant->dumpWriter();
                         if (writer != nullptr) {
+                            if (!writer->ok()) {
+                                exitWithError("Failed to write SLAM dump part: " + writer->path(),
+                                              cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
+                            }
                             if (!writer->path().empty()) {
                                 partPaths.push_back(writer->path());
                             }
@@ -3270,7 +3274,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                             P.inOut->logMain << "SLAM dump written to: " << dumpPath << "\n";
                         }
                     } else {
-                        P.inOut->logMain << "WARNING: failed to write SLAM dump: " << dumpErr << "\n";
+                        exitWithError("Failed to write SLAM dump: " + dumpErr, cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     }
                 }
 
@@ -3288,7 +3292,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                     if (writeSlamWeightsFromDump(dumpPath, P.quant.slam.dumpWeights, vbPtr, &wErr)) {
                         P.inOut->logMain << "SLAM weights written to: " << P.quant.slam.dumpWeights << "\n";
                     } else {
-                        P.inOut->logMain << "WARNING: failed to write SLAM weights: " << wErr << "\n";
+                        exitWithError("Failed to write SLAM weights: " + wErr, cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     }
                 }
 
@@ -3316,7 +3320,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                     if (writeSlamDump(P.quant.slam.dumpBinary, meta, buffers, P.quant.slam.dumpMaxReads, &dumpErr)) {
                         P.inOut->logMain << "SLAM dump written to: " << P.quant.slam.dumpBinary << "\n";
                     } else {
-                        P.inOut->logMain << "WARNING: failed to write SLAM dump: " << dumpErr << "\n";
+                        exitWithError("Failed to write SLAM dump: " + dumpErr, cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     }
                 }
                 if (wantWeights) {
@@ -3348,7 +3352,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                                          overridePtr, &wErr)) {
                         P.inOut->logMain << "SLAM weights written to: " << P.quant.slam.dumpWeights << "\n";
                     } else {
-                        P.inOut->logMain << "WARNING: failed to write SLAM weights: " << wErr << "\n";
+                        exitWithError("Failed to write SLAM weights: " + wErr, cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     }
                 }
             }

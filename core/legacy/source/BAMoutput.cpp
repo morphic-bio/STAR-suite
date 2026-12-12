@@ -329,7 +329,7 @@ BAMoutput::BAMoutput (int iChunk, string tmpDir, Parameters &Pin) : P(Pin){//all
     // Note: ambiguousCbSpilloverFile_ will be opened in setKeyAggregator() when aggregator is set
 };
 
-BAMoutput::BAMoutput (BGZF *bgzfBAMin, Parameters &Pin) : P(Pin){//allocate BAM array with one bin, streamed directly into bgzf file
+BAMoutput::BAMoutput (BGZF *bgzfBAMin, Parameters &Pin, bool transcriptome) : P(Pin){//allocate BAM array with one bin, streamed directly into bgzf file
 
     bamArraySize=P.chunkOutBAMsizeBytes;
     bamArray = new char [bamArraySize];
@@ -354,12 +354,10 @@ BAMoutput::BAMoutput (BGZF *bgzfBAMin, Parameters &Pin) : P(Pin){//allocate BAM 
     sampleDet_ = nullptr;
     sampleDetReady_ = false;
     
-    // Default: don't skip global buffer (main unsorted BAM uses it)
-    // This will be set to true for transcriptome output via setSkipGlobalBuffer()
-    skipGlobalBuffer_ = false;
-    
-    // Initialize Y-chromosome split handles
-    if (P.emitNoYBAMyes) {
+    // Transcriptome records have their own reference and destination. Only
+    // the genomic writer may route records through the genomic splitters.
+    transcriptome_ = transcriptome;
+    if (!transcriptome_ && P.emitNoYBAMyes) {
         bgzfBAM_Y = P.inOut->outBAMfileY;
         bgzfBAM_noY = P.inOut->outBAMfileNoY;
         suppressPrimary_ = !P.keepBAMyes;  // suppress primary unless --keepBAM
@@ -462,8 +460,8 @@ void BAMoutput::unsortedOneAlign (char *bamIn, uint bamSize, uint bamSize2, uint
 
     // When buffered mode is active, route records through g_unsortedTagBuffer
     // Tags will be injected later after Solo counting completes
-    // Skip this for transcriptome output (skipGlobalBuffer_=true) which goes to a separate file
-    if (g_unsortedTagBuffer != nullptr && !skipGlobalBuffer_) {
+    // Skip this for transcriptome output (transcriptome_=true) which goes to a separate file
+    if (g_unsortedTagBuffer != nullptr && !transcriptome_) {
         uint32_t readId = static_cast<uint32_t>(iReadAll);
         g_unsortedTagBuffer->addRecord(bamIn, static_cast<uint32_t>(bamSize), readId, hasY);
         return;  // Don't write directly; will be output after Solo counting with tags
@@ -721,11 +719,12 @@ void BAMoutput::flushPendingToLedgerAndDisk() {
     
     // Note: SoloTagLedger append removed - ledger not used in inline flex path
     
-    {
+    bool routeOcmBam = false;
+    if (!transcriptome_) {
         std::lock_guard<std::mutex> directOcmLock(g_directOcmBamRouterMutex);
         ensureDirectOcmBamRouterInitialized(P);
+        routeOcmBam = g_directOcmBamRouter.enabled;
     }
-    const bool routeOcmBam = g_directOcmBamRouter.enabled;
 
     // Write BAM buffer to BGZF stream(s)
     if ((P.emitNoYBAMyes && bgzfBAM_Y != nullptr && bgzfBAM_noY != nullptr) || routeOcmBam) {
