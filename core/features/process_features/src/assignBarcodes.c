@@ -1533,20 +1533,9 @@ unsigned char* read_whiteList(char *whitelist_filename, khash_t(u32ptr) *hash, i
             memcpy(barcode_sequence, tokens[row], (size_t)barcode_length + 1);
         }
 
-        int j = 0;
-        int i = 0;
         const size_t offset = nBarcodes * barcode_code_length;
-        memset(whitelist + offset, 0, barcode_code_length);
-        while (j < barcode_length) {
-            unsigned char char_value =
-                seq2code[(unsigned char)barcode_sequence[j]] << 6 |
-                seq2code[(unsigned char)barcode_sequence[j + 1]] << 4 |
-                seq2code[(unsigned char)barcode_sequence[j + 2]] << 2 |
-                seq2code[(unsigned char)barcode_sequence[j + 3]];
-            whitelist[offset + i] = char_value;
-            i++;
-            j += 4;
-        }
+        /* Pad the final byte exactly as for read keys, even for partial bytes. */
+        string2code(barcode_sequence, barcode_length, whitelist + offset);
         uint32_t key = *(uint32_t*)(whitelist + offset);
         int ret;
         khint_t kh = kh_put(u32ptr, hash, key, &ret);

@@ -10,7 +10,8 @@ A, B, OBS = "CCGTAGCACATCGTAC", "ATGTAGCACATCGTAC", "ACGTAGCACATCGTAC"
 ANCHOR, RESCUE = "GGATCGAACTAGTTCCAGAC", "ACCTTACCGGTAGTCCGACT"
 
 
-def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filter_length=None):
+def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filter_length=None,
+          reverse_whitelist=False):
     first, second, observed = (s[:cb_length] for s in (A, B, OBS))
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -23,7 +24,11 @@ def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filte
         elif blocked:
             (output / "reads").write_text("blocked")
         wl, panel = root / "whitelist.txt", root / "features.csv"
-        wl.write_text(f"{first}\n{second}\n")
+        entries = [first, second]
+        if reverse_whitelist:
+            complement = str.maketrans("ACGT", "TGCA")
+            entries = [s.translate(complement)[::-1] for s in entries]
+        wl.write_text("\n".join(entries) + "\n")
         panel.write_text(f"name,sequence\nanchor,{ANCHOR}\nrescue,{RESCUE}\n")
         with gzip.open(reads / "test_R1_001.fastq.gz", "wt") as r1, \
              gzip.open(reads / "test_R2_001.fastq.gz", "wt") as r2:
@@ -40,6 +45,11 @@ def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filte
         args = ([wl, panel, reads, output, offset, str(length), str(cb_length)] if api else
                 ["-w", wl, "-f", panel, "-d", output, "-u", str(length),
                  "-m", "0", "-o", "0", "-B", offset, "-b", str(cb_length), reads])
+        if reverse_whitelist:
+            if api:
+                args.append("1")
+            else:
+                args.insert(-1, "--reverse_complement_whitelist")
         if filter_length is not None:
             selector = root / "external.txt"
             selector.write_text(first.ljust(filter_length, "A") + "\n")
@@ -66,7 +76,8 @@ def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filte
         labels = [s.ljust(16, "A") for s in (first, second)]
         expected = sorted([(labels[0], "anchor", 1), (labels[1], "anchor", 1),
                            (labels[low], "rescue", 1)])
-        assert counts == expected, (binary, prefix, length, counts, proc.stdout)
+        assert counts == expected, (binary, prefix, length, cb_length, reverse_whitelist,
+                                    counts, proc.stdout)
         if filter_length is not None:
             filtered = (matrix.parent / "filtered/barcodes.txt").read_text().splitlines()
             assert filtered == ([labels[0]] if filter_length == 16 else []), (filtered, proc.stdout)
@@ -82,6 +93,7 @@ if __name__ == "__main__":
             check(path, i > 0, "TGCA", n, low=1)
         for cb in (13, 14, 15):
             check(path, i > 0, "AC", 10, cb_length=cb)
+            check(path, i > 0, "AC", 10, cb_length=cb, reverse_whitelist=True)
         if i == 0:
             for size in (13, 16):
                 check(path, False, "ACGT", 10, cb_length=13, filter_length=size)
