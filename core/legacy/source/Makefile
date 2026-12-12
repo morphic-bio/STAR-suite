@@ -408,8 +408,8 @@ cbq-reader-harness : CbqInputModule.o input/cbq_reader_harness.cpp
 .PHONY: cbq-ordered-encoder
 cbq-ordered-encoder : CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS)
 cbq-ordered-encoder : LDFLAGS := $(LDFLAGSextra) -lz -ldl
-cbq-ordered-encoder : input/cbq_ordered_encoder.cpp
-	$(CXX) -o cbq_ordered_encoder $(CXXFLAGS) input/cbq_ordered_encoder.cpp $(LDFLAGS)
+cbq-ordered-encoder : input/cbq_ordered_encoder.cpp CbqWriter.o
+	$(CXX) -o cbq_ordered_encoder $(CXXFLAGS) input/cbq_ordered_encoder.cpp CbqWriter.o $(LDFLAGS)
 
 # Standalone adapter parity harness. It compares the direct CBQ-to-STAR-buffer
 # adapter against STAR's current synthetic FASTQ/readLoad input state.
@@ -755,6 +755,8 @@ CbBucketStore.o: CbBucketStore.cpp CbBucketStore.h
 
 CbqStarAdapter.o: input/CbqStarAdapter.cpp input/CbqStarAdapter.h input/CbqInputModule.h input/InputContract.h
 	$(CXX) -c $(CPPFLAGS) $(CXXFLAGS) $(CXXFLAGS_common) $< -o $@
+
+SlamDump.o: $(SLAM_SRC_DIR)/SlamDump.cpp $(SLAM_SRC_DIR)/SlamDump.h $(SLAM_SRC_DIR)/SlamReadBuffer.h CheckedOutput.h
 
 CbqWriter.o: input/CbqWriter.cpp input/CbqWriter.h
 	$(CXX) -c $(CPPFLAGS) $(CXXFLAGS) $(CXXFLAGS_common) $< -o $@

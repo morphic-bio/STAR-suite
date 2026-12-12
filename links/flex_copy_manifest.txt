@@ -36,7 +36,6 @@ source/SampleDetector.h
 source/SoloBamParsing.cpp
 source/SoloBamParsing.h
 source/SoloFeature_collapseUMI_fromHash.cpp
-source/SoloFeature_flexfilter.cpp
 source/SoloFeature_materializeFromHash.cpp
 source/SoloFeature_metricsOutput.cpp
 source/SoloFeature_prepareReadInfoOnly.cpp
@@ -54,11 +53,6 @@ source/ZGZXTags.cpp
 source/ZGZXTags.h
 source/hash_shims_cpp_compat.h
 source/klib/khash.h
-source/libflex/CRLogProb.h
-source/libflex/EmptyDropsCRSampler.cpp
-source/libflex/EmptyDropsCRSampler.h
-source/libflex/EmptyDropsMultinomial.cpp
-source/libflex/EmptyDropsMultinomial.h
 source/libflex/FlexFilter.cpp
 source/libflex/FlexFilter.h
 source/libflex/FlexFilterAdapters.cpp
@@ -66,14 +60,6 @@ source/libflex/FlexFilterAdapters.h
 source/libflex/FlexFilterIO.cpp
 source/libflex/FlexFilterIO.h
 source/libflex/Makefile
-source/libflex/OccupancyGuard.cpp
-source/libflex/OccupancyGuard.h
-source/libflex/OrdMagStage.cpp
-source/libflex/OrdMagStage.h
-source/libflex/SampleMatrixData.h
-source/libflex/pcg_extras.hpp
-source/libflex/pcg_random.hpp
-source/libflex/pcg_uint128.hpp
 source/parametersDefault.xxd
 source/solo/CbBayesianResolver.cpp
 source/solo/CbBayesianResolver.h

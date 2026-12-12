@@ -323,6 +323,10 @@ int cf_process_mex_dir_ambient_fdr(const char *raw_mex_dir,
                                    const char *output_dir,
                                    const cf_ambient_fdr_config *config);
 
+/* Run GMM and ambient-FDR in order and publish their results together. */
+int cf_process_mex_dir_both(const char *raw, const char *filtered, const char *dir,
+                            const cf_gmm_config *gmm, const cf_ambient_fdr_config *ambient);
+
 /* ============================================================================
  * NB-EM Feature Calling (SCEPTRE-style)
  * ============================================================================ */

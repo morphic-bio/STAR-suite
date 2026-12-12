@@ -1,3 +1,13 @@
+star-suite (1.13.5-1) unstable; urgency=medium
+
+  * Fix short cell barcode lookup and UMI traversal when the queue grows.
+  * Validate feature totals and sample lists, preserve empty sample names
+    and correct NB-EM working storage for small inputs.
+  * Check gzip FASTQ and SLAM worker completion and restore prior outputs
+    on detected multi-file publication errors.
+
+ -- STAR-suite Maintainers <maintainers@biodepot.example>  Sat, 12 Dec 2026 11:38:18 +0000
+
 star-suite (1.13.4-1) unstable; urgency=medium
 
   * Correct feature barcode quality offsets, deferred UMI decoding and

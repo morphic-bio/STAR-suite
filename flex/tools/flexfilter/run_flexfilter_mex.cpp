@@ -15,6 +15,10 @@
  */
 
 #include "libflex/FlexFilter.h"
+#include "libflex/FlexFilterIO.h"
+#include "OutputBatch.h"
+#include <cerrno>
+#include <set>
 #include "libflex/FlexFilterAdapters.h"
 #include "MexWriter.h"
 #include <iostream>
@@ -23,7 +27,6 @@
 #include <string>
 #include <vector>
 #include <map>
-#include <unordered_set>
 #include <cstring>
 #include <cstdlib>
 #include <chrono>
@@ -103,10 +106,16 @@ Arguments parseArguments(int argc, char** argv) {
             exit(0);
         } else if (arg == "--mex-dir" && i + 1 < argc) {
             args.mexDir = argv[++i];
-        } else if (arg == "--allowed-tags" && i + 1 < argc) {
-            args.allowedTagsPath = argv[++i];
-        } else if (arg == "--sample-whitelist" && i + 1 < argc) {
-            args.sampleWhitelistPath = argv[++i];
+        } else if (arg == "--allowed-tags" || arg == "--sample-whitelist") {
+            if (i + 1 == argc || !argv[i + 1][0]) {
+                std::cerr << "ERROR: Missing path for " << arg << "\n";
+                return args;
+            }
+            if (!args.allowedTagsPath.empty() || !args.sampleWhitelistPath.empty()) {
+                std::cerr << "ERROR: Provide one --sample-whitelist or --allowed-tags file\n";
+                return args;
+            }
+            (arg == "--allowed-tags" ? args.allowedTagsPath : args.sampleWhitelistPath) = argv[++i];
         } else if (arg == "--cells-per-tag-json" && i + 1 < argc) {
             args.cellsPerTagJson = argv[++i];
         } else if (arg == "--output-prefix" && i + 1 < argc) {
@@ -193,83 +202,61 @@ Arguments parseArguments(int argc, char** argv) {
     return args;
 }
 
-// Helper: Load allowed tags from TSV
-std::vector<std::string> loadAllowedTags(const std::string& path) {
-    std::vector<std::string> tags;
-    
-    if (path.empty()) {
-        return tags;  // No filter
-    }
-    
-    std::ifstream file(path);
-    if (!file.is_open()) {
-        std::cerr << "WARNING: Could not open allowed tags file: " << path << "\n";
-        return tags;
-    }
-    
-    std::string line;
-    while (std::getline(file, line)) {
-        // Trim whitespace
-        line.erase(0, line.find_first_not_of(" \t\r\n"));
-        line.erase(line.find_last_not_of(" \t\r\n") + 1);
-        
-        if (!line.empty() && line.size() >= 8) {
-            // Extract first 8 characters as tag sequence
-            tags.push_back(line.substr(0, 8));
-        }
-    }
-    
-    file.close();
-    return tags;
-}
+// An omitted file requests automatic sample discovery. File and parse
+// errors must never be interpreted as permission to process all samples.
+static bool loadSamples(const Arguments& args, FlexFilter::FileInputs& inputs) {
+    const bool labeled = !args.sampleWhitelistPath.empty();
+    const auto& path = labeled ? args.sampleWhitelistPath : args.allowedTagsPath;
+    if (path.empty()) return true;
 
-// Helper: Load sample whitelist from TSV (sample_name<TAB>tag_sequence)
-bool loadSampleWhitelist(
-    const std::string& path,
-    std::vector<std::string>& sampleLabels,
-    std::vector<std::string>& sampleTags)
-{
-    if (path.empty()) return false;
-    
     std::ifstream file(path);
-    if (!file.is_open()) {
-        std::cerr << "ERROR: Could not open sample whitelist file: " << path << "\n";
+    if (!file) {
+        std::cerr << "ERROR: Could not open sample file: " << path << "\n";
         return false;
     }
-    
+    auto trim = [](std::string& value) {
+        value.erase(0, value.find_first_not_of(" \t\r\n"));
+        value.erase(value.find_last_not_of(" \t\r\n") + 1);
+    };
+    std::set<std::string> labels;
     std::string line;
+    size_t row = 0;
     while (std::getline(file, line)) {
-        // Trim whitespace
-        line.erase(0, line.find_first_not_of(" \t\r\n"));
-        line.erase(line.find_last_not_of(" \t\r\n") + 1);
-        
-        // Skip empty lines and comments
+        ++row;
+        trim(line);
         if (line.empty() || line[0] == '#') continue;
-        
-        // Parse tab-separated fields
-        size_t tabPos = line.find('\t');
-        if (tabPos == std::string::npos) {
-            std::cerr << "WARNING: Invalid line in sample whitelist (missing tab): " << line << "\n";
+        if (!labeled && line.size() >= 8) {
+            inputs.allowedTags.push_back(line.substr(0, 8));
             continue;
         }
-        
-        std::string label = line.substr(0, tabPos);
-        std::string tag = line.substr(tabPos + 1);
-        
-        // Trim fields
-        label.erase(0, label.find_first_not_of(" \t"));
-        label.erase(label.find_last_not_of(" \t") + 1);
-        tag.erase(0, tag.find_first_not_of(" \t"));
-        tag.erase(tag.find_last_not_of(" \t") + 1);
-        
-        if (!label.empty() && !tag.empty()) {
-            sampleLabels.push_back(label);
-            sampleTags.push_back(tag);
+        const auto tab = line.find('\t');
+        if (labeled && tab != std::string::npos) {
+            auto label = line.substr(0, tab);
+            auto tag = line.substr(tab + 1);
+            trim(label);
+            trim(tag);
+            if (!label.empty() && !tag.empty()) {
+                if (!labels.insert(label).second) {
+                    std::cerr << "ERROR: Duplicate sample output name: " << label << "\n";
+                    return false;
+                }
+                inputs.sampleLabels.push_back(label);
+                inputs.sampleTags.push_back(tag);
+                continue;
+            }
         }
+        std::cerr << "ERROR: Invalid sample file row " << row << " in " << path << "\n";
+        return false;
     }
-    
-    file.close();
-    return !sampleLabels.empty();
+    if (file.bad() || !file.eof()) {
+        std::cerr << "ERROR: Failed to read sample file: " << path << "\n";
+        return false;
+    }
+    if (inputs.sampleTags.empty() && inputs.allowedTags.empty()) {
+        std::cerr << "ERROR: No samples to process in " << path << "\n";
+        return false;
+    }
+    return true;
 }
 
 // Helper: Load per-tag cell counts from JSON
@@ -285,6 +272,64 @@ std::map<std::string, uint32_t> loadCellsPerTagJson(const std::string& path) {
     std::cerr << "WARNING: --cells-per-tag-json not yet implemented\n";
     
     return tagCounts;
+}
+
+static bool makeDirectory(const std::string& path) {
+    struct stat info;
+    if (stat(path.c_str(), &info) == 0) return S_ISDIR(info.st_mode);
+    if (errno != ENOENT) return false;
+    size_t slash = path.rfind('/');
+    if (slash != std::string::npos && slash && !makeDirectory(path.substr(0, slash))) return false;
+    return mkdir(path.c_str(), 0775) == 0;
+}
+
+static std::string filteredDir(const Arguments& args, const std::string& label) {
+    return args.outputPrefix + "/" + label + "/Gene/filtered";
+}
+
+// Reserve every output before the first sample is written. Distinct spellings
+// can identify the same directory or an existing hard link to an input.
+static bool checkOutputs(const Arguments& args, const FlexFilter::Outputs& outputs) {
+    using Identity = std::pair<dev_t, ino_t>;
+    std::set<Identity> files, directories;
+    struct stat st;
+    if (stat(args.mexDir.c_str(), &st)) return false;
+    directories.emplace(st.st_dev, st.st_ino);
+    std::string base;
+    if (!FlexFilterIO::resolveMexPrefix(args.mexDir, base)) return false;
+    for (const auto& file : {base + "barcodes.tsv", base + "features.tsv", base + "matrix.mtx",
+                             args.sampleWhitelistPath, args.allowedTagsPath}) {
+        if (file.empty()) continue;
+        if (stat(file.c_str(), &st)) return false;
+        files.emplace(st.st_dev, st.st_ino);
+    }
+    auto reserve = [&](const std::string& file, bool stale) {
+        if (lstat(file.c_str(), &st)) return errno == ENOENT;
+        if (stale || !S_ISREG(st.st_mode) || !files.emplace(st.st_dev, st.st_ino).second) {
+            std::cerr << "ERROR: " << (stale ? "Stale MEX for empty sample: " :
+                                      "Overlapping or invalid Flex output: ") << file << "\n";
+            return false;
+        }
+        return true;
+    };
+    if (!makeDirectory(args.outputPrefix) ||
+        !reserve(args.outputPrefix + "/flexfilter_summary.tsv", false)) return false;
+    for (const auto& tag : outputs.tagResults) {
+        const auto dir = filteredDir(args, tag.sampleLabel);
+        if (!makeDirectory(dir) || stat(dir.c_str(), &st) ||
+            !directories.emplace(st.st_dev, st.st_ino).second) {
+            std::cerr << "ERROR: Duplicate or invalid sample destination: " << dir << "\n";
+            return false;
+        }
+        for (const char* leaf : {"matrix.mtx", "features.tsv", "barcodes.tsv"}) {
+            if (!reserve(dir + "/" + leaf, tag.passingBarcodes.empty())) return false;
+        }
+        const auto diagnostics = dir + "/EmptyDrops";
+        if (!makeDirectory(diagnostics) || stat(diagnostics.c_str(), &st) ||
+            !directories.emplace(st.st_dev, st.st_ino).second ||
+            !reserve(diagnostics + "/emptydrops_results.tsv", false)) return false;
+    }
+    return true;
 }
 
 int main(int argc, char** argv) {
@@ -305,43 +350,11 @@ int main(int argc, char** argv) {
     std::cout << "  Output prefix: " << args.outputPrefix << "\n";
     std::cout << "  Total expected cells: " << args.totalExpected << "\n";
     
-    // Load sample whitelist or allowed tags (optional)
-    std::vector<std::string> sampleLabels;
-    std::vector<std::string> sampleTags;
-    std::vector<std::string> allowedTags;
-    
-    bool hasExplicitSamples = false;
-    if (!args.sampleWhitelistPath.empty()) {
-        hasExplicitSamples = loadSampleWhitelist(args.sampleWhitelistPath, sampleLabels, sampleTags);
-        if (hasExplicitSamples) {
-            std::cout << "  Loaded " << sampleLabels.size() << " samples from whitelist:\n";
-            for (size_t i = 0; i < sampleLabels.size(); i++) {
-                std::cout << "    " << sampleLabels[i] << ": " << sampleTags[i] << "\n";
-            }
-        }
-    } else {
-        allowedTags = loadAllowedTags(args.allowedTagsPath);
-        if (!args.allowedTagsPath.empty()) {
-            std::cout << "  Loaded " << allowedTags.size() << " allowed tags\n";
-        }
-    }
-    
-    // Load per-tag cell counts (optional)
-    std::map<std::string, uint32_t> tagExpectedCells = loadCellsPerTagJson(args.cellsPerTagJson);
-    
-    // Build FlexFilter inputs
     FlexFilter::FileInputs inputs;
     inputs.matrixDir = args.mexDir;
-    
-    // Use explicit sample whitelist if provided, otherwise use allowed tags
-    if (hasExplicitSamples) {
-        inputs.sampleLabels = sampleLabels;
-        inputs.sampleTags = sampleTags;
-    } else {
-        inputs.allowedTags = allowedTags;
-    }
-    inputs.tagExpectedCells = tagExpectedCells;
-    
+    if (!loadSamples(args, inputs)) return 1;
+    inputs.tagExpectedCells = loadCellsPerTagJson(args.cellsPerTagJson);
+
     // Run FlexFilter
     FlexFilter filter;
     FlexFilter::Outputs outputs;
@@ -361,40 +374,25 @@ int main(int argc, char** argv) {
         return result;
     }
     
-    std::cout << "FlexFilter completed successfully\n";
     std::cout << "  Processed " << outputs.tagResults.size() << " tags\n";
     
     const auto& barcodes = matrixData.barcodes;
     const auto& features = matrixData.features;
 
-    // Write outputs using our own MEX writer
-    std::cout << "Writing per-sample MEX outputs...\n";
-    
-    // Create output directories and write MEX for each tag
+    if (!checkOutputs(args, outputs)) {
+        std::cerr << "ERROR: Cannot prepare Flex outputs under " << args.outputPrefix << "\n";
+        return 1;
+    }
+    const auto summaryPath = args.outputPrefix + "/flexfilter_summary.tsv";
+    star::OutputBatch batch;
+    const char *summaryStage = batch.stage(args.outputPrefix.c_str());
+    if (!summaryStage) return 1;
+    std::map<std::string, uint64_t> sampleTotals;
+    std::map<std::string, uint32_t> barcodeToIdx;
+    for (uint32_t i = 0; i < barcodes.size(); ++i) barcodeToIdx[barcodes[i]] = i;
     for (const auto& tagResult : outputs.tagResults) {
-        // Create sample directory
-        std::string sampleDir = args.outputPrefix + "/" + tagResult.sampleLabel + "/Gene/filtered";
-        
-        // Create directory structure (mkdir -p equivalent)
-        std::string mkdirCmd = "mkdir -p \"" + sampleDir + "\"";
-        if (system(mkdirCmd.c_str()) != 0) {
-            std::cerr << "ERROR: Failed to create directory: " << sampleDir << "\n";
-            return 1;
-        }
-        
-        // Filter matrix to passing barcodes
-        // Build set of passing barcode indices (0-based)
-        std::unordered_set<std::string> passingBarcodeSet(
-            tagResult.passingBarcodes.begin(),
-            tagResult.passingBarcodes.end()
-        );
-        
-        // Map barcode strings to indices in original matrix
-        std::map<std::string, uint32_t> barcodeToIdx;
-        for (uint32_t i = 0; i < barcodes.size(); i++) {
-            barcodeToIdx[barcodes[i]] = i;
-        }
-        
+        const auto sampleDir = filteredDir(args, tagResult.sampleLabel);
+        auto& total = sampleTotals[tagResult.sampleLabel];
         // Build filtered barcode list and index mapping
         std::vector<std::string> filteredBarcodes;
         std::map<uint32_t, uint32_t> oldToNewIdx;  // old idx -> new idx
@@ -429,6 +427,7 @@ int main(int argc, char** argv) {
                 
                 if (count > 0 && geneIdx < matrixData.nGenes) {
                     filteredTriplets.push_back({newCellIdx, geneIdx, count});
+                    total += count;
                 }
             }
         }
@@ -440,14 +439,6 @@ int main(int argc, char** argv) {
             featureList.emplace_back(geneId, geneId, "Gene Expression");
         }
         
-        // Write MEX files directly into the filtered directory using dir-mode prefix
-        std::string outputPrefix = sampleDir;
-        if (outputPrefix.back() != '/') {
-            outputPrefix.push_back('/');
-        }
-        
-        std::cout << "    Writing MEX to: " << outputPrefix << "\n";
-
         if (filteredBarcodes.empty()) {
             std::cout << "    Skipping " << tagResult.sampleLabel << " (no passing barcodes)\n";
             continue;
@@ -455,8 +446,11 @@ int main(int argc, char** argv) {
         
         // Per-sample MEX: strip sample tag from barcodes (16bp output) unless --keep-cb-tag
         int cb_len = args.keepCBTag ? -1 : 16;
+        const char *stage = batch.stage(sampleDir.c_str());
+        if (!stage) return 1;
+        std::cout << "    Writing MEX to: " << sampleDir << "/\n";
         int writeResult = MexWriter::writeMex(
-            outputPrefix,
+            std::string(stage) + "/",
             filteredBarcodes,
             featureList,
             filteredTriplets,
@@ -475,35 +469,12 @@ int main(int argc, char** argv) {
                   << filteredTriplets.size() << " entries\n";
     }
     
-    std::cout << "Done! Outputs written to: " << args.outputPrefix << "\n";
-    
-    // Summary: cells after EmptyDrops pipeline stages
-    auto sumUMIFromMatrix = [](const std::string& matrixPath) -> uint64_t {
-        std::ifstream mtx(matrixPath);
-        if (!mtx.is_open()) {
-            return 0;
-        }
-        std::string line;
-        // Skip comments
-        while (std::getline(mtx, line)) {
-            if (!line.empty() && line[0] != '%') {
-                break; // dimension line read into 'line'
-            }
-        }
-        // Sum counts
-        uint64_t total = 0;
-        uint32_t r, c, v;
-        while (mtx >> r >> c >> v) {
-            total += v;
-        }
-        return total;
-    };
-
-    std::string summaryPath = args.outputPrefix + "/flexfilter_summary.tsv";
-    std::ofstream summaryFile(summaryPath);
-    if (summaryFile.is_open()) {
-        summaryFile << "Sample\tExpected\tRetain\tSimple\tTail_Tested\tSimple_Pass\tTail_Pass\tOcc_Removed\tFinal\tTotal_UMIs\n";
+    std::ofstream summaryFile(std::string(summaryStage) + "/flexfilter_summary.tsv");
+    if (!summaryFile) {
+        std::cerr << "ERROR: Cannot write " << summaryPath << "\n";
+        return 1;
     }
+    summaryFile << "Sample\tExpected\tRetain\tSimple\tTail_Tested\tSimple_Pass\tTail_Pass\tOcc_Removed\tFinal\tTotal_UMIs\n";
 
     std::cout << "\nSummary (saved to " << summaryPath << "):\n";
     printf("%-12s %8s %8s %8s %10s %10s %10s %10s %8s %14s\n",
@@ -523,30 +494,32 @@ int main(int argc, char** argv) {
     for (const auto& tagResult : outputs.tagResults) {
         // Write EmptyDrops per-candidate diagnostics
         {
-            std::string sampleDir = args.outputPrefix + "/" + tagResult.sampleLabel + "/Gene/filtered";
-            std::string edDir = sampleDir + "/EmptyDrops";
-            mkdir(edDir.c_str(), 0775);
-            std::string edPath = edDir + "/emptydrops_results.tsv";
-            std::ofstream edFile(edPath);
-            if (edFile.is_open()) {
-                edFile << "barcode\traw_p\tadj_p\tpasses_rawp\tpasses_fdr\n";
-                for (const auto& res : tagResult.emptydropsResults) {
-                    uint32_t idx = res.cellIndex;
-                    // Use retainBarcodes (retain window) for cellIndex mapping, not tagBarcodes (all)
-                    if (idx < tagResult.retainBarcodes.size()) {
-                        std::string bc = tagResult.retainBarcodes[idx];
-                        edFile << bc << '\t'
-                               << res.pValue << '\t'
-                               << res.pAdjusted << '\t'
-                               << (res.passesRawP ? 1 : 0) << '\t'
-                               << (res.passesFDR ? 1 : 0) << '\n';
-                    }
+            const auto edDir = filteredDir(args, tagResult.sampleLabel) + "/EmptyDrops";
+            const char *stage = batch.stage(edDir.c_str());
+            if (!stage) return 1;
+            const auto edPath = edDir + "/emptydrops_results.tsv";
+            std::ofstream edFile(std::string(stage) + "/emptydrops_results.tsv");
+            edFile << "barcode\traw_p\tadj_p\tpasses_rawp\tpasses_fdr\n";
+            for (const auto& res : tagResult.emptydropsResults) {
+                uint32_t idx = res.cellIndex;
+                // Use retainBarcodes (retain window) for cellIndex mapping, not tagBarcodes (all)
+                if (idx < tagResult.retainBarcodes.size()) {
+                    std::string bc = tagResult.retainBarcodes[idx];
+                    edFile << bc << '\t'
+                           << res.pValue << '\t'
+                           << res.pAdjusted << '\t'
+                           << (res.passesRawP ? 1 : 0) << '\t'
+                           << (res.passesFDR ? 1 : 0) << '\n';
                 }
+            }
+            edFile.close();
+            if (!edFile) {
+                std::cerr << "ERROR: Failed to write " << edPath << "\n";
+                return 1;
             }
         }
 
-        std::string mtxPath = args.outputPrefix + "/" + tagResult.sampleLabel + "/Gene/filtered/matrix.mtx";
-        uint64_t totalUMI = sumUMIFromMatrix(mtxPath);
+        const uint64_t totalUMI = sampleTotals.at(tagResult.sampleLabel);
         uint32_t finalCells = static_cast<uint32_t>(tagResult.passingBarcodes.size());
 
         printf("%-12s %8u %8u %8u %10u %10u %10u %10u %8u %14lu\n",
@@ -561,18 +534,16 @@ int main(int argc, char** argv) {
                finalCells,
                totalUMI);
 
-        if (summaryFile.is_open()) {
-            summaryFile << tagResult.sampleLabel << '\t'
-                        << tagResult.expectedCells << '\t'
-                        << tagResult.nRetainWindow << '\t'
-                        << tagResult.nSimpleCells << '\t'
-                        << tagResult.nTailTested << '\t'
-                        << tagResult.nSimplePassers << '\t'
-                        << tagResult.nTailPassers << '\t'
-                        << tagResult.occupancyRemoved << '\t'
-                        << finalCells << '\t'
-                        << totalUMI << '\n';
-        }
+        summaryFile << tagResult.sampleLabel << '\t'
+                    << tagResult.expectedCells << '\t'
+                    << tagResult.nRetainWindow << '\t'
+                    << tagResult.nSimpleCells << '\t'
+                    << tagResult.nTailTested << '\t'
+                    << tagResult.nSimplePassers << '\t'
+                    << tagResult.nTailPassers << '\t'
+                    << tagResult.occupancyRemoved << '\t'
+                    << finalCells << '\t'
+                    << totalUMI << '\n';
 
         totalExpected += tagResult.expectedCells;
         totalRetain += tagResult.nRetainWindow;
@@ -598,19 +569,22 @@ int main(int argc, char** argv) {
            totalFinal,
            totalUMIs);
 
-    if (summaryFile.is_open()) {
-        summaryFile << "TOTAL\t"
-                    << totalExpected << '\t'
-                    << totalRetain << '\t'
-                    << totalSimple << '\t'
-                    << totalTailTested << '\t'
-                    << totalSimplePass << '\t'
-                    << totalTailPass << '\t'
-                    << totalOccRemoved << '\t'
-                    << totalFinal << '\t'
-                    << totalUMIs << '\n';
-        summaryFile.close();
+    summaryFile << "TOTAL\t"
+                << totalExpected << '\t'
+                << totalRetain << '\t'
+                << totalSimple << '\t'
+                << totalTailTested << '\t'
+                << totalSimplePass << '\t'
+                << totalTailPass << '\t'
+                << totalOccRemoved << '\t'
+                << totalFinal << '\t'
+                << totalUMIs << '\n';
+    summaryFile.close();
+    if (!summaryFile || !batch.publish()) {
+        std::cerr << "ERROR: Failed to write " << summaryPath << "\n";
+        return 1;
     }
+    std::cout << "Done! Outputs written to: " << args.outputPrefix << "\n";
     
     return 0;
 }

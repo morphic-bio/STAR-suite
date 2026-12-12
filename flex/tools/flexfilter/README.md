@@ -118,19 +118,42 @@ Output directory prefix for per-sample MEX outputs.
         matrix.mtx
         barcodes.tsv
         features.tsv
-        OrdMag/
-          filter_summary.json
-          ordmag_result.tsv
         EmptyDrops/
-          emptydrops_result.tsv
+          emptydrops_results.tsv
   SampleB/
     ...
-  filter_summary.json  (aggregate)
+  flexfilter_summary.tsv  (aggregate)
 ```
 
 ---
 
 ## Optional Inputs
+
+### Choosing samples
+
+Omit both sample options to discover all tags present in this composite
+matrix. To restrict processing, supply one of the two files below. A missing,
+unreadable, blank or comments-only file is an error. Lines starting with
+`#` are comments.
+
+### --sample-whitelist
+
+Supply one sample name and eight-base tag per line, separated by a tab.
+Each name identifies a distinct output directory. Reusing an output name
+is an error in this standalone per-tag tool. For grouped samples, use STAR's
+tag-aware Flex caller.
+
+A named sample with no matching cells or no passing cells retains its own
+row with zero final cells and zero UMIs in `flexfilter_summary.tsv`. No MEX
+is emitted for that sample. If a previous matrix remains there, the run stops
+and preserves it. Use a fresh output prefix.
+
+The standalone command stages all sample matrices, EmptyDrops tables and the
+summary before replacing any of them. A reported write or installation error
+triggers rollback across these outputs. Existing files must be writable regular
+files on a filesystem that supports hard links. Wait for a successful exit
+before reading the results. This protection does not cover concurrent writers
+or abrupt termination during file replacement.
 
 ### --allowed-tags
 
@@ -208,7 +231,7 @@ Path to JSON file specifying expected cells per tag (overrides auto-allocation).
 
 ### Per-Sample MEX Directories
 
-For each tag/sample, the tool creates:
+For each sample with passing cells, the tool creates the following files.
 
 ```
 <output-prefix>/<sample_label>/Gene/filtered/
@@ -217,25 +240,17 @@ For each tag/sample, the tool creates:
   features.tsv        # Gene IDs/names (same as input)
 ```
 
-### OrdMag Outputs
-
-```
-<output-prefix>/<sample_label>/Gene/filtered/OrdMag/
-  filter_summary.json # OrdMag filtering summary
-  ordmag_result.tsv   # Per-barcode OrdMag scores
-```
-
 ### EmptyDrops Outputs
 
 ```
 <output-prefix>/<sample_label>/Gene/filtered/EmptyDrops/
-  emptydrops_result.tsv # Per-barcode EmptyDrops results
+  emptydrops_results.tsv # Per-barcode EmptyDrops results
 ```
 
 ### Aggregate Summary
 
 ```
-<output-prefix>/filter_summary.json
+<output-prefix>/flexfilter_summary.tsv
 ```
 
 Contains aggregate statistics across all tags/samples.
@@ -250,7 +265,8 @@ Contains aggregate statistics across all tags/samples.
 ls -R <output-prefix>/
 ```
 
-Expected: Per-sample directories with MEX files; directory names match whitelist labels (or auto-derived labels if no whitelist is supplied).
+Directory names match the supplied sample labels or the automatically derived labels.
+Only samples with passing cells have a MEX directory containing counts.
 
 ### Verify Barcode Counts
 
@@ -263,7 +279,7 @@ Should match the number of passing cells for that sample.
 ### Compare to Expected
 
 ```bash
-cat <output-prefix>/filter_summary.json
+cat <output-prefix>/flexfilter_summary.tsv
 ```
 
 Check total passing cells vs `--total-expected`
@@ -319,9 +335,10 @@ Check that `--mex-dir` points to a directory containing `matrix.mtx`, `barcodes.
 
 Check barcode format in `barcodes.tsv` - should be 24 characters (CB16 + TAG8).
 
-### Warning: "No allowed tags filter"
+### No samples to process
 
-If `--allowed-tags` not specified, all tags in the composite MEX will be processed.
+Check that the supplied list contains usable rows. For `--allowed-tags`,
+at least one tag must occur in the composite matrix.
 
 ### Low cell counts
 

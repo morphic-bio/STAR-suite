@@ -208,14 +208,7 @@ void finalizeSplitReadLayout(LibraryEntry& entry) {
 }
 
 string LibraryEntry::normalizedFeatureType() const {
-    string normalized;
-    normalized.reserve(feature_types.size());
-    for (unsigned char c : feature_types) {
-        if (std::isalnum(c)) {
-            normalized.push_back(static_cast<char>(std::tolower(c)));
-        }
-    }
-    return normalized;
+    return PfMultiFeatureSpecs::normalizedFeatureRole(feature_types);
 }
 
 vector<LibraryEntry> Config::getGexLibraries() const {
@@ -231,16 +224,7 @@ vector<LibraryEntry> Config::getGexLibraries() const {
 
 vector<LibraryEntry> Config::getFeatureLibraries(const string& featureType) const {
     vector<LibraryEntry> result;
-    // Normalize the target the same way as normalizedFeatureType():
-    // strip all non-alphanumeric, lowercase.
-    string targetNorm;
-    targetNorm.reserve(featureType.size());
-    for (unsigned char c : featureType) {
-        if (std::isalnum(c)) {
-            targetNorm.push_back(static_cast<char>(std::tolower(c)));
-        }
-    }
-
+    const string targetNorm = PfMultiFeatureSpecs::normalizedFeatureRole(featureType);
     for (const auto& lib : libraries) {
         if (lib.normalizedFeatureType() == targetNorm) {
             result.push_back(lib);
@@ -265,309 +249,30 @@ Config parseConfig(const string& configPath) {
     vector<string> librariesHeader;
     vector<string> samplesHeader;
     
-    string line;
-    while (getline(file, line)) {
-        // Remove comments and whitespace
-        size_t commentPos = line.find_first_of("#;");
-        if (commentPos != string::npos) {
-            line = line.substr(0, commentPos);
-        }
-        
-        // Trim whitespace safely
-        size_t first = line.find_first_not_of(" \t\r\n");
-        if (first == string::npos) {
-            continue;
-        }
-        size_t last = line.find_last_not_of(" \t\r\n");
-        line = line.substr(first, last - first + 1);
-        
-        if (line.empty()) {
-            continue;
-        }
-        
-        // Check for section header
-        if (line.front() == '[' && line.back() == ']') {
-            // Process previous section
-            if (currentSection == "libraries" && inLibraries) {
-                // Parse CSV
-                if (librariesHeader.empty()) {
-                    ostringstream err;
-                    err << "libraries section has no header";
-                    throw runtime_error(err.str());
-                }
-                
-                for (const auto& row : currentLines) {
-                    if (row.empty()) continue;
-                    istringstream ss(row);
-                    vector<string> fields;
-                    string field;
-                    bool inQuotes = false;
-                    
-                    // Simple CSV parsing (handles quoted fields)
-                    for (char c : row) {
-                        if (c == '"') {
-                            inQuotes = !inQuotes;
-                        } else if (c == ',' && !inQuotes) {
-                            fields.push_back(field);
-                            field.clear();
-                        } else {
-                            field += c;
-                        }
-                    }
-                    if (!field.empty() || row.back() == ',') {
-                        fields.push_back(field);
-                    }
-                    
-                    // Pad missing trailing fields with empty strings
-                    while (fields.size() < librariesHeader.size()) {
-                        fields.push_back(string());
-                    }
-                    
-                    LibraryEntry entry;
-                    entry.gem_well = "1"; // Default to "1" if not specified
-                    for (size_t i = 0; i < librariesHeader.size() && i < fields.size(); ++i) {
-                        string header = librariesHeader[i];
-                        std::transform(header.begin(), header.end(), header.begin(), ::tolower);
-                        string value = fields[i];
-                        // Remove quotes if present
-                        if (!value.empty() && value.front() == '"' && value.back() == '"') {
-                            value = value.substr(1, value.length() - 2);
-                        }
-                        trimInPlace(value);
-                        
-                        if (header == "fastqs") {
-                            entry.fastqs = value;
-                        } else if (header == "feature_types" || header == "feature_type") {
-                            entry.feature_types = value;
-                        } else if (header == "sample") {
-                            entry.sample = value;
-                        } else if (header == "library_type" || header == "librarytype") {
-                            entry.library_type = value;
-                        } else if (header == "gem_well") {
-                            entry.gem_well = value.empty() ? "1" : value;
-                        } else if (header == "star_chemistry" || header == "starchemistry") {
-                            if (!value.empty()) {
-                                string lower = value;
-                                std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-                                if (lower != "tru" && lower != "nxt" && lower != "auto") {
-                                    throw runtime_error("Invalid star_chemistry value '" + value
-                                        + "'; must be TRU, NXT, auto, or empty");
-                                }
-                                entry.starChemistry = lower;
-                            }
-                        } else if (header == "star_whitelist" || header == "starwhitelist") {
-                            entry.starWhitelist = value;
-                        } else if (header == "star_feature_ref" || header == "starfeatureref") {
-                            entry.starFeatureRef = value;
-                        } else if (header == "star_library_id" || header == "starlibraryid") {
-                            entry.starLibraryId = value;
-                        } else if (header == "star_input_format" || header == "starinputformat") {
-                            if (!value.empty()) {
-                                string lower = value;
-                                std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
-                                if (lower != "fastq" && lower != "table") {
-                                    throw runtime_error("Invalid star_input_format value '" + value
-                                        + "'; must be fastq, table, or empty (defaults to fastq)");
-                                }
-                                entry.starInputFormat = lower;
-                            }
-                        } else if (header == "star_max_hamming" || header == "starmaxhamming") {
-                            if (!value.empty()) {
-                                entry.starMaxHamming = std::atoi(value.c_str());
-                            }
-                        } else if (header == "star_hash_demux" || header == "starhashdemux") {
-                            entry.starHashDemux = value;
-                        } else if (header == "star_hash_feature_selector" || header == "starhashfeatureselector") {
-                            entry.starHashFeatureSelector = value;
-                        } else if (header == "star_hash_demux_method" || header == "starhashdemuxmethod") {
-                            entry.starHashDemuxMethod = value;
-                        } else if (header == "star_hash_min_total" || header == "starhashmintotal") {
-                            if (!value.empty()) entry.starHashMinTotal = std::atoi(value.c_str());
-                        } else if (header == "star_hash_min_top" || header == "starhashmintop") {
-                            if (!value.empty()) entry.starHashMinTop = std::atoi(value.c_str());
-                        } else if (header == "star_hash_sample_table") {
-                            entry.starHashSampleTable = value;
-                        } else if (header == "star_hash_min_pair_ratio") {
-                            if (!value.empty()) {
-                                size_t consumed = 0;
-                                entry.starHashMinPairRatio = std::stod(value, &consumed);
-                                if (consumed != value.size() || !std::isfinite(entry.starHashMinPairRatio) || entry.starHashMinPairRatio < 1.0)
-                                    throw runtime_error("star_hash_min_pair_ratio must be finite and >= 1");
-                            }
-                        } else if (header == "star_hash_min_ratio" || header == "starhashminratio") {
-                            if (!value.empty()) entry.starHashMinRatio = std::atof(value.c_str());
-                        } else if (header == "star_feature_caller" || header == "starfeaturecaller") {
-                            entry.starFeatureCaller = value;
-                            std::transform(entry.starFeatureCaller.begin(), entry.starFeatureCaller.end(),
-                                           entry.starFeatureCaller.begin(), ::tolower);
-                        } else if (header == "star_feature_call_fdr") {
-                            if (!value.empty()) {
-                                size_t consumed = 0;
-                                entry.starFeatureCallFdr = std::stod(value, &consumed);
-                                if (consumed != value.size() || !std::isfinite(entry.starFeatureCallFdr) || entry.starFeatureCallFdr <= 0.0 || entry.starFeatureCallFdr > 1.0)
-                                    throw runtime_error("star_feature_call_fdr must be in (0, 1]");
-                            }
-                        } else if (header == "star_feature_call_min_umi" || header == "starfeaturecallminumi") {
-                            if (!value.empty()) {
-                                size_t consumed = 0;
-                                entry.starFeatureCallMinUmi = std::stoi(value, &consumed);
-                                if (consumed != value.size()) {
-                                    throw runtime_error("Invalid star_feature_call_min_umi: " + value);
-                                }
-                                if (entry.starFeatureCallMinUmi < 1) {
-                                    throw runtime_error("star_feature_call_min_umi must be >= 1");
-                                }
-                            }
-                        } else if (header == "star_feature_call_min_ratio" || header == "starfeaturecallminratio") {
-                            if (!value.empty()) {
-                                size_t consumed = 0;
-                                entry.starFeatureCallMinRatio = std::stod(value, &consumed);
-                                if (consumed != value.size()) {
-                                    throw runtime_error("Invalid star_feature_call_min_ratio: " + value);
-                                }
-                                if (!std::isfinite(entry.starFeatureCallMinRatio) ||
-                                    entry.starFeatureCallMinRatio < 1.0) {
-                                    throw runtime_error("star_feature_call_min_ratio must be >= 1");
-                                }
-                            }
-                        } else {
-                            applySplitReadHeader(entry, header, value);
-                        }
-                    }
-                    if (!entry.fastqs.empty()) {
-                        config.libraries.push_back(entry);
-                    }
-                }
-            } else if (currentSection == "feature") {
-                // Parse key=value pairs
-                for (const auto& kvLine : currentLines) {
-                    size_t commaPos = kvLine.find(',');
-                    if (commaPos == string::npos) continue;
-                    string key = kvLine.substr(0, commaPos);
-                    string value = kvLine.substr(commaPos + 1);
-                    // Trim
-                    trimInPlace(key);
-                    trimInPlace(value);
-                    
-                    string keyLower = key;
-                    std::transform(keyLower.begin(), keyLower.end(), keyLower.begin(), ::tolower);
-                    if (keyLower == "ref" || keyLower == "reference") {
-                        config.featureRef = value;
-                    }
-                }
-            } else if (currentSection == "reference") {
-                // Parse key=value pairs
-                for (const auto& kvLine : currentLines) {
-                    size_t commaPos = kvLine.find(',');
-                    if (commaPos == string::npos) continue;
-                    string key = kvLine.substr(0, commaPos);
-                    string value = kvLine.substr(commaPos + 1);
-                    // Trim
-                    trimInPlace(key);
-                    trimInPlace(value);
-                    
-                    string keyLower = key;
-                    std::transform(keyLower.begin(), keyLower.end(), keyLower.begin(), ::tolower);
-                    if (keyLower == "path" || keyLower == "genome") {
-                        config.referencePath = value;
-                    }
-                }
-            } else if (currentSection == "samples" && inSamples) {
-                parseSamplesRows(samplesHeader, currentLines, config.samples);
+    const auto finishSection = [&](bool atEnd) {
+        if (currentSection == "libraries" && inLibraries) {
+            // Parse CSV
+            if (librariesHeader.empty()) {
+                // Preserve the historical treatment of an empty final section.
+                if (atEnd) return;
+                throw runtime_error("libraries section has no header");
             }
-            
-            // Start new section
-            currentSection = line.substr(1, line.length() - 2);
-            std::transform(currentSection.begin(), currentSection.end(), currentSection.begin(), ::tolower);
-            currentLines.clear();
-            inLibraries = false;
-            inSamples = false;
-            samplesHeader.clear();
-            
-            if (currentSection == "libraries") {
-                inLibraries = true;
-                // Read header
-                if (!getline(file, line)) {
-                    break;
-                }
-                // Remove comments
-                size_t commentPos = line.find_first_of("#;");
-                if (commentPos != string::npos) {
-                    line = line.substr(0, commentPos);
-                }
-                // Parse header
-                istringstream headerStream(line);
-                string headerField;
-                while (getline(headerStream, headerField, ',')) {
-                    headerField.erase(0, headerField.find_first_not_of(" \t"));
-                    headerField.erase(headerField.find_last_not_of(" \t") + 1);
-                    std::transform(headerField.begin(), headerField.end(), headerField.begin(), ::tolower);
-                    librariesHeader.push_back(headerField);
-                }
-            } else if (currentSection == "samples") {
-                inSamples = true;
-                if (!getline(file, line)) {
-                    break;
-                }
-                size_t commentPosSamples = line.find_first_of("#;");
-                if (commentPosSamples != string::npos) {
-                    line = line.substr(0, commentPosSamples);
-                }
-                trimInPlace(line);
-                istringstream headerStream(line);
-                string headerField;
-                while (getline(headerStream, headerField, ',')) {
-                    trimInPlace(headerField);
-                    std::transform(headerField.begin(), headerField.end(), headerField.begin(), ::tolower);
-                    samplesHeader.push_back(headerField);
-                }
-            }
-        } else {
-            currentLines.push_back(line);
-        }
-    }
-    
-    // Process final section
-    if (currentSection == "libraries" && inLibraries) {
-        // Same parsing as above
-        if (!librariesHeader.empty()) {
+
             for (const auto& row : currentLines) {
                 if (row.empty()) continue;
-                istringstream ss(row);
-                vector<string> fields;
-                string field;
-                bool inQuotes = false;
-                
-                for (char c : row) {
-                    if (c == '"') {
-                        inQuotes = !inQuotes;
-                    } else if (c == ',' && !inQuotes) {
-                        fields.push_back(field);
-                        field.clear();
-                    } else {
-                        field += c;
-                    }
-                }
-                if (!field.empty() || row.back() == ',') {
-                    fields.push_back(field);
-                }
-                
+                vector<string> fields = parseCsvFields(row);
                 // Pad missing trailing fields with empty strings
                 while (fields.size() < librariesHeader.size()) {
                     fields.push_back(string());
                 }
-                
+
                 LibraryEntry entry;
                 entry.gem_well = "1"; // Default to "1" if not specified
                 for (size_t i = 0; i < librariesHeader.size() && i < fields.size(); ++i) {
                     string header = librariesHeader[i];
                     std::transform(header.begin(), header.end(), header.begin(), ::tolower);
-                    string value = fields[i];
-                    if (!value.empty() && value.front() == '"' && value.back() == '"') {
-                        value = value.substr(1, value.length() - 2);
-                    }
-                    trimInPlace(value);
-                    
+                    const string& value = fields[i];
+
                     if (header == "fastqs") {
                         entry.fastqs = value;
                     } else if (header == "feature_types" || header == "feature_type") {
@@ -619,28 +324,28 @@ Config parseConfig(const string& configPath) {
                     } else if (header == "star_hash_min_top" || header == "starhashmintop") {
                         if (!value.empty()) entry.starHashMinTop = std::atoi(value.c_str());
                     } else if (header == "star_hash_sample_table") {
-                            entry.starHashSampleTable = value;
-                        } else if (header == "star_hash_min_pair_ratio") {
-                            if (!value.empty()) {
-                                size_t consumed = 0;
-                                entry.starHashMinPairRatio = std::stod(value, &consumed);
-                                if (consumed != value.size() || !std::isfinite(entry.starHashMinPairRatio) || entry.starHashMinPairRatio < 1.0)
-                                    throw runtime_error("star_hash_min_pair_ratio must be finite and >= 1");
-                            }
-                        } else if (header == "star_hash_min_ratio" || header == "starhashminratio") {
+                        entry.starHashSampleTable = value;
+                    } else if (header == "star_hash_min_pair_ratio") {
+                        if (!value.empty()) {
+                            size_t consumed = 0;
+                            entry.starHashMinPairRatio = std::stod(value, &consumed);
+                            if (consumed != value.size() || !std::isfinite(entry.starHashMinPairRatio) || entry.starHashMinPairRatio < 1.0)
+                                throw runtime_error("star_hash_min_pair_ratio must be finite and >= 1");
+                        }
+                    } else if (header == "star_hash_min_ratio" || header == "starhashminratio") {
                         if (!value.empty()) entry.starHashMinRatio = std::atof(value.c_str());
                     } else if (header == "star_feature_caller" || header == "starfeaturecaller") {
                         entry.starFeatureCaller = value;
                         std::transform(entry.starFeatureCaller.begin(), entry.starFeatureCaller.end(),
                                        entry.starFeatureCaller.begin(), ::tolower);
                     } else if (header == "star_feature_call_fdr") {
-                            if (!value.empty()) {
-                                size_t consumed = 0;
-                                entry.starFeatureCallFdr = std::stod(value, &consumed);
-                                if (consumed != value.size() || !std::isfinite(entry.starFeatureCallFdr) || entry.starFeatureCallFdr <= 0.0 || entry.starFeatureCallFdr > 1.0)
-                                    throw runtime_error("star_feature_call_fdr must be in (0, 1]");
-                            }
-                        } else if (header == "star_feature_call_min_umi" || header == "starfeaturecallminumi") {
+                        if (!value.empty()) {
+                            size_t consumed = 0;
+                            entry.starFeatureCallFdr = std::stod(value, &consumed);
+                            if (consumed != value.size() || !std::isfinite(entry.starFeatureCallFdr) || entry.starFeatureCallFdr <= 0.0 || entry.starFeatureCallFdr > 1.0)
+                                throw runtime_error("star_feature_call_fdr must be in (0, 1]");
+                        }
+                    } else if (header == "star_feature_call_min_umi" || header == "starfeaturecallminumi") {
                         if (!value.empty()) {
                             size_t consumed = 0;
                             entry.starFeatureCallMinUmi = std::stoi(value, &consumed);
@@ -671,41 +376,102 @@ Config parseConfig(const string& configPath) {
                     config.libraries.push_back(entry);
                 }
             }
-        }
-    } else if (currentSection == "feature") {
-        for (const auto& kvLine : currentLines) {
-            size_t commaPos = kvLine.find(',');
-            if (commaPos == string::npos) continue;
-            string key = kvLine.substr(0, commaPos);
-            string value = kvLine.substr(commaPos + 1);
-            trimInPlace(key);
-            trimInPlace(value);
-            
-            string keyLower = key;
-            std::transform(keyLower.begin(), keyLower.end(), keyLower.begin(), ::tolower);
-            if (keyLower == "ref" || keyLower == "reference") {
-                config.featureRef = value;
+        } else if (currentSection == "feature" || currentSection == "reference") {
+            for (const auto& kvLine : currentLines) {
+                const size_t comma = kvLine.find(',');
+                if (comma == string::npos) continue;
+                string key = kvLine.substr(0, comma);
+                string value = kvLine.substr(comma + 1);
+                trimInPlace(key);
+                trimInPlace(value);
+                std::transform(key.begin(), key.end(), key.begin(), ::tolower);
+                if (currentSection == "feature" && (key == "ref" || key == "reference")) {
+                    config.featureRef = value;
+                } else if (currentSection == "reference" && (key == "path" || key == "genome")) {
+                    config.referencePath = value;
+                }
             }
+        } else if (currentSection == "samples" && inSamples) {
+            parseSamplesRows(samplesHeader, currentLines, config.samples);
         }
-    } else if (currentSection == "reference") {
-        for (const auto& kvLine : currentLines) {
-            size_t commaPos = kvLine.find(',');
-            if (commaPos == string::npos) continue;
-            string key = kvLine.substr(0, commaPos);
-            string value = kvLine.substr(commaPos + 1);
-            trimInPlace(key);
-            trimInPlace(value);
+    };
+
+    string line;
+    while (getline(file, line)) {
+        // Remove comments and whitespace
+        size_t commentPos = line.find_first_of("#;");
+        if (commentPos != string::npos) {
+            line = line.substr(0, commentPos);
+        }
+
+        // Trim whitespace safely
+        size_t first = line.find_first_not_of(" \t\r\n");
+        if (first == string::npos) {
+            continue;
+        }
+        size_t last = line.find_last_not_of(" \t\r\n");
+        line = line.substr(first, last - first + 1);
+
+        if (line.empty()) {
+            continue;
+        }
+
+        // Check for section header
+        if (line.front() == '[' && line.back() == ']') {
+            finishSection(false);
+
+            // Start new section
+            currentSection = line.substr(1, line.length() - 2);
+            std::transform(currentSection.begin(), currentSection.end(), currentSection.begin(), ::tolower);
+            currentLines.clear();
+            inLibraries = false;
+            inSamples = false;
+            samplesHeader.clear();
             
-            string keyLower = key;
-            std::transform(keyLower.begin(), keyLower.end(), keyLower.begin(), ::tolower);
-            if (keyLower == "path" || keyLower == "genome") {
-                config.referencePath = value;
+            if (currentSection == "libraries") {
+                inLibraries = true;
+                // Read header
+                if (!getline(file, line)) {
+                    break;
+                }
+                // Remove comments
+                size_t commentPos = line.find_first_of("#;");
+                if (commentPos != string::npos) {
+                    line = line.substr(0, commentPos);
+                }
+                // Parse header
+                istringstream headerStream(line);
+                string headerField;
+                while (getline(headerStream, headerField, ',')) {
+                    trimInPlace(headerField);
+                    std::transform(headerField.begin(), headerField.end(), headerField.begin(), ::tolower);
+                    librariesHeader.push_back(headerField);
+                }
+            } else if (currentSection == "samples") {
+                inSamples = true;
+                if (!getline(file, line)) {
+                    break;
+                }
+                size_t commentPosSamples = line.find_first_of("#;");
+                if (commentPosSamples != string::npos) {
+                    line = line.substr(0, commentPosSamples);
+                }
+                trimInPlace(line);
+                istringstream headerStream(line);
+                string headerField;
+                while (getline(headerStream, headerField, ',')) {
+                    trimInPlace(headerField);
+                    std::transform(headerField.begin(), headerField.end(), headerField.begin(), ::tolower);
+                    samplesHeader.push_back(headerField);
+                }
             }
+        } else {
+            currentLines.push_back(line);
         }
-    } else if (currentSection == "samples" && inSamples) {
-        parseSamplesRows(samplesHeader, currentLines, config.samples);
     }
     
+    finishSection(true);
+
     // Auto-generate star_library_id when absent; check for duplicates
     // on both raw IDs and filesystem-sanitized IDs (non-alnum chars → '_').
     {

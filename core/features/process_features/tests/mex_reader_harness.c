@@ -1,5 +1,6 @@
 /* Inspect the public standalone adapter at its real libscrna boundary. */
 #include "pf_api.h"
+#include "call_features.h"
 #include "scrna_api.h"
 #include "mex_10x.h"
 
@@ -23,6 +24,21 @@ int __wrap_scrna_emptydrops_run(const scrna_matrix_input *input, const scrna_ed_
 
 int main(int argc, char **argv) {
     if (argc != 4) return 2;
+    if (!strcmp(argv[1], "labels")) {
+        cf_sparse_matrix *matrix = cf_load_mex(argv[2]);
+        if (!matrix) return 2;
+        char **names = matrix->row_names;
+        matrix->row_names = NULL;
+        cf_gmm_results *calls = cf_call_features_gmm(matrix, NULL);
+        matrix->row_names = names;
+        if (calls) {
+            printf("UNLABELED %d %d [%s] [%s]\n", calls->num_features[0], calls->num_umis[0],
+                   calls->feature_calls[0], calls->feature_calls[1]);
+            cf_free_gmm_results(calls);
+        }
+        cf_free_matrix(matrix);
+        return 0;
+    }
     if (!strcmp(argv[1], "ed"))
         return pf_run_emptydrops_mex(argv[2], argv[3], 1, 1) != PF_OK;
     if (!strcmp(argv[1], "adt"))

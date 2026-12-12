@@ -415,6 +415,10 @@ unsigned char* read_whiteList(char *whitelist_filename,GHashTable *hash, int rev
         }
 
         int seq_len = (int)strlen(token);
+        if (!feature_packed_lengths_fit(seq_len, umi_length)) {
+            fprintf(stderr, "Unsupported packed barcode/UMI lengths: %d/%d\n", seq_len, umi_length);
+            exit(EXIT_FAILURE);
+        }
         if (barcode_length == 0) {
             barcode_length = seq_len;
             barcode_code_length = FEATURE_PACKED_BYTES(barcode_length);
@@ -1250,7 +1254,7 @@ void find_deduped_counts(data_structures *hashes, GHashTable* barcode_to_deduped
         feature_counts *s = g_hash_table_lookup(hashes->filtered_hash, umi_counts->sequence_umi_code);
         if (s) {
             // Get or create the inner hash table for this barcode's deduped counts
-            trace_current_bcode_key = *(uint32_t*)s->sequence_code;
+            trace_current_bcode_key = feature_barcode_key(s->sequence_code, barcode_code_length);
             GHashTable* temp_deduped_hash = g_hash_table_lookup(barcode_to_deduped_counts, s->sequence_code);
             if (temp_deduped_hash == NULL) {
                 temp_deduped_hash = g_hash_table_new(g_direct_hash, g_direct_equal);

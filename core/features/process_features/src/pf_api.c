@@ -939,6 +939,13 @@ pf_error pf_load_whitelist(pf_context *ctx, const char *whitelist_path) {
     if (!ctx || !whitelist_path) return PF_ERR_INVALID_ARG;
     if (!ctx->initialized) return PF_ERR_NOT_INITIALIZED;
 
+    if (ctx->config->barcode_length &&
+        !feature_packed_lengths_fit(ctx->config->barcode_length, ctx->config->umi_length)) {
+        snprintf(ctx->error_buf, PF_ERROR_BUF_SIZE, "Unsupported packed barcode/UMI lengths: %d/%d",
+                 ctx->config->barcode_length, ctx->config->umi_length);
+        return PF_ERR_INVALID_ARG;
+    }
+
     pthread_mutex_lock(&g_pf_runtime_mutex);
     pf_apply_context_globals(ctx);
 
@@ -971,6 +978,8 @@ pf_error pf_load_whitelist(pf_context *ctx, const char *whitelist_path) {
         return PF_ERR_IO_ERROR;
     }
     
+    /* Keep a length inferred from the whitelist across subsequent context switches. */
+    if (!ctx->config->barcode_length) ctx->config->barcode_length = barcode_length;
     /* Update global pointer for existing code */
     whitelist_hash = ctx->whitelist_hash;
     whitelist = ctx->whitelist_data;

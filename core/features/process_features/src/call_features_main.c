@@ -368,12 +368,7 @@ int main(int argc, char *argv[]) {
             printf("  guide_fdr:            %.6g\n", ambient_config->fdr_threshold);
             printf("  guide_fdr_min_umi:    %d\n", ambient_config->min_umi);
             printf("  emit_qvalues:         %s\n\n", ambient_config->emit_sparse_qvalues ? "sparse" : "none");
-            result = cf_process_mex_dir_gmm(mex_dir, output_dir, gmm_config);
-            if (result == 0) {
-                char ambient_dir[4096];
-                snprintf(ambient_dir, sizeof(ambient_dir), "%s/ambient_fdr", output_dir);
-                result = cf_process_mex_dir_ambient_fdr(raw_mex_dir, mex_dir, ambient_dir, ambient_config);
-            }
+            result = cf_process_mex_dir_both(raw_mex_dir, mex_dir, output_dir, gmm_config, ambient_config);
             break;
             
         case MODE_NBEM:

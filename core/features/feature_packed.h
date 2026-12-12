@@ -2,6 +2,7 @@
 #define STAR_SUITE_FEATURE_PACKED_H
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef __cplusplus
@@ -26,6 +27,27 @@ int string2code(char *string, int sequence_length, unsigned char *code);
  * exactly bases + 1 bytes, even if their last packed byte has padding. */
 void code2string(unsigned char *code, char *string, int bytes);
 void feature_decode_bases(const unsigned char *code, char *string, int bases);
+
+/* A packed barcode can immediately precede another barcode or a UMI.
+ * Zero-extend only the configured bytes, keeping the native 4-byte key. */
+#define FEATURE_BARCODE_MAX_BASES (4 * (int)sizeof(uint32_t))
+
+static inline int feature_packed_lengths_fit(int barcode, int umi) {
+    return barcode > 0 && barcode <= FEATURE_BARCODE_MAX_BASES &&
+           umi >= 0 && umi <= 4 * ((int)sizeof(uint64_t) - FEATURE_PACKED_BYTES(barcode));
+}
+
+static inline uint32_t feature_barcode_key(const void *packed, int bytes) {
+    uint32_t key = 0;
+    switch (bytes) {
+        case 4: memcpy(&key, packed, 4); break;
+        case 3: memcpy(&key, packed, 3); break;
+        case 2: memcpy(&key, packed, 2); break;
+        case 1: memcpy(&key, packed, 1); break;
+        default: abort(); /* Length must be validated at whitelist load. */
+    }
+    return key;
+}
 
 static inline unsigned feature_base_shift(int base) {
     return 6 - 2 * (base % 4);

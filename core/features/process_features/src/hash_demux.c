@@ -294,7 +294,7 @@ static int write_hash_demux_outputs(const pf_hash_mex_config *config,
         unsigned char code[8];
         memset(code, 0, sizeof(code));
         string2code(line, barcode_length, code);
-        uint32_t bkey = *(uint32_t *)code;
+        uint32_t bkey = feature_barcode_key(code, barcode_code_length);
 
         hash_feat_count_t ranked[256];
         int n_ranked = 0;

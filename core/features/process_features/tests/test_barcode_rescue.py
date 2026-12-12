@@ -11,7 +11,7 @@ ANCHOR, RESCUE = "GGATCGAACTAGTTCCAGAC", "ACCTTACCGGTAGTCCGACT"
 
 
 def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filter_length=None,
-          reverse_whitelist=False):
+          reverse_whitelist=False, infer=False):
     first, second, observed = (s[:cb_length] for s in (A, B, OBS))
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -42,9 +42,10 @@ def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filte
                 r1.write(f"@r{i}\n{seq}\n+\n{q}\n")
                 r2.write(f"@r{i}\n{RESCUE if barcode == observed else ANCHOR}\n+\n{'I'*20}\n")
         offset = str(len(prefix))
-        args = ([wl, panel, reads, output, offset, str(length), str(cb_length)] if api else
+        configured = "0" if infer else str(cb_length)
+        args = ([wl, panel, reads, output, offset, str(length), configured] if api else
                 ["-w", wl, "-f", panel, "-d", output, "-u", str(length),
-                 "-m", "0", "-o", "0", "-B", offset, "-b", str(cb_length), reads])
+                 "-m", "0", "-o", "0", "-B", offset, "-b", configured, reads])
         if reverse_whitelist:
             if api:
                 args.append("1")
@@ -73,7 +74,7 @@ def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filte
         rows = [s.split() for s in matrix.read_text().splitlines() if not s.startswith("%")]
         counts = sorted((cells[int(c)-1], features[int(f)-1], float(n)) for f, c, n in rows[1:])
         # v1.13.4 uses the complete packed bytes for both labels and filters.
-        labels = [s.ljust(16, "A") for s in (first, second)]
+        labels = [s.ljust(4 * ((cb_length + 3) // 4), "A") for s in (first, second)]
         expected = sorted([(labels[0], "anchor", 1), (labels[1], "anchor", 1),
                            (labels[low], "rescue", 1)])
         assert counts == expected, (binary, prefix, length, cb_length, reverse_whitelist,
@@ -91,9 +92,10 @@ if __name__ == "__main__":
                 check(path, i > 0, prefix, n)
         for n in (13, 14, 15, 16):
             check(path, i > 0, "TGCA", n, low=1)
-        for cb in (13, 14, 15):
+        for cb in (8, 9, 11, 12, 13, 14, 15):
             check(path, i > 0, "AC", 10, cb_length=cb)
             check(path, i > 0, "AC", 10, cb_length=cb, reverse_whitelist=True)
+        check(path, i > 0, "AC", 10, cb_length=12, infer=True)
         if i == 0:
             for size in (13, 16):
                 check(path, False, "ACGT", 10, cb_length=13, filter_length=size)

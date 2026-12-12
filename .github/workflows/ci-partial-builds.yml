@@ -70,13 +70,30 @@ jobs:
           make -C core/legacy/source -j4 mex-integrity-harness
           make -C flex/tools/flexfilter -j4
           python3 tests/test_output_integrity.py core
+          python3 tests/test_hardening_inputs.py core
           make -C core/legacy/source -j4 ocm-multi-unit-tests
           python3 tests/test_ocm_mex.py
+      - name: Check shared Flex and PfMulti implementations and cell calls
+        if: matrix.target == 'host-api'
+        working-directory: ${{ runner.temp }}/partial-build/host-api/source
+        run: |
+          python3 tests/test_module_ownership.py
+          bash scripts/test_cr_multi.sh
+          make -C core/features/libscrna tools
+          make -C tests/emptydrops -j4 test test_flex_tag_aware
+          fixture="$(mktemp -d)/tag-aware"
+          OMP_NUM_THREADS=2 tests/emptydrops/test_flex_tag_aware "$fixture"
+          python3 tests/emptydrops/check_flex_tag_aware.py --fixture "$fixture" --caller "$PWD/core/features/libscrna/bin/scrna_simpleed"
+      - name: Check combined guide publication through star_feature_call
+        if: matrix.target == 'star-feature-call'
+        working-directory: ${{ runner.temp }}/partial-build/star-feature-call/source
+        run: python3 tests/test_hardening_inputs.py wrapper
       - name: Check feature counts, build dependencies and guide output recovery
         if: matrix.target == 'feature-barcodes-tools'
         working-directory: ${{ runner.temp }}/partial-build/feature-barcodes-tools/source
         run: |
           python3 tests/test_output_integrity.py caller
+          python3 tests/test_hardening_inputs.py caller
           make -C core/features/process_features -j4 tests/mex_reader_harness
           python3 tests/test_feature_mex.py
           bash core/features/process_features/tests/test_adt_mex.sh
@@ -85,6 +102,8 @@ jobs:
           make -C core/features/feature_barcodes -j4 all test-umi-neighbors
           python3 core/features/process_features/tests/test_barcode_rescue.py core/features/feature_barcodes/assignBarcodes
           python3 tests/test_feature_build_contract.py
+          python3 tests/test_feature_helpers.py
+          python3 tests/test_feature_sweep.py
           python3 tests/test_guide_outputs.py
       - name: Verify FASTQ splits and reject incomplete or colliding lanes
         if: matrix.target == 'yremove-tools'

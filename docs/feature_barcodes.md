@@ -34,20 +34,74 @@ The first base occupies the high two bits of each byte. Use
 compatibility with v1.13.4, feature barcode labels and external filter keys
 include the trailing A padding of a partial byte. A 13-base barcode therefore
 uses a 16-base filter key. Allocate `FEATURE_LABEL_SIZE(barcode_code_length)`
-bytes for the complete string. Each counter retains its own hash lookup,
-visited state and clique resolution.
+bytes for the complete string. Both counters use the configured barcode
+length for exact lookup and rescue. The maximum barcode length is 16 bases.
+A 12-base barcode uses three bytes of the 32-bit lookup key and the remaining
+byte is zero. The first UMI base therefore cannot affect the barcode lookup.
+The barcode and UMI together must fit in eight bytes after each is rounded up
+to whole bytes. Each counter retains its own visited state and clique resolution.
+
+The [shared helpers](../core/features/feature_helpers) provide queue, memory
+pool and heatmap implementations. Each counter's original source and header
+paths link to them so existing builds use the correct local types. Growing
+the UMI traversal queue now preserves FIFO order even when it wraps. This
+can change counts for components with more than 16 pending neighbors.
+
+### A375 sweep
+
+`bash scripts/a375_feature_sweep.sh` keeps its historical
+`core/features/feature_barcodes/assignBarcodes` default. Build it with
+`make -C core/features/feature_barcodes all`. To select the public counter
+after `make feature-barcodes-tools`, set
+`ASSIGN_BIN="$PWD/core/features/process_features/assignBarcodes"`.
+Each run saves the actual arguments in `command.txt`.
+
+The sweep uses the raw matrix by default. Setting `FILTERED_BARCODES`
+selects `filtered/matrix.mtx` and the corresponding barcode and feature
+files. A missing selected matrix stops the sweep. For filtered input with
+the public counter, set both `SOURCE_NAMESPACE` and `TARGET_NAMESPACE`
+to the actual barcode namespaces (`NXT` or `TRU`). The sweep never infers
+a namespace. Reference totals include only rows matching `CR_FEATURE_TYPE`.
+Both totals skip Matrix Market dimensions. A supplied reference must have
+complete barcode and typed feature axes of the declared lengths, with
+nonnegative integer counts. If a reference file is supplied both plain and
+compressed, its decompressed contents must agree.
 
 [MexReader.h](../core/legacy/source/MexReader.h) validates Matrix Market
 coordinates, record counts and stream completion. Duplicate coordinates and
-explicit zeros each occupy a record. Count conversion stays in the consuming
-module.
+explicit zeros each occupy a record in this general reader.
+
+The feature caller expects one final UMI total per feature and cell. The
+native writer emits this total from the deduplicated count hash. All MEX
+inputs to `call_features`, including external matrices, must have unique
+(row, column) coordinates. The caller reports the first duplicate it detects
+and stops before calling. Repeated reads of one guide are normal upstream
+of deduplication. If you supply both `features.txt` and a typed `features.tsv`,
+GMM checks the full row order against either the ID or the name column before
+applying the feature types.
 
 | Consumer | Conversion for valid input |
 | --- | --- |
-| `call_features` | Requires an unsigned 32-bit integer value. |
+| `call_features` | Reads unsigned 32-bit integers. Callers using signed counts check cell totals against `INT_MAX`. GMM and NB-EM also check feature totals. |
 | Standalone `pf_run_emptydrops_mex` | Keeps the historical unsigned decimal prefix. Both `2.7` and `2e3` contribute 2. Supply integer counts. |
-| Protein MEX export | Rounds half up to a `long` and preserves header comments. In-place export keeps the original plain matrix. |
+| Protein MEX export | Rounds half up to a `long` and preserves header comments. In-place export preserves the source matrix. A conflicting gzip sibling stops a retry before publication. |
 | OCM | Truncates pooled and previously filtered routing counts. Native sample and Velocyto routing rounds half up and skips rounded zeros. |
+
+### Publishing feature outputs
+
+Each MEX call through `call_features` or `star_feature_call` stages its
+result files beside their destinations. Combined GMM and ambient-FDR mode
+publishes both sets for a sample together. Protein and hash MEX exports use
+the same protection per matrix, including the axes and compressed copies.
+Explicit debug paths and unrelated files are outside these sets.
+
+On a reported write or installation error, the command fails and restores
+previous files. Existing result files must be writable regular files and
+their filesystem must support hard links for temporary backups. Empty output
+directories can remain. If restoration itself fails, the error identifies the
+directory retained for recovery. Readers should wait for successful completion.
+Separate file replacements cannot guarantee a consistent view during an
+update, after a crash, or with concurrent writers.
 
 ## Quick Usage (assignBarcodes)
 

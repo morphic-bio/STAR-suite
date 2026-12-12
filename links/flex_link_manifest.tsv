@@ -164,6 +164,7 @@ flex/source/SoloFeature_countCBgeneUMI.cpp	core/legacy/source/SoloFeature_countC
 flex/source/SoloFeature_countSmartSeq.cpp	core/legacy/source/SoloFeature_countSmartSeq.cpp
 flex/source/SoloFeature_countVelocyto.cpp	core/legacy/source/SoloFeature_countVelocyto.cpp
 flex/source/SoloFeature_emptyDrops_CR.cpp	core/legacy/source/SoloFeature_emptyDrops_CR.cpp
+flex/source/SoloFeature_flexfilter.cpp	core/legacy/source/SoloFeature_flexfilter.cpp
 flex/source/SoloFeature_loadRawMatrix.cpp	core/legacy/source/SoloFeature_loadRawMatrix.cpp
 flex/source/SoloFeature_outputResults.cpp	core/legacy/source/SoloFeature_outputResults.cpp
 flex/source/SoloFeature_processRecords.cpp	core/legacy/source/SoloFeature_processRecords.cpp
@@ -330,6 +331,19 @@ flex/source/htslib/vcf_sweep.c	core/legacy/source/htslib/vcf_sweep.c
 flex/source/htslib/vcfutils.c	core/legacy/source/htslib/vcfutils.c
 flex/source/insertSeqSA.cpp	core/legacy/source/insertSeqSA.cpp
 flex/source/insertSeqSA.h	core/legacy/source/insertSeqSA.h
+flex/source/libflex/CRLogProb.h	core/features/libscrna/include/CRLogProb.h
+flex/source/libflex/EmptyDropsCRSampler.cpp	core/features/libscrna/src/EmptyDropsCRSampler.cpp
+flex/source/libflex/EmptyDropsCRSampler.h	core/features/libscrna/include/EmptyDropsCRSampler.h
+flex/source/libflex/EmptyDropsMultinomial.cpp	core/features/libscrna/src/EmptyDropsMultinomial.cpp
+flex/source/libflex/EmptyDropsMultinomial.h	core/features/libscrna/include/EmptyDropsMultinomial.h
+flex/source/libflex/OccupancyGuard.cpp	core/features/libscrna/src/OccupancyGuard.cpp
+flex/source/libflex/OccupancyGuard.h	core/features/libscrna/include/OccupancyGuard.h
+flex/source/libflex/OrdMagStage.cpp	core/features/libscrna/src/OrdMagStage.cpp
+flex/source/libflex/OrdMagStage.h	core/features/libscrna/include/OrdMagStage.h
+flex/source/libflex/SampleMatrixData.h	core/features/libscrna/include/SampleMatrixData.h
+flex/source/libflex/pcg_extras.hpp	core/features/libscrna/include/pcg_extras.hpp
+flex/source/libflex/pcg_random.hpp	core/features/libscrna/include/pcg_random.hpp
+flex/source/libflex/pcg_uint128.hpp	core/features/libscrna/include/pcg_uint128.hpp
 flex/source/mapThreadsSpawn.cpp	core/legacy/source/mapThreadsSpawn.cpp
 flex/source/mapThreadsSpawn.h	core/legacy/source/mapThreadsSpawn.h
 flex/source/opal/LICENSE	core/legacy/source/opal/LICENSE

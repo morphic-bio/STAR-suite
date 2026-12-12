@@ -18,7 +18,7 @@ static inline int pf_mex_path(char *path, size_t capacity, const char *dir, cons
     return 0;
 }
 
-static inline int pf_close_mex_axis(gzFile file) {
+static inline int pf_close_mex_input(gzFile file) {
     int status;
     gzerror(file, &status);
     int complete = gzeof(file) && (status == Z_OK || status == Z_STREAM_END);
@@ -64,7 +64,7 @@ static inline int pf_load_mex_names(const char *path, int first_column,
             used += len + 1;
             ++i;
         }
-        if (pf_close_mex_axis(file)) goto fail;
+        if (pf_close_mex_input(file)) goto fail;
         if (!pass) {
             count = i;
             bytes = used;

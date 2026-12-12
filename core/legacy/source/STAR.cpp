@@ -584,62 +584,6 @@ bool ensureDirectoryTree(const std::string &path, mode_t mode, std::string &fail
     return true;
 }
 
-bool buildVbGeneWeights(const std::vector<const SlamReadBuffer*>& buffers,
-                        const std::vector<double>& genePosterior,
-                        uint64_t maxReads,
-                        std::vector<double>* out,
-                        std::string* err) {
-    if (out == nullptr) {
-        if (err) *err = "Null output for VB gene weights";
-        return false;
-    }
-    std::vector<const SlamBufferedRead*> reads;
-    reads.reserve(maxReads > 0 ? static_cast<size_t>(maxReads) : 1024);
-    for (const auto* buffer : buffers) {
-        if (buffer == nullptr) continue;
-        for (const auto& r : buffer->reads()) {
-            if (maxReads > 0 && reads.size() >= maxReads) break;
-            reads.push_back(&r);
-        }
-        if (maxReads > 0 && reads.size() >= maxReads) break;
-    }
-    out->assign(reads.size(), 0.0);
-    if (reads.empty()) {
-        return true;
-    }
-    std::vector<double> scores(reads.size(), 0.0);
-    std::unordered_map<std::string, double> sumByRead;
-    std::unordered_map<std::string, size_t> countByRead;
-    sumByRead.reserve(reads.size());
-    countByRead.reserve(reads.size());
-
-    for (size_t i = 0; i < reads.size(); ++i) {
-        const auto& r = *reads[i];
-        double score = 0.0;
-        for (uint32_t gid : r.geneIds) {
-            if (gid < genePosterior.size()) {
-                score += genePosterior[gid];
-            }
-        }
-        scores[i] = score;
-        std::string key = std::to_string(r.fileIndex) + "\t" + r.readName;
-        sumByRead[key] += score;
-        countByRead[key] += 1;
-    }
-    for (size_t i = 0; i < reads.size(); ++i) {
-        const auto& r = *reads[i];
-        std::string key = std::to_string(r.fileIndex) + "\t" + r.readName;
-        double denom = sumByRead[key];
-        size_t count = countByRead[key];
-        if (denom > 0.0) {
-            (*out)[i] = scores[i] / denom;
-        } else if (count > 0) {
-            (*out)[i] = 1.0 / static_cast<double>(count);
-        }
-    }
-    return true;
-}
-
 } // namespace
 #include "parametersDefault.xxd"
 
@@ -3255,8 +3199,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                             }
                             if (!writer->path().empty()) {
                                 partPaths.push_back(writer->path());
-                            }
-                            if (writer->written() > 0) {
+                                // Validate the zero-record workers before removing their files too.
                                 SlamDumpPartInfo info;
                                 info.path = writer->path();
                                 info.nReads = writer->written();

@@ -28,6 +28,16 @@ static char visit(uint64_t key, uint32_t *counts, struct data_structures *hashes
 }
 
 int main(void) {
+    assert(feature_packed_lengths_fit(16, 16));
+    assert(feature_packed_lengths_fit(12, 10));
+    assert(!feature_packed_lengths_fit(17, 10));
+    assert(!feature_packed_lengths_fit(16, 17));
+    const unsigned char packed[] = {0xc1, 0x82, 0x43, 0xe4};
+    for (int bytes = 1; bytes <= 4; ++bytes) {
+        uint32_t key = feature_barcode_key(packed, bytes);
+        assert(!memcmp(&key, packed, bytes));
+        for (int i = bytes; i < 4; ++i) assert(((unsigned char *)&key)[i] == 0);
+    }
     initseq2Code();
     initcode2seq();
     initdiff2hamming(diff2Hamming);

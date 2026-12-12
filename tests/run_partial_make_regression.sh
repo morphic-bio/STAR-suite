@@ -59,6 +59,14 @@ for case_name in "${cases[@]}"; do
             artifacts=(core/legacy/source/star_feature_call)
             ;;
         feature-barcodes-tools)
+            for module in feature_barcodes process_features; do
+                for tool in assignBarcodes demux_bam demux_fastq; do
+                    if [[ -e "$source_dir/core/features/$module/$tool" ]]; then
+                        echo "ERROR: unexpected prebuilt $module/$tool in tracked sources" >&2
+                        exit 1
+                    fi
+                done
+            done
             args=(feature-barcodes-tools)
             artifacts=(core/features/process_features/assignBarcodes
                        core/features/process_features/demux_fastq

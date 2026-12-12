@@ -4,7 +4,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STAR_SUITE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-ASSIGN_BIN="${ASSIGN_BIN:-${STAR_SUITE_DIR}/core/features/feature_barcodes/assignBarcodes}"
+# Preserve the original sweep's defaults. The public counter is opt-in.
+compat_bin="${STAR_SUITE_DIR}/core/features/feature_barcodes/assignBarcodes"
+ASSIGN_BIN="${ASSIGN_BIN:-$compat_bin}"
 MEX_STUB="${MEX_STUB:-${STAR_SUITE_DIR}/tools/feature_barcodes/assignbarcodes_mex_stub.py}"
 
 FASTQ_DIR="${FASTQ_DIR:-/storage/A375/fastqs/1k_CRISPR_5p_gemx_fastqs/crispr/downsampled_100000_v2}"
@@ -12,6 +14,15 @@ WHITELIST="${WHITELIST:-/storage/A375/3M-5pgex-jan-2023.txt}"
 FEATURE_REF="${FEATURE_REF:-/storage/A375/1k_CRISPR_5p_gemx_Multiplex_count_feature_reference.csv}"
 OUT_ROOT="${OUT_ROOT:-/tmp/a375_feature_sweep}"
 FILTERED_BARCODES="${FILTERED_BARCODES:-}"
+# process_features requires an explicit namespace pair for filtered input.
+SOURCE_NAMESPACE="${SOURCE_NAMESPACE:-}"
+TARGET_NAMESPACE="${TARGET_NAMESPACE:-}"
+if [[ -n "$SOURCE_NAMESPACE" || -n "$TARGET_NAMESPACE" ]]; then
+    if [[ -z "$FILTERED_BARCODES" || -z "$SOURCE_NAMESPACE" || -z "$TARGET_NAMESPACE" ]]; then
+        echo "Set FILTERED_BARCODES, SOURCE_NAMESPACE and TARGET_NAMESPACE together" >&2
+        exit 1
+    fi
+fi
 
 BARCODE_LEN="${BARCODE_LEN:-16}"
 UMI_LEN="${UMI_LEN:-12}"
@@ -45,7 +56,9 @@ fi
 
 if [[ ! -x "${ASSIGN_BIN}" ]]; then
     echo "ERROR: assignBarcodes not found or not executable: ${ASSIGN_BIN}" >&2
-    echo "Run: make feature-barcodes-tools" >&2
+    if [[ "$ASSIGN_BIN" == "$compat_bin" ]]; then
+        echo "Build this counter with make -C core/features/feature_barcodes all" >&2
+    fi
     exit 1
 fi
 if [[ ! -f "${MEX_STUB}" ]]; then
@@ -65,6 +78,7 @@ if [[ ! -f "${FEATURE_REF}" ]]; then
     exit 1
 fi
 
+echo "Using feature counter $ASSIGN_BIN"
 mkdir -p "${OUT_ROOT}"
 SUMMARY="${OUT_ROOT}/summary.tsv"
 printf "run_id\tmax_hamming\tfeature_n\tbarcode_n\tmax_barcode_mismatches\tfeature_offset\tlimit_search\tbarcodes\tfeatures\ttotal_counts\twhitelisted_barcodes\tunmatched_reads\tpercent_assigned\tcr_barcodes\tcr_features\tcr_total_counts\tcounts_delta\tcounts_ratio\tassign_out\n" > "${SUMMARY}"
@@ -106,72 +120,94 @@ tagify_limit_search() {
     fi
 }
 
-find_assign_out() {
-    local root="$1"
-    local matrix_path
-    matrix_path=$(find "${root}" -maxdepth 4 -type f -name matrix.mtx | head -n 1 || true)
-    if [[ -z "${matrix_path}" ]]; then
-        echo ""
-        return
-    fi
-    local dir
-    dir="$(dirname "${matrix_path}")"
-    if [[ "$(basename "${dir}")" == "filtered" ]]; then
-        dir="$(dirname "${dir}")"
-    fi
-    echo "${dir}"
-}
-
-count_matrix_sum() {
-    local matrix_path="$1"
-    awk 'BEGIN {sum=0; header=0} /^%/ {next} {if (header==0) {header=1; next} sum+=$3} END {printf "%.0f", sum}' "${matrix_path}"
-}
-
-compute_cr_stats() {
-    local matrix_path="$1"
-    local features_path="$2"
-    local barcodes_path="$3"
-    local feature_type="$4"
-    python3 - "$matrix_path" "$features_path" "$barcodes_path" "$feature_type" <<'PY'
+# Both the supplied MEX and counter output have one dimensions line before
+# the coordinate triples. Only the supplied MEX needs a feature-type subset.
+matrix_stats() {
+    python3 - "$@" <<'PY'
 import gzip
+import math
+from pathlib import Path
 import sys
 
-matrix_path, features_path, barcodes_path, feature_type = sys.argv[1:5]
 
-def open_maybe_gz(path):
-    if path.endswith(".gz"):
-        return gzip.open(path, "rt")
-    return open(path, "r")
+def open_text(path):
+    return gzip.open(path, "rt") if path.suffix == ".gz" else path.open()
 
-with open_maybe_gz(barcodes_path) as f:
-    n_barcodes = sum(1 for _ in f if _.strip())
 
-feature_rows = []
-with open_maybe_gz(features_path) as f:
-    for idx, line in enumerate(f, start=1):
-        line = line.strip()
-        if not line:
-            continue
-        parts = line.split("\t")
-        if len(parts) < 3:
-            parts = line.split(",")
-        if len(parts) >= 3 and parts[2] == feature_type:
-            feature_rows.append(idx)
+def reference_file(directory, name):
+    plain = directory / name
+    compressed = directory / (name + ".gz")
+    if not plain.is_file():
+        if not compressed.is_file():
+            raise ValueError(f"missing reference file {plain} or {compressed}")
+        return compressed
+    if compressed.is_file():
+        with plain.open("rb") as a, gzip.open(compressed, "rb") as b:
+            while True:
+                block = a.read(1 << 20)
+                if block != b.read(1 << 20):
+                    raise ValueError(f"conflicting reference files {plain} and {compressed}")
+                if not block:
+                    break
+    return plain
 
-feature_rows_set = set(feature_rows)
-total_counts = 0
 
-with open_maybe_gz(matrix_path) as f:
-    for line in f:
-        if line.startswith("%"):
-            continue
-        parts = line.strip().split()
-        if len(parts) == 3:
-            row = int(parts[0])
-            if row in feature_rows_set:
-                total_counts += int(parts[2])
+def axis(path):
+    with open_text(path) as stream:
+        for index, line in enumerate(stream, 1):
+            if not line.strip() or line.startswith("\t"):
+                raise ValueError(f"{path}: empty entry at row {index}")
+            yield line.rstrip("\r\n")
 
-print(f"{n_barcodes}\t{len(feature_rows)}\t{total_counts}")
+
+def matrix_stats():
+    supplied = len(sys.argv) == 3
+    if supplied:
+        directory = Path(sys.argv[1])
+        matrix, features, barcodes = (reference_file(directory, name) for name in
+                                      ("matrix.mtx", "features.tsv", "barcodes.tsv"))
+    else:
+        matrix, features, barcodes = map(Path, sys.argv[1:])
+    n_barcodes = sum(1 for _ in axis(barcodes))
+    selected = set()
+    n_features = 0
+    for n_features, line in enumerate(axis(features), 1):
+        if supplied:
+            fields = line.split("\t") if "\t" in line else line.split(",")
+            if len(fields) < 3 or not fields[2].strip():
+                raise ValueError(f"{features}: missing feature type at row {n_features}")
+            if fields[2].strip() == sys.argv[2]:
+                selected.add(n_features)
+
+    with open_text(matrix) as stream:
+        header = stream.readline().lower().split()
+        if header not in (["%%matrixmarket", "matrix", "coordinate", kind, "general"]
+                          for kind in ("integer", "real")):
+            raise ValueError(f"{matrix}: invalid Matrix Market banner")
+        lines = (line.split() for line in stream if line.strip() and not line.lstrip().startswith("%"))
+        n_rows, n_cols, nnz = map(int, next(lines, []))
+        if (n_rows, n_cols) != (n_features, n_barcodes) or nnz < 0:
+            raise ValueError(f"{matrix}: dimensions disagree with feature or barcode count")
+        count = total = 0
+        for row, col, value in lines:
+            row, col = int(row), int(col)
+            if not (1 <= row <= n_rows and 1 <= col <= n_cols):
+                raise ValueError(f"{matrix}: coordinate outside matrix")
+            number = int(value) if supplied else float(value)
+            if number < 0 or not math.isfinite(number):
+                raise ValueError(f"{matrix}: invalid count {value}")
+            count += 1
+            if not supplied or row in selected:
+                total += number
+        if count != nnz:
+            raise ValueError(f"{matrix}: expected {nnz} entries, read {count}")
+    return n_barcodes, len(selected) if supplied else n_features, total if supplied else f"{total:.0f}"
+
+
+try:
+    print(*matrix_stats(), sep="\t")
+except (ValueError, EOFError, OSError, OverflowError) as exc:
+    sys.exit(f"Invalid MEX: {exc}")
 PY
 }
 
@@ -179,29 +215,8 @@ CR_BARCODES="NA"
 CR_FEATURES="NA"
 CR_TOTAL_COUNTS="NA"
 if [[ -n "${CR_MATRIX_DIR}" ]]; then
-    cr_matrix=""
-    cr_features=""
-    cr_barcodes=""
-    if [[ -f "${CR_MATRIX_DIR}/matrix.mtx.gz" ]]; then
-        cr_matrix="${CR_MATRIX_DIR}/matrix.mtx.gz"
-    elif [[ -f "${CR_MATRIX_DIR}/matrix.mtx" ]]; then
-        cr_matrix="${CR_MATRIX_DIR}/matrix.mtx"
-    fi
-    if [[ -f "${CR_MATRIX_DIR}/features.tsv.gz" ]]; then
-        cr_features="${CR_MATRIX_DIR}/features.tsv.gz"
-    elif [[ -f "${CR_MATRIX_DIR}/features.tsv" ]]; then
-        cr_features="${CR_MATRIX_DIR}/features.tsv"
-    fi
-    if [[ -f "${CR_MATRIX_DIR}/barcodes.tsv.gz" ]]; then
-        cr_barcodes="${CR_MATRIX_DIR}/barcodes.tsv.gz"
-    elif [[ -f "${CR_MATRIX_DIR}/barcodes.tsv" ]]; then
-        cr_barcodes="${CR_MATRIX_DIR}/barcodes.tsv"
-    fi
-    if [[ -n "${cr_matrix}" && -n "${cr_features}" && -n "${cr_barcodes}" ]]; then
-        read -r CR_BARCODES CR_FEATURES CR_TOTAL_COUNTS < <(compute_cr_stats "${cr_matrix}" "${cr_features}" "${cr_barcodes}" "${CR_FEATURE_TYPE}")
-    else
-        echo "WARNING: CR matrix files not found under ${CR_MATRIX_DIR}; skipping CR comparison." >&2
-    fi
+    reference_stats="$(matrix_stats "$CR_MATRIX_DIR" "$CR_FEATURE_TYPE")"
+    read -r CR_BARCODES CR_FEATURES CR_TOTAL_COUNTS <<< "$reference_stats"
 fi
 
 for max_hamming in ${MAX_HAMMING_LIST}; do
@@ -219,67 +234,54 @@ for max_hamming in ${MAX_HAMMING_LIST}; do
                         log_file="${run_out}/assignBarcodes.log"
                         cmd_file="${run_out}/command.txt"
 
-                        {
-                            echo "${ASSIGN_BIN} \\"
-                            echo "  --whitelist ${WHITELIST} \\"
-                            echo "  --featurelist ${FEATURE_REF} \\"
-                            echo "  --directory ${run_out} \\"
-                            echo "  --barcode_fastq_pattern _R1_ \\"
-                            echo "  --forward_fastq_pattern _R2_ \\"
-                            echo "  --barcode_length ${BARCODE_LEN} \\"
-                            echo "  --umi_length ${UMI_LEN} \\"
-                            echo "  --maxHammingDistance ${max_hamming} \\"
-                            echo "  --feature_n ${feature_n} \\"
-                            echo "  --barcode_n ${barcode_n} \\"
-                            echo "  --max_barcode_mismatches ${max_barcode_mismatches} \\"
-                            echo "  --feature_constant_offset ${feature_offset} \\"
-                            echo "  --limit_search ${limit_search} \\"
-                            echo "  --stringency ${STRINGENCY} \\"
-                            echo "  --min_counts ${MIN_COUNTS} \\"
-                            if [[ -n "${MIN_POSTERIOR}" ]]; then
-                                echo "  --min_posterior ${MIN_POSTERIOR} \\"
+                        command=(
+                            "$ASSIGN_BIN"
+                            --whitelist "$WHITELIST"
+                            --featurelist "$FEATURE_REF"
+                            --directory "$run_out"
+                            --barcode_fastq_pattern "_R1_"
+                            --forward_fastq_pattern "_R2_"
+                            --barcode_length "$BARCODE_LEN"
+                            --umi_length "$UMI_LEN"
+                            --maxHammingDistance "$max_hamming"
+                            --feature_n "$feature_n"
+                            --barcode_n "$barcode_n"
+                            --max_barcode_mismatches "$max_barcode_mismatches"
+                            --feature_constant_offset "$feature_offset"
+                            --limit_search "$limit_search"
+                            --stringency "$STRINGENCY"
+                            --min_counts "$MIN_COUNTS"
+                        )
+                        if [[ -n "$MIN_POSTERIOR" ]]; then
+                            command+=(--min_posterior "$MIN_POSTERIOR")
+                        fi
+                        if [[ -n "$FILTERED_BARCODES_CLEAN" ]]; then
+                            command+=(--filtered_barcodes "$FILTERED_BARCODES_CLEAN")
+                            if [[ -n "$SOURCE_NAMESPACE" ]]; then
+                                command+=(--source_namespace "$SOURCE_NAMESPACE" --target_namespace "$TARGET_NAMESPACE")
                             fi
-                            if [[ -n "${FILTERED_BARCODES_CLEAN}" ]]; then
-                                echo "  --filtered_barcodes ${FILTERED_BARCODES_CLEAN} \\"
-                            fi
-                            echo "  --threads ${THREADS} \\"
-                            echo "  --search_threads ${SEARCH_THREADS} \\"
-                            echo "  --consumer_threads_per_set ${CONSUMER_THREADS} \\"
-                            echo "  ${FASTQ_DIR}"
-                        } > "${cmd_file}"
-
+                        fi
+                        command+=(
+                            --threads "$THREADS"
+                            --search_threads "$SEARCH_THREADS"
+                            --consumer_threads_per_set "$CONSUMER_THREADS"
+                            "$FASTQ_DIR"
+                        )
+                        printf '%q ' "${command[@]}" > "$cmd_file"
+                        printf '\n' >> "$cmd_file"
                         echo "Running ${run_id}..."
-                        "${ASSIGN_BIN}" \
-                            --whitelist "${WHITELIST}" \
-                            --featurelist "${FEATURE_REF}" \
-                            --directory "${run_out}" \
-                            --barcode_fastq_pattern "_R1_" \
-                            --forward_fastq_pattern "_R2_" \
-                            --barcode_length "${BARCODE_LEN}" \
-                            --umi_length "${UMI_LEN}" \
-                            --maxHammingDistance "${max_hamming}" \
-                            --feature_n "${feature_n}" \
-                            --barcode_n "${barcode_n}" \
-                            --max_barcode_mismatches "${max_barcode_mismatches}" \
-                            --feature_constant_offset "${feature_offset}" \
-                            --limit_search "${limit_search}" \
-                            --stringency "${STRINGENCY}" \
-                            --min_counts "${MIN_COUNTS}" \
-                            ${MIN_POSTERIOR:+--min_posterior "${MIN_POSTERIOR}"} \
-                            ${FILTERED_BARCODES_CLEAN:+--filtered_barcodes "${FILTERED_BARCODES_CLEAN}"} \
-                            --threads "${THREADS}" \
-                            --search_threads "${SEARCH_THREADS}" \
-                            --consumer_threads_per_set "${CONSUMER_THREADS}" \
-                            "${FASTQ_DIR}" \
-                            > "${log_file}" 2>&1
+                        "${command[@]}" > "$log_file" 2>&1
 
-                        assign_out="$(find_assign_out "${run_out}")"
-                        if [[ -z "${assign_out}" ]]; then
-                            echo "WARNING: no matrix.mtx found for ${run_id}" >&2
-                            printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\tNA\tNA\tNA\tNA\tNA\tNA\t%s\t%s\t%s\tNA\tNA\tNA\n" \
-                                "${run_id}" "${max_hamming}" "${feature_n}" "${barcode_n}" "${max_barcode_mismatches}" \
-                                "${feature_offset}" "${limit_search}" "${CR_BARCODES}" "${CR_FEATURES}" "${CR_TOTAL_COUNTS}" >> "${SUMMARY}"
-                            continue
+                        # Both counters use the input directory basename as the sample name.
+                        assign_out="$run_out/$(basename "$FASTQ_DIR")"
+                        matrix_dir="$assign_out"
+                        if [[ -n "$FILTERED_BARCODES_CLEAN" ]]; then
+                            matrix_dir="$assign_out/filtered"
+                        fi
+                        matrix_path="$matrix_dir/matrix.mtx"
+                        if [[ ! -f "$matrix_path" ]]; then
+                            echo "ERROR: selected matrix missing: $matrix_path" >&2
+                            exit 1
                         fi
 
                         python3 "${MEX_STUB}" \
@@ -288,19 +290,6 @@ for max_hamming in ${MAX_HAMMING_LIST}; do
                             --force \
                             >> "${log_file}" 2>&1 || true
 
-                        matrix_path="$(find "${assign_out}" -maxdepth 2 -type f -name matrix.mtx | head -n 1 || true)"
-                        if [[ -z "${matrix_path}" ]]; then
-                            matrix_path="$(find "${assign_out}/filtered" -maxdepth 2 -type f -name matrix.mtx | head -n 1 || true)"
-                        fi
-                        if [[ -z "${matrix_path}" ]]; then
-                            echo "WARNING: no matrix.mtx found for ${run_id} after MEX stub" >&2
-                            printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\tNA\tNA\tNA\tNA\tNA\tNA\t%s\t%s\t%s\tNA\tNA\t%s\n" \
-                                "${run_id}" "${max_hamming}" "${feature_n}" "${barcode_n}" "${max_barcode_mismatches}" \
-                                "${feature_offset}" "${limit_search}" "${CR_BARCODES}" "${CR_FEATURES}" "${CR_TOTAL_COUNTS}" "${assign_out}" >> "${SUMMARY}"
-                            continue
-                        fi
-
-                        matrix_dir="$(dirname "${matrix_path}")"
                         barcodes_path="${matrix_dir}/barcodes.tsv"
                         features_path="${matrix_dir}/features.tsv"
                         if [[ ! -f "${barcodes_path}" ]]; then
@@ -310,16 +299,10 @@ for max_hamming in ${MAX_HAMMING_LIST}; do
                             features_path="${matrix_dir}/features.txt"
                         fi
 
-                        barcodes_count="NA"
-                        features_count="NA"
-                        if [[ -f "${barcodes_path}" ]]; then
-                            barcodes_count="$(wc -l < "${barcodes_path}" | tr -d ' ')"
-                        fi
-                        if [[ -f "${features_path}" ]]; then
-                            features_count="$(wc -l < "${features_path}" | tr -d ' ')"
-                        fi
+                        counts="$(matrix_stats "$matrix_path" "$features_path" "$barcodes_path")"
+                        read -r barcodes_count features_count total_counts <<< "$counts"
 
-                        stats_path="$(find "${assign_out}" -maxdepth 2 -type f -name stats.txt | head -n 1 || true)"
+                        stats_path="$assign_out/stats.txt"
                         whitelisted_barcodes="NA"
                         unmatched_reads="NA"
                         percent_assigned="NA"
@@ -329,7 +312,6 @@ for max_hamming in ${MAX_HAMMING_LIST}; do
                             percent_assigned="$(awk '/^Percentage reads assigned to barcode/ {print $6}' "${stats_path}")"
                         fi
 
-                        total_counts="$(count_matrix_sum "${matrix_path}")"
                         counts_delta="NA"
                         counts_ratio="NA"
                         if [[ "${CR_TOTAL_COUNTS}" != "NA" ]]; then

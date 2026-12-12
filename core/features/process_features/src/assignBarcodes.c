@@ -585,7 +585,7 @@ static int pf_trace_whitelist_contains_barcode(const char *barcode) {
     }
     unsigned char code[barcode_code_length];
     string2code((char *)barcode, barcode_length, code);
-    return kh_get(u32ptr, whitelist_hash, *(uint32_t *)code) != kh_end(whitelist_hash);
+    return kh_get(u32ptr, whitelist_hash, feature_barcode_key(code, barcode_code_length)) != kh_end(whitelist_hash);
 }
 
 static void pf_trace_counts_init_once(void) {
@@ -1483,6 +1483,10 @@ unsigned char* read_whiteList(char *whitelist_filename, khash_t(u32ptr) *hash, i
         }
 
         int seq_len = (int)strlen(token);
+        if (!feature_packed_lengths_fit(seq_len, umi_length)) {
+            fprintf(stderr, "Unsupported packed barcode/UMI lengths: %d/%d\n", seq_len, umi_length);
+            exit(EXIT_FAILURE);
+        }
         if (barcode_length == 0) {
             barcode_length = seq_len;
             barcode_code_length = FEATURE_PACKED_BYTES(barcode_length);
@@ -1536,7 +1540,7 @@ unsigned char* read_whiteList(char *whitelist_filename, khash_t(u32ptr) *hash, i
         const size_t offset = nBarcodes * barcode_code_length;
         /* Pad the final byte exactly as for read keys, even for partial bytes. */
         string2code(barcode_sequence, barcode_length, whitelist + offset);
-        uint32_t key = *(uint32_t*)(whitelist + offset);
+        uint32_t key = feature_barcode_key(whitelist + offset, barcode_code_length);
         int ret;
         khint_t kh = kh_put(u32ptr, hash, key, &ret);
         if (ret < 0) {
@@ -1576,7 +1580,7 @@ int check_barcode(char *barcode, unsigned char *code){
     for (int i=0; i<barcode_code_length; i++){
         string2code(barcode, barcode_length, code);
     }
-    uint32_t key = *(uint32_t*)code;
+    uint32_t key = feature_barcode_key(code, barcode_code_length);
     khint_t k = kh_get(u32ptr, whitelist_hash, key);
     if (k == kh_end(whitelist_hash)){
         return 1;
@@ -2351,7 +2355,7 @@ void update_feature_counts_from_code(unsigned char *code, char *umi, uint32_t fe
         }
     }
     update_umi_counts(code, umi, feature_index, hashes, pools);
-    uint32_t key = *(uint32_t*)code;
+    uint32_t key = feature_barcode_key(code, barcode_code_length);
     khint_t k = kh_get(u32ptr, hashes->filtered_hash, key);
     feature_counts *s;
 
@@ -2500,12 +2504,12 @@ void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_de
         
         find_connected_component(lookup_key, clique_counts, hashes);
 
-        uint32_t bcode_key = *(uint32_t*)umi_counts->sequence_umi_code;
+        uint32_t bcode_key = feature_barcode_key(umi_counts->sequence_umi_code, barcode_code_length);
         khint_t k3 = kh_get(u32ptr, hashes->filtered_hash, bcode_key);
         if (k3 != kh_end(hashes->filtered_hash)) {
             feature_counts *s = (feature_counts*)kh_val(hashes->filtered_hash, k3);
             // Get or create the inner hash table for this barcode's deduped counts
-            uint32_t s_key = *(uint32_t*)s->sequence_code;
+            uint32_t s_key = feature_barcode_key(s->sequence_code, barcode_code_length);
             khint_t k4 = kh_get(u32ptr, barcode_to_deduped_counts, s_key);
             khash_t(u32u32)* temp_deduped_hash;
             if (k4 == kh_end(barcode_to_deduped_counts)) {
@@ -2748,12 +2752,6 @@ static void pf_trace_validate_keys(data_structures *hashes, khash_t(u32ptr)* bar
         return;
     }
 
-    if (barcode_code_length != (int)sizeof(uint32_t)) {
-        fprintf(pf_trace_keys_fp,
-                "KEY_WARN barcode_code_length=%d (expected %zu); key checks may be incomplete\n",
-                barcode_code_length, sizeof(uint32_t));
-    }
-
     size_t filtered_total = 0;
     size_t filtered_mismatch = 0;
     khint_t k;
@@ -2762,10 +2760,10 @@ static void pf_trace_validate_keys(data_structures *hashes, khash_t(u32ptr)* bar
         filtered_total++;
         uint32_t key = kh_key(hashes->filtered_hash, k);
         feature_counts *entry = (feature_counts*)kh_val(hashes->filtered_hash, k);
-        uint32_t derived = *(uint32_t*)entry->sequence_code;
+        uint32_t derived = feature_barcode_key(entry->sequence_code, barcode_code_length);
         if (key != derived) {
             filtered_mismatch++;
-            if (barcode_code_length == (int)sizeof(uint32_t)) {
+            if (barcode_code_length <= (int)sizeof(uint32_t)) {
                 unsigned char key_code[sizeof(uint32_t)];
                 char key_barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
                 memcpy(key_code, &key, sizeof(uint32_t));
@@ -2805,7 +2803,7 @@ static void pf_trace_validate_keys(data_structures *hashes, khash_t(u32ptr)* bar
             continue;
         }
         feature_counts *entry = (feature_counts*)kh_val(hashes->filtered_hash, kf);
-        uint32_t derived = *(uint32_t*)entry->sequence_code;
+        uint32_t derived = feature_barcode_key(entry->sequence_code, barcode_code_length);
         if (derived != key) {
             dedup_mismatch++;
             fprintf(pf_trace_keys_fp,
@@ -3083,7 +3081,7 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
         }
 
         // Check if this barcode has any deduplicated counts
-        uint32_t bcode_key = *(uint32_t*)entry->sequence_code;
+        uint32_t bcode_key = feature_barcode_key(entry->sequence_code, barcode_code_length);
         khint_t kdedup = kh_get(u32ptr, barcode_to_deduped_hash, bcode_key);
         if (kdedup != kh_end(barcode_to_deduped_hash)) {
             khash_t(u32u32)* deduped_hash = (khash_t(u32u32)*)kh_val(barcode_to_deduped_hash, kdedup);
@@ -3462,7 +3460,7 @@ int find_variant_match(unsigned char *code, int sequence_index, unsigned char *c
     for (unsigned char i=1; i<4; i++){
         unsigned char mod = code[index] ^ (i << shift );
         mod_code[index]=mod;
-        uint32_t mod_key = *(uint32_t*)mod_code;
+        uint32_t mod_key = feature_barcode_key(mod_code, barcode_code_length);
         khint_t k = kh_get(u32ptr, whitelist_hash, mod_key);
         if (k != kh_end(whitelist_hash)){
             corrected_bases[number_of_variants++]=mod;
@@ -3595,7 +3593,7 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
         //find counts for the barcode
         int total_counts=1;
         unsigned char* barcode =(entry->closest_barcodes) + i*barcode_code_length;
-        uint32_t bcode_key = *(uint32_t*)barcode;
+        uint32_t bcode_key = feature_barcode_key(barcode, barcode_code_length);
         khint_t k = kh_get(u32ptr, hashes->filtered_hash, bcode_key);
         if (k != kh_end(hashes->filtered_hash)){
             feature_counts *s = (feature_counts*)kh_val(hashes->filtered_hash, k);
@@ -4133,7 +4131,7 @@ done:
 }
 
 size_t barcode_code2number(unsigned char *code){
-    uint32_t key_val = *(uint32_t*)code;
+    uint32_t key_val = feature_barcode_key(code, barcode_code_length);
     khint_t k = kh_get(u32ptr, whitelist_hash, key_val);
     if (k == kh_end(whitelist_hash)){
         return 0;
@@ -4199,7 +4197,7 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
         }
 
         string2code(match_barcode, barcode_length, code);
-        uint32_t key = *(uint32_t*)code;
+        uint32_t key = feature_barcode_key(code, barcode_code_length);
         khint_t kw = kh_get(u32ptr, whitelist_hash, key);
         if (kw != kh_end(whitelist_hash)){
             if (trace_namespace) {
@@ -4288,7 +4286,7 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
             string2code(n_match_barcode, barcode_length, code);
             char corrected_barcode[barcode_length+1];   
             feature_decode_bases(code, corrected_barcode, barcode_length);
-            uint32_t key = *(uint32_t*)code;
+            uint32_t key = feature_barcode_key(code, barcode_code_length);
             khint_t k = kh_get(u32ptr, whitelist_hash, key);
             if (k != kh_end(whitelist_hash)){
                 if (number_of_matches){
@@ -5816,7 +5814,7 @@ int pf_direct_consumer_process_views(pf_direct_consumer_state *state,
 
                 unsigned char raw_code[barcode_code_length];
                 string2code(bc_buf, barcode_length, raw_code);
-                uint32_t raw_key = *(uint32_t*)raw_code;
+                uint32_t raw_key = feature_barcode_key(raw_code, barcode_code_length);
                 if (kh_get(u32ptr, whitelist_hash, raw_key) != kh_end(whitelist_hash)) {
                     __sync_add_and_fetch(&state->chem_detect->raw_hits, 1);
                 }
@@ -5824,7 +5822,7 @@ int pf_direct_consumer_process_views(pf_direct_consumer_state *state,
                 translate_nxt_inplace(bc_buf, barcode_length);
                 unsigned char nxt_code[barcode_code_length];
                 string2code(bc_buf, barcode_length, nxt_code);
-                uint32_t nxt_key = *(uint32_t*)nxt_code;
+                uint32_t nxt_key = feature_barcode_key(nxt_code, barcode_code_length);
                 if (kh_get(u32ptr, whitelist_hash, nxt_key) != kh_end(whitelist_hash)) {
                     __sync_add_and_fetch(&state->chem_detect->nxt_hits, 1);
                 }
@@ -6125,7 +6123,7 @@ void *consume_reads(void *arg) {
 
                         unsigned char raw_code[barcode_code_length];
                         string2code(bc_buf, barcode_length, raw_code);
-                        uint32_t raw_key = *(uint32_t*)raw_code;
+                        uint32_t raw_key = feature_barcode_key(raw_code, barcode_code_length);
                         if (kh_get(u32ptr, whitelist_hash, raw_key) != kh_end(whitelist_hash)) {
                             __sync_add_and_fetch(&chem_detect->raw_hits, 1);
                         }
@@ -6133,7 +6131,7 @@ void *consume_reads(void *arg) {
                         translate_nxt_inplace(bc_buf, barcode_length);
                         unsigned char nxt_code[barcode_code_length];
                         string2code(bc_buf, barcode_length, nxt_code);
-                        uint32_t nxt_key = *(uint32_t*)nxt_code;
+                        uint32_t nxt_key = feature_barcode_key(nxt_code, barcode_code_length);
                         if (kh_get(u32ptr, whitelist_hash, nxt_key) != kh_end(whitelist_hash)) {
                             __sync_add_and_fetch(&chem_detect->nxt_hits, 1);
                         }

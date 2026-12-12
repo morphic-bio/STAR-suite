@@ -31,7 +31,7 @@ class ReproducibleLibraryBuildTests(unittest.TestCase):
     def test_pcg_strict_build_and_seeded_sequence_across_paths_and_epochs(self):
         self.check_pcg_header("core/features/libscrna/include")
 
-    def test_legacy_flex_pcg_copy(self):
+    def test_flex_pcg_include_path(self):
         self.check_pcg_header("flex/source/libflex")
 
     def check_pcg_header(self, include_dir):

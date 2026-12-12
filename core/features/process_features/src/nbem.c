@@ -150,9 +150,12 @@ int poisson_irls(const double *X, const int *y, int n_cells, int n_covars,
     double *mu = (double *)malloc(n_cells * sizeof(double));
     double *z = (double *)malloc(n_cells * sizeof(double));
     double *w = (double *)malloc(n_cells * sizeof(double));
-    double *XtWX = (double *)malloc(n_covars * n_covars * sizeof(double));
+    /* Both normal-equation buffers are square, even with fewer cells
+     * than covariates. The solver overwrites its working copy. */
+    const size_t normal_bytes = (size_t)n_covars * n_covars * sizeof(double);
+    double *XtWX = (double *)malloc(normal_bytes);
     double *XtWz = (double *)malloc(n_covars * sizeof(double));
-    double *X_work = (double *)malloc(n_cells * n_covars * sizeof(double));
+    double *X_work = (double *)malloc(normal_bytes);
     
     if (!mu || !z || !w || !XtWX || !XtWz || !X_work) {
         free(mu); free(z); free(w); free(XtWX); free(XtWz); free(X_work);
@@ -235,7 +238,7 @@ int poisson_irls(const double *X, const int *y, int n_cells, int n_covars,
         }
         
         /* Solve normal equations */
-        memcpy(X_work, XtWX, n_covars * n_covars * sizeof(double));
+        memcpy(X_work, XtWX, normal_bytes);
         if (qr_solve(X_work, XtWz, n_covars) != 0) {
             free(mu); free(z); free(w); free(XtWX); free(XtWz); free(X_work);
             return -1;
