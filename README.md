@@ -6,9 +6,10 @@ Its experimental RNA-only modes quantify gene expression in fixed-layout SPLiT-s
 
 The integration results in **substantial speedups** (STAR Suite 1.9.4: **1.6–4.2x for bulk RNA-seq** against an external stepwise pipeline; against Cell Ranger 9.0.1, **3.9x for scRNA-seq**, **4.8–5.8x for Perturb-seq**, and **17–23x for Flex** from the delivered FASTQ, up to **42x** from CBQ input) and a simplified toolchain that can be **installed through pre-compiled binaries** for researchers and agents. **No new external dependencies** are required; the suite is built entirely with the existing STAR toolchain and vendored components. **This is a drop-in replacement for the STAR aligner.**
 
-**STAR Suite v1.13.4** corrects feature-barcode rescue and PIP guide ties,
-separates genomic and transcriptome BAM output, and detects incomplete files.
-[Release](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.13.4) · [Release notes and reprocessing guidance](docs/RELEASE_NOTES_v1.13.4.md).
+**STAR Suite v1.13.5** fixes short feature barcodes, UMI counting in large
+connected groups and Flex sample reporting. It also protects earlier results
+when an output fails.
+[Release](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.13.5) · [Release notes and reprocessing guidance](docs/RELEASE_NOTES_v1.13.5.md).
 The benchmark results below retain their measured release identities.
 GitHub Releases also provides Ubuntu 22.04- and 24.04-built `.deb`
 packages from the same source revision.

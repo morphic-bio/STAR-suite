@@ -4,6 +4,12 @@
 
 Ship discoverable, installable Ubuntu binaries for STAR Suite with low-friction install and clear provenance.
 
+## Release v1.13.5 (2026-12-12)
+
+Tag `v1.13.5` and Debian source version `1.13.5-1` correct feature
+barcode lookup, UMI traversal and Flex reporting. Existing genome indexes
+can be reused. [Release notes](RELEASE_NOTES_v1.13.5.md).
+
 ## Release v1.13.4 (2026-12-11)
 
 Tag `v1.13.4` and Debian source version `1.13.4-1` correct feature rescue,
