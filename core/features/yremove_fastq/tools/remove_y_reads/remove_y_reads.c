@@ -10,7 +10,10 @@
 #include <string.h>
 #include <getopt.h>
 #include <pthread.h>
-#include <semaphore.h>
+#include <errno.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <zlib.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -19,8 +22,13 @@
 #include "htslib/kseq.h"
 #include "htslib/khash.h"
 
-// Initialize kseq for gzFile
-KSEQ_INIT(gzFile, gzread)
+// Older kseq readers expect zero, never a negative byte count. Inspect
+// gzerror separately after the last record to distinguish errors from EOF.
+static int read_chunk(gzFile file, void *buffer, unsigned len) {
+    int n = gzread(file, buffer, len);
+    return n > 0 ? n : 0;
+}
+KSEQ_INIT(gzFile, read_chunk)
 
 // Hash map: key=64-bit hash, value=struct with length + second hash (for collision detection)
 typedef struct {
@@ -106,7 +114,8 @@ khash_t(qname_set) *load_y_bam(const char *bam_path, long *count) {
     char norm[512];
     *count = 0;
     
-    while (sam_read1(fp, hdr, b) >= 0) {
+    int status;
+    while ((status = sam_read1(fp, hdr, b)) >= 0) {
         const char *qname = bam_get_qname(b);
         int qlen = strlen(qname);
         int norm_len = normalize_qname(qname, qlen, norm, sizeof(norm));
@@ -127,8 +136,11 @@ khash_t(qname_set) *load_y_bam(const char *bam_path, long *count) {
     
     bam_destroy1(b);
     bam_hdr_destroy(hdr);
-    sam_close(fp);
-    
+    if (sam_close(fp) != 0 || status < -1) {
+        fprintf(stderr, "Error reading Y alignments from %s\n", bam_path);
+        exit(1);
+    }
+
     fprintf(stderr, "Loaded %ld unique Y read names\n", *count);
     return h;
 }
@@ -173,48 +185,60 @@ static void parse_fastq_name(const char *filename, char *stem, char *ext) {
     }
 }
 
-// Derive output paths
-// Input: /path/to/sample_R1.fastq.gz, outdir=/out
-// Y output: /out/sample_R1_Y.fastq.gz
-// noY output: /out/sample_R1_noY.fastq.gz
-static void derive_output_paths(const char *inpath, const char *outdir,
-                                char *y_path, char *noy_path, int max_len) {
-    char stem[256], ext[32];
-    parse_fastq_name(inpath, stem, ext);
-    
-    const char *dir = outdir;
-    char indir[256] = ".";
-    if (!dir) {
-        // Use input file's directory
-        const char *last_slash = strrchr(inpath, '/');
-        if (last_slash) {
-            int dlen = last_slash - inpath;
-            strncpy(indir, inpath, dlen);
-            indir[dlen] = '\0';
-        }
-        dir = indir;
+// Resolve the directory before comparing names, even for nonexistent outputs.
+typedef struct {
+    char path[PATH_MAX], stage[PATH_MAX], backup[PATH_MAX];
+    bool existing, published;
+} output_t;
+
+typedef struct {
+    const char *input;
+    output_t *outputs;
+    khash_t(qname_set) *y_set;
+    int level;
+    long total, y_count, noy_count;
+    bool ok;
+} fastq_worker_t;
+
+static bool plan_outputs(const char *input, const char *outdir, output_t *pair) {
+    const char *slash = strrchr(input, '/');
+    const char *base = slash ? slash + 1 : input;
+    char stem[256], ext[32], parent[PATH_MAX], dir[PATH_MAX];
+    if (strlen(base) >= sizeof(stem) || strlen(input) >= sizeof(parent)) return false;
+    parse_fastq_name(input, stem, ext);
+    if (!outdir && slash) {
+        size_t n = slash - input + 1;
+        memcpy(parent, input, n);
+        parent[n] = 0;
+        outdir = parent;
     }
-    
-    snprintf(y_path, max_len, "%s/%s_Y%s", dir, stem, ext);
-    snprintf(noy_path, max_len, "%s/%s_noY%s", dir, stem, ext);
+    if (!realpath(outdir ? outdir : ".", dir)) return false;
+    for (int i = 0; i < 2; ++i) {
+        int n = snprintf(pair[i].path, PATH_MAX, "%s/%s_%s%s", dir, stem, i ? "noY" : "Y", ext);
+        if (n < 0 || n >= PATH_MAX) return false;
+    }
+    return true;
 }
 
-// Process single FASTQ file
-static void process_fastq(const char *inpath, gzFile out_y, gzFile out_noy,
-                          khash_t(qname_set) *y_set, long *total, long *y_cnt, long *noy_cnt) {
-    gzFile fp = gzopen(inpath, "r");
-    if (!fp) {
-        fprintf(stderr, "Error: Cannot open %s\n", inpath);
-        return;
-    }
-    
-    gzbuffer(fp, 128 * 1024);  // MANDATORY: large buffer
-    
+static bool process_fastq(fastq_worker_t *worker, gzFile out_y, gzFile out_noy) {
+    gzFile fp = gzopen(worker->input, "rb");
+    if (!fp) return false;
+    gzbuffer(fp, 128 * 1024);
     kseq_t *seq = kseq_init(fp);
     char norm[512];
-    
-    while (kseq_read(seq) >= 0) {
-        // seq->name.s is dynamically allocated, handles any length
+    bool ok = true;
+    khash_t(qname_set) *y_set = worker->y_set;
+    int c;
+    // kseq also accepts FASTA and skips arbitrary text before a header.
+    // Require a complete FASTQ record at every boundary.
+    while ((c = ks_getc(seq->f)) != -1) {
+        if (c == '\n' || c == '\r') continue;
+        seq->last_char = c;
+        if (c != '@' || kseq_read(seq) < 0 || !seq->name.l ||
+            !seq->seq.l || seq->qual.l != seq->seq.l) {
+            ok = false;
+            break;
+        }
         int norm_len = normalize_qname(seq->name.s, seq->name.l, norm, sizeof(norm));
         
         uint64_t h = hash_qname(norm, norm_len);
@@ -232,134 +256,142 @@ static void process_fastq(const char *inpath, gzFile out_y, gzFile out_noy,
         
         gzFile out = is_y ? out_y : out_noy;
         
-        // Write FASTQ record
-        gzprintf(out, "@%s", seq->name.s);
-        if (seq->comment.l) gzprintf(out, " %s", seq->comment.s);
-        gzprintf(out, "\n%s\n+\n%s\n", seq->seq.s, seq->qual.s);
-        
-        (*total)++;
-        if (is_y) (*y_cnt)++; else (*noy_cnt)++;
+        if (gzputs(out, "@") < 0 || gzputs(out, seq->name.s) < 0 ||
+            (seq->comment.l && (gzputs(out, " ") < 0 || gzputs(out, seq->comment.s) < 0)) ||
+            gzputs(out, "\n") < 0 || gzputs(out, seq->seq.s) < 0 ||
+            gzputs(out, "\n+\n") < 0 || gzputs(out, seq->qual.s) < 0 ||
+            gzputs(out, "\n") < 0) {
+            ok = false;
+            break;
+        }
+        ++worker->total;
+        if (is_y) ++worker->y_count;
+        else ++worker->noy_count;
     }
-    
     kseq_destroy(seq);
-    gzclose(fp);
+    int status;
+    gzerror(fp, &status);
+    if (status != Z_OK && status != Z_STREAM_END) ok = false;
+    if (gzclose(fp) != Z_OK) ok = false;
+    return ok;
 }
 
-// Worker thread structure
-typedef struct {
-    char *inpath;
-    char y_path[512];
-    char noy_path[512];
-    khash_t(qname_set) *y_set;
-    int gzip_level;
-    long total, y_count, noy_count;
-    sem_t *thread_sem;  // Shared semaphore
-} fastq_worker_t;
-
-// Worker thread function
-void *worker_thread(void *arg) {
-    fastq_worker_t *w = (fastq_worker_t *)arg;
-    
-    // Acquire semaphore (blocks if at thread limit)
-    sem_wait(w->thread_sem);
-    
-    // Open outputs with gzbuffer
-    char mode[8];
-    snprintf(mode, sizeof(mode), "wb%d", w->gzip_level);
-    gzFile out_y = gzopen(w->y_path, mode);
-    gzFile out_noy = gzopen(w->noy_path, mode);
-    
-    if (!out_y || !out_noy) {
-        fprintf(stderr, "Error: Cannot create output files for %s\n", w->inpath);
-        sem_post(w->thread_sem);
+static gzFile open_stage(output_t *dest, int level) {
+    char mode[] = "wb0";
+    mode[2] += level;
+    const char *base = strrchr(dest->path, '/') + 1;
+    const int prefix = base - dest->path;
+    if (prefix + 20 >= PATH_MAX) return NULL;
+    memcpy(dest->stage, dest->path, prefix);
+    strcpy(dest->stage + prefix, ".ysplit-XXXXXX");
+    int fd = mkstemp(dest->stage);
+    if (fd < 0) {
+        dest->stage[0] = 0;
         return NULL;
     }
-    
-    gzbuffer(out_y, 128 * 1024);
-    gzbuffer(out_noy, 128 * 1024);
-    
-    // Process FASTQ
-    process_fastq(w->inpath, out_y, out_noy, w->y_set,
-                  &w->total, &w->y_count, &w->noy_count);
-    
-    gzclose(out_y);
-    gzclose(out_noy);
-    
-    // Release semaphore
-    sem_post(w->thread_sem);
-    
+    gzFile out = gzdopen(fd, mode);
+    if (!out) close(fd);
+    else gzbuffer(out, 128 * 1024);
+    return out;
+}
+
+static void *worker_thread(void *arg) {
+    fastq_worker_t *w = arg;
+    gzFile y = open_stage(&w->outputs[0], w->level);
+    gzFile noy = open_stage(&w->outputs[1], w->level);
+    w->ok = y && noy && process_fastq(w, y, noy);
+    if (y && gzclose(y) != Z_OK) w->ok = false;
+    if (noy && gzclose(noy) != Z_OK) w->ok = false;
+    if (!w->ok) fprintf(stderr, "Error splitting FASTQ %s after %ld records\n", w->input, w->total);
     return NULL;
 }
 
-// Split all FASTQ files
-static void split_all_fastqs(int num_files, char **paths, const char *outdir,
-                             khash_t(qname_set) *y_set, int num_threads, int gzip_level) {
-    pthread_t *threads = malloc(num_threads * sizeof(pthread_t));
-    fastq_worker_t *workers = malloc(num_files * sizeof(fastq_worker_t));
-    int *file_indices = malloc(num_threads * sizeof(int));  // Map thread slot to file index
-    
-    if (!threads || !workers || !file_indices) {
-        fprintf(stderr, "Error: Memory allocation failed\n");
-        exit(1);
-    }
-    
-    // Initialize semaphore to bound concurrency
-    sem_t thread_sem;
-    sem_init(&thread_sem, 0, num_threads);
-    
-    // Initialize all workers
-    for (int i = 0; i < num_files; i++) {
-        workers[i].inpath = paths[i];
-        derive_output_paths(paths[i], outdir, 
-                           workers[i].y_path, workers[i].noy_path, sizeof(workers[i].y_path));
-        workers[i].y_set = y_set;
-        workers[i].gzip_level = gzip_level;
-        workers[i].thread_sem = &thread_sem;
-        workers[i].total = workers[i].y_count = workers[i].noy_count = 0;
-    }
-    
-    // Process files in batches to avoid creating too many parked threads
-    int next_file = 0;
-    int active_count = 0;
-    
-    while (next_file < num_files || active_count > 0) {
-        // Start new threads up to the limit
-        while (active_count < num_threads && next_file < num_files) {
-            int slot = active_count;
-            file_indices[slot] = next_file;
-            
-            if (pthread_create(&threads[slot], NULL, worker_thread, &workers[next_file]) != 0) {
-                fprintf(stderr, "Error: Failed to create thread for %s\n", paths[next_file]);
-                exit(1);
-            }
-            active_count++;
-            next_file++;
-        }
-        
-        // Wait for at least one thread to complete
-        if (active_count > 0) {
-            // Join the first active thread (blocks until it completes)
-            pthread_join(threads[0], NULL);
-            
-            // Report results for the completed file
-            int completed_file = file_indices[0];
-            fprintf(stderr, "%s: total=%ld Y=%ld noY=%ld\n",
-                    workers[completed_file].inpath, workers[completed_file].total,
-                    workers[completed_file].y_count, workers[completed_file].noy_count);
-            
-            // Shift remaining threads and indices
-            active_count--;
-            for (int i = 0; i < active_count; i++) {
-                threads[i] = threads[i + 1];
-                file_indices[i] = file_indices[i + 1];
+static bool same_file(const struct stat *a, const char *path) {
+    struct stat b;
+    return stat(path, &b) == 0 && a->st_dev == b.st_dev && a->st_ino == b.st_ino;
+}
+
+static bool validate_output(output_t *outputs, int index, const char *bam, char **paths, int n) {
+    output_t *out = &outputs[index];
+    for (int j = 0; j < index; ++j)
+        if (!strcmp(out->path, outputs[j].path)) return false;
+    struct stat st;
+    if (lstat(out->path, &st) != 0) return errno == ENOENT;
+    if (!S_ISREG(st.st_mode) || same_file(&st, bam)) return false;
+    for (int j = 0; j < n; ++j)
+        if (same_file(&st, paths[j])) return false;
+    for (int j = 0; j < index; ++j)
+        if (same_file(&st, outputs[j].path)) return false;
+    out->existing = true;
+    return true;
+}
+
+static bool publish_outputs(output_t *outputs, int n) {
+    for (int i = 0; i < n; ++i) {
+        output_t *out = &outputs[i];
+        if (out->existing) {
+            strcpy(out->backup, out->stage);
+            strcat(out->backup, ".old");
+            if (link(out->path, out->backup) != 0) {
+                out->backup[0] = 0;
+                return false;
             }
         }
+        if (rename(out->stage, out->path) != 0) return false;
+        out->published = true;
     }
-    
-    sem_destroy(&thread_sem);
-    free(threads);
+    return true;
+}
+
+static bool split_all_fastqs(int n, char **paths, const char *outdir, const char *bam,
+                             khash_t(qname_set) *y_set, int limit, int level) {
+    if (limit > n) limit = n;
+    pthread_t *threads = calloc(limit, sizeof(*threads));
+    fastq_worker_t *workers = calloc(n, sizeof(*workers));
+    output_t *outputs = calloc(2 * n, sizeof(*outputs));
+    bool ok = threads && workers && outputs;
+    for (int i = 0; ok && i < n; ++i) {
+        workers[i] = (fastq_worker_t){.input=paths[i], .outputs=&outputs[2*i], .y_set=y_set, .level=level};
+        ok = plan_outputs(paths[i], outdir, workers[i].outputs);
+        if (!ok) fprintf(stderr, "Error deriving outputs for %s\n", paths[i]);
+    }
+    for (int i = 0; ok && i < 2*n; ++i) {
+        ok = validate_output(outputs, i, bam, paths, n);
+        if (!ok) fprintf(stderr, "Invalid or duplicate output: %s\n", outputs[i].path);
+    }
+    // Bound live workers and join every started thread, including on error.
+    int started = 0, joined = 0;
+    while ((ok && started < n) || joined < started) {
+        if (ok && started < n && started - joined < limit) {
+            if (pthread_create(&threads[started % limit], NULL, worker_thread, &workers[started])) {
+                fprintf(stderr, "Failed to create worker for %s\n", paths[started]);
+                ok = false;
+            } else ++started;
+        } else {
+            pthread_join(threads[joined % limit], NULL);
+            fastq_worker_t *w = &workers[joined++];
+            if (!w->ok) ok = false;
+            else fprintf(stderr, "%s: total=%ld Y=%ld noY=%ld\n", w->input, w->total, w->y_count, w->noy_count);
+        }
+    }
+    if (ok && !publish_outputs(outputs, 2*n)) {
+        perror("Failed to install split FASTQs");
+        ok = false;
+    }
+    for (int i = 0; outputs && i < 2*n; ++i) {
+        output_t *out = &outputs[i];
+        if (!ok && out->published) {
+            if (out->existing) {
+                if (rename(out->backup, out->path))
+                    fprintf(stderr, "Could not restore %s from %s\n", out->path, out->backup);
+            } else unlink(out->path);
+        } else if (*out->backup) unlink(out->backup);
+        if (!out->published && *out->stage) unlink(out->stage);
+    }
+    free(outputs);
     free(workers);
-    free(file_indices);
+    free(threads);
+    return ok;
 }
 
 static void print_usage(const char *prog) {
@@ -427,9 +459,9 @@ int main(int argc, char **argv) {
     // Split FASTQs
     int num_files = argc - optind;
     char **fastq_paths = &argv[optind];
-    split_all_fastqs(num_files, fastq_paths, outdir, y_set, num_threads, gzip_level);
+    bool ok = split_all_fastqs(num_files, fastq_paths, outdir, ybam_path, y_set, num_threads, gzip_level);
     
     kh_destroy(qname_set, y_set);
-    return 0;
+    return ok ? 0 : 1;
 }
 
