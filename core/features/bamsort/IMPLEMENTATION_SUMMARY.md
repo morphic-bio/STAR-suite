@@ -1,5 +1,22 @@
 # Internal Spill-to-Disk Sorter Implementation Summary
 
+## Current spill behavior and tests
+
+The [current sorter](source/SamtoolsSorter.cpp) creates a unique file for
+each spill, including when coordinate output and unsorted CB/UB buffering
+share a directory. It records expected byte and record counts in memory,
+checks writes and close, and exits on incomplete reads. FIFO output follows
+the order in which buffers were taken for spilling. Coordinate sorting uses
+coordinate, strand and input order, with unmapped records last.
+
+Run `make -C core/legacy/source test_SamtoolsSorter` from the repository
+root. The [regression test](test/SamtoolsSorter_test.cpp) covers both modes,
+simultaneous sorters, record order and metadata, failed writes, missing
+files and truncation before and during the merge.
+
+The implementation notes below describe the original design. Their QNAME
+tie-break, spill counter and test build instructions have been superseded.
+
 ## Overview
 
 This document summarizes the implementation of an internal spill-to-disk coordinate-sorting backend for STAR-Flex, selectable via `--outBAMsortMethod samtools`. The implementation uses raw BAM buffer sorting with bounded-memory spill-to-disk and k-way merge, implemented as an internal STAR component (no samtools code vendoring required).

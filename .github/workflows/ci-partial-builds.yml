@@ -32,6 +32,9 @@ jobs:
               sudo apt-get remove -y libhts-dev
             fi
           fi
+          if [ '${{ matrix.target }}' = host-api ]; then
+            sudo apt-get install -y --no-install-recommends samtools
+          fi
       - name: Check dependency generation and discovery
         run: |
           python3 tests/test_parameters_default_generation.py
@@ -43,6 +46,16 @@ jobs:
           MAKE_JOBS: "4"
           OUT_ROOT: ${{ runner.temp }}/partial-build
         run: bash tests/run_partial_make_regression.sh '${{ matrix.target }}'
+      - name: Check BAM spills, samtools sort parity and simultaneous tagged outputs
+        if: matrix.target == 'host-api'
+        working-directory: ${{ runner.temp }}/partial-build/host-api/source
+        env:
+          STAR_BIN: ${{ runner.temp }}/partial-build/host-api/source/core/legacy/source/STAR
+          BAMSORT_BYTE_PARITY_OUTDIR: ${{ runner.temp }}/partial-build/host-api/bam-parity
+        run: |
+          make -C core/legacy/source -j4 test_SamtoolsSorter
+          bash tests/run_bamsort_samtools_byte_parity.sh
+          python3 tests/test_bamsort_dual_output.py
       - name: Preserve build logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,6 +64,8 @@ jobs:
           path: |
             ${{ runner.temp }}/partial-build/summary.tsv
             ${{ runner.temp }}/partial-build/*/build.log
+            ${{ runner.temp }}/partial-build/host-api/bam-parity/summary.tsv
+            ${{ runner.temp }}/partial-build/host-api/bam-parity/**/*.log
       - name: Validate plain scRNA counts in independently built core
         if: matrix.target == 'core' || matrix.target == 'core-static'
         env:

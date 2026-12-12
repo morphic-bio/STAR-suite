@@ -10,89 +10,92 @@
 #include <pthread.h>
 #include <queue>
 #include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
 
-// SpillFileReader implementation for k-way merge
+[[noreturn]] void SamtoolsSorter::spillError(const string& path, const string& reason, int code) {
+    const string message = "EXITING because of fatal ERROR: BAM spill file " + path + ": " + reason +
+        "\nSOLUTION: check temporary storage, free space and the open file limit.";
+    exitWithError(message, std::cerr, P_.inOut->logMain, code, P_);
+    std::exit(code);
+}
+
+// The writer's record count distinguishes normal exhaustion from a short file,
+// even when a whole number of records disappeared. Check sizes before merging.
 struct SamtoolsSorter::SpillFileReader {
+    SamtoolsSorter& owner;
+    const SpillFile& file;
     ifstream stream;
     BAMRecord currentRecord;
-    bool hasRecord;
-    string filename;
+    uint64_t remaining;
+    bool hasRecord = false;
     int sourceId;
-    
-    SpillFileReader(const string& fname, int id) : hasRecord(false), filename(fname), sourceId(id) {
-        stream.open(fname.c_str(), std::ios::binary);
+
+    SpillFileReader(SamtoolsSorter& sorter, size_t id)
+        : owner(sorter), file(sorter.spillFiles_[id]),
+          stream(file.path, std::ios::binary | std::ios::ate),
+          remaining(file.records), sourceId(static_cast<int>(id)) {
+        if (!stream) owner.spillError(file.path, "cannot open for reading", EXIT_CODE_FILE_OPEN);
+        if (stream.tellg() != static_cast<std::streamoff>(file.bytes)) {
+            owner.spillError(file.path, "wrong size, expected " + to_string(file.bytes) +
+                             " bytes for " + to_string(file.records) + " records", EXIT_CODE_INCONSISTENT_DATA);
+        }
+        if (!stream.seekg(0)) owner.spillError(file.path, "cannot rewind", EXIT_CODE_INPUT_FILES);
     }
-    
+
     bool readNext() {
-        if (!stream.good()) {
-            hasRecord = false;
-            return false;
-        }
-        uint32_t size;
-        uint8_t hasYFlag;
-        uint32_t readId;
-        uint64_t inputOrder;
-        
-        stream.read(reinterpret_cast<char*>(&size), sizeof(uint32_t));
-        if (stream.eof()) {
-            hasRecord = false;
-            return false;
-        }
-        
-        stream.read(reinterpret_cast<char*>(&hasYFlag), sizeof(uint8_t));
-        if (!stream.good()) {
-            hasRecord = false;
-            return false;
-        }
-        
-        stream.read(reinterpret_cast<char*>(&readId), sizeof(uint32_t));
-        if (!stream.good()) {
+        if (remaining == 0) {
+            if (stream.peek() != std::char_traits<char>::eof() || stream.bad()) {
+                owner.spillError(file.path, "unexpected data or read error after last record",
+                                 EXIT_CODE_INCONSISTENT_DATA);
+            }
             hasRecord = false;
             return false;
         }
 
-        stream.read(reinterpret_cast<char*>(&inputOrder), sizeof(uint64_t));
-        if (!stream.good()) {
-            hasRecord = false;
-            return false;
+        uint32_t size;
+        uint8_t hasYFlag;
+        if (!stream.read(reinterpret_cast<char*>(&size), sizeof(size)) ||
+            !stream.read(reinterpret_cast<char*>(&hasYFlag), sizeof(hasYFlag)) ||
+            !stream.read(reinterpret_cast<char*>(&currentRecord.readId), sizeof(currentRecord.readId)) ||
+            !stream.read(reinterpret_cast<char*>(&currentRecord.inputOrder), sizeof(currentRecord.inputOrder))) {
+            owner.spillError(file.path, "cannot read complete record header", EXIT_CODE_INPUT_FILES);
         }
-        
+        if (size < 36 || size > file.maxRecordSize || hasYFlag > 1) {
+            owner.spillError(file.path, "invalid record header", EXIT_CODE_INCONSISTENT_DATA);
+        }
         currentRecord.size = size;
         currentRecord.hasY = (hasYFlag != 0);
-        currentRecord.readId = readId;
-        currentRecord.inputOrder = inputOrder;
-        if (currentRecord.data) delete[] currentRecord.data;
+        delete[] currentRecord.data;
+        currentRecord.data = nullptr;
         currentRecord.data = new char[size];
-        stream.read(currentRecord.data, size);
-        
-        if (stream.good()) {
-            hasRecord = true;
-            return true;
-        } else {
-            hasRecord = false;
-            return false;
+        if (!stream.read(currentRecord.data, size)) {
+            owner.spillError(file.path, "cannot read complete BAM record", EXIT_CODE_INPUT_FILES);
         }
-    }
-    
-    ~SpillFileReader() {
-        if (stream.is_open()) stream.close();
+        uint32_t blockSize;
+        memcpy(&blockSize, currentRecord.data, sizeof(blockSize));
+        if (blockSize != size - sizeof(blockSize)) {
+            owner.spillError(file.path, "inconsistent BAM block size", EXIT_CODE_INCONSISTENT_DATA);
+        }
+        --remaining;
+        hasRecord = true;
+        return true;
     }
 };
 
 SamtoolsSorter::SamtoolsSorter(uint64_t maxRAM, int nThreads, const string& tmpDir, Parameters& P, bool noSort)
     : maxRAM_(maxRAM), nThreads_(nThreads), tmpDir_(tmpDir), P_(P), noSort_(noSort),
-      currentRAM_(0), nextInputOrder_(0), spillFileCounter_(0), finalized_(false),
+      currentRAM_(0), nextInputOrder_(0), finalized_(false),
       fifoRecordIdx_(0), fifoSpillFileIdx_(0)
 {
     records_.reserve(100000); // Pre-allocate space
     pthread_mutex_init(&bufferMutex_, nullptr);
-    pthread_mutex_init(&spillFileCounterMutex_, nullptr);
 }
 
 SamtoolsSorter::~SamtoolsSorter() {
     cleanupSpillFiles();
     pthread_mutex_destroy(&bufferMutex_);
-    pthread_mutex_destroy(&spillFileCounterMutex_);
 }
 
 
@@ -131,6 +134,7 @@ void SamtoolsSorter::addRecord(const char* bamData, uint32_t bamSize, uint32_t r
 void SamtoolsSorter::sortAndSpill() {
     // Lock only to extract records, then release for sorting/writing
     std::vector<BAMRecord> recordsToSpill;
+    size_t ordinal;
     {
         pthread_mutex_lock(&bufferMutex_);
         if (records_.empty()) {
@@ -138,6 +142,9 @@ void SamtoolsSorter::sortAndSpill() {
             return;
         }
         // Move all records out (no copy due to move semantics)
+        // Reserve the FIFO position before concurrent writers release the lock.
+        ordinal = spillFiles_.size();
+        spillFiles_.emplace_back();
         recordsToSpill = std::move(records_);
         records_.clear();
         currentRAM_ = 0;
@@ -149,45 +156,43 @@ void SamtoolsSorter::sortAndSpill() {
         std::sort(recordsToSpill.begin(), recordsToSpill.end(), BAMRecordComparator());
     }
     
-    // Write sorted chunk to temp file with SortKey fields serialized explicitly
-    // Protect spillFileCounter_ from concurrent access
-    int spillFileNum;
-    {
-        pthread_mutex_lock(&spillFileCounterMutex_);
-        spillFileNum = spillFileCounter_++;
-        pthread_mutex_unlock(&spillFileCounterMutex_);
+    // The coordinate sorter and CB/UB buffer can share a temporary directory.
+    SpillFile spill;
+    spill.path = tmpDir_ + "/samtools_sort_spill_XXXXXX.dat";
+    const int fd = mkstemps(&spill.path[0], 4);
+    if (fd < 0) spillError(spill.path, "cannot create", EXIT_CODE_FILE_OPEN);
+    FILE* out = fdopen(fd, "wb");
+    if (!out) {
+        close(fd);
+        remove(spill.path.c_str());
+        spillError(spill.path, "cannot open for writing", EXIT_CODE_FILE_OPEN);
     }
-    string spillFile = tmpDir_ + "/samtools_sort_spill_" + to_string(spillFileNum) + ".dat";
-    
-    ofstream spillStream(spillFile.c_str(), std::ios::binary);
-    if (!spillStream) {
-        ostringstream errOut;
-        errOut << "EXITING because of fatal ERROR: could not open spill file: " << spillFile << "\n";
-        errOut << "SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
-        exitWithError(errOut.str(), std::cerr, P_.inOut->logMain, EXIT_CODE_PARAMETER, P_);
+
+    // [bamSize:uint32][hasY:uint8][readId:uint32][inputOrder:uint64][bamData:bytes]
+    bool ok = true;
+    for (const auto& record : recordsToSpill) {
+        const uint8_t hasYFlag = record.hasY ? 1 : 0;
+        if (fwrite(&record.size, sizeof(record.size), 1, out) != 1 ||
+            fwrite(&hasYFlag, sizeof(hasYFlag), 1, out) != 1 ||
+            fwrite(&record.readId, sizeof(record.readId), 1, out) != 1 ||
+            fwrite(&record.inputOrder, sizeof(record.inputOrder), 1, out) != 1 ||
+            fwrite(record.data, 1, record.size, out) != record.size) {
+            ok = false;
+            break;
+        }
+        spill.bytes += sizeof(record.size) + sizeof(hasYFlag) + sizeof(record.readId)
+                     + sizeof(record.inputOrder) + record.size;
+        spill.maxRecordSize = std::max(spill.maxRecordSize, record.size);
+        ++spill.records;
     }
-    
-    // Write records to spill file with minimal metadata
-    // Format: [bamSize:uint32][hasY:uint8][readId:uint32][inputOrder:uint64][bamData:bytes]
-    for (auto& record : recordsToSpill) {
-        uint32_t size = record.size;
-        uint8_t hasYFlag = record.hasY ? 1 : 0;
-        spillStream.write(reinterpret_cast<const char*>(&size), sizeof(uint32_t));
-        spillStream.write(reinterpret_cast<const char*>(&hasYFlag), sizeof(uint8_t));
-        spillStream.write(reinterpret_cast<const char*>(&record.readId), sizeof(uint32_t));
-        spillStream.write(reinterpret_cast<const char*>(&record.inputOrder), sizeof(uint64_t));
-        spillStream.write(record.data, record.size);
+    if (ferror(out)) ok = false;
+    if (fclose(out) != 0 || !ok) {
+        remove(spill.path.c_str());
+        spillError(spill.path, "write or close failed", EXIT_CODE_FILE_WRITE);
     }
-    
-    spillStream.close();
-    
-    // Store spill file name (will be used for k-way merge)
-    // Use spillFileCounterMutex_ since we're already protecting counter access
-    {
-        pthread_mutex_lock(&spillFileCounterMutex_);
-        spillFiles_.push_back(spillFile);
-        pthread_mutex_unlock(&spillFileCounterMutex_);
-    }
+    pthread_mutex_lock(&bufferMutex_);
+    spillFiles_[ordinal] = std::move(spill);
+    pthread_mutex_unlock(&bufferMutex_);
 }
 
 void SamtoolsSorter::finalize() {
@@ -200,23 +205,19 @@ void SamtoolsSorter::finalize() {
         std::sort(records_.begin(), records_.end(), BAMRecordComparator());
     }
     
+    // Every registered file contains at least one record. Never skip a reader,
+    // since the merge heap uses its ordinal as an index into spillReaders_.
+    for (size_t i = 0; i < spillFiles_.size(); ++i) {
+        spillReaders_.push_back(new SpillFileReader(*this, i));
+        spillReaders_.back()->readNext();
+    }
     if (noSort_) {
-        // Deterministic order mode: emit spill files first (in creation order), then in-memory records
-        // Initialize iteration state
         fifoRecordIdx_ = 0;
         fifoSpillFileIdx_ = 0;
-        
-        // Open spill file readers
-        for (size_t i = 0; i < spillFiles_.size(); i++) {
-            SpillFileReader* reader = new SpillFileReader(spillFiles_[i], static_cast<int>(i));
-            reader->readNext();  // Prime the reader with the first record
-            spillReaders_.push_back(reader);
-        }
     } else {
-        // Initialize k-way merge with spill files
         initializeKWayMerge();
     }
-    
+
     finalized_ = true;
     pthread_mutex_unlock(&bufferMutex_);
 }
@@ -254,32 +255,25 @@ void SamtoolsSorter::initializeKWayMerge() {
         mergeHeap_.push_back(std::move(entry));
     }
     
-    // Open all spill files for reading and add first record from each to heap
-    for (size_t i = 0; i < spillFiles_.size(); i++) {
-        SpillFileReader* reader = new SpillFileReader(spillFiles_[i], static_cast<int>(i));
-        if (reader->readNext()) {
-            HeapEntry entry;
-            entry.coordKey = SamtoolsSorterHelpers::computeCoordKey(reader->currentRecord.data);
-            entry.reverseKey = SamtoolsSorterHelpers::computeReverseKey(reader->currentRecord.data);
-            entry.readId = reader->currentRecord.readId;
-            entry.inputOrder = reader->currentRecord.inputOrder;
-            entry.sourceId = reader->sourceId;
-            entry.recordIdx = 0;  // Unused for spill files
-            entry.bamPtr = reader->currentRecord.data;  // Pointer to BAM buffer for recomputing coord
-            // CRITICAL: Copy record data into heap entry so it persists after readNext() advances
-            entry.record.size = reader->currentRecord.size;
-            entry.record.hasY = reader->currentRecord.hasY;
-            entry.record.readId = reader->currentRecord.readId;
-            entry.record.inputOrder = reader->currentRecord.inputOrder;
-            entry.record.data = new char[reader->currentRecord.size];
-            memcpy(entry.record.data, reader->currentRecord.data, reader->currentRecord.size);
-            mergeHeap_.push_back(std::move(entry));
-            spillReaders_.push_back(reader);
-        } else {
-            delete reader;
-        }
+    for (SpillFileReader* reader : spillReaders_) {
+        HeapEntry entry;
+        entry.coordKey = SamtoolsSorterHelpers::computeCoordKey(reader->currentRecord.data);
+        entry.reverseKey = SamtoolsSorterHelpers::computeReverseKey(reader->currentRecord.data);
+        entry.readId = reader->currentRecord.readId;
+        entry.inputOrder = reader->currentRecord.inputOrder;
+        entry.sourceId = reader->sourceId;
+        entry.recordIdx = 0;  // Unused for spill files
+        entry.bamPtr = reader->currentRecord.data;  // Pointer to BAM buffer for recomputing coord
+        // CRITICAL: Copy record data into heap entry so it persists after readNext() advances
+        entry.record.size = reader->currentRecord.size;
+        entry.record.hasY = reader->currentRecord.hasY;
+        entry.record.readId = reader->currentRecord.readId;
+        entry.record.inputOrder = reader->currentRecord.inputOrder;
+        entry.record.data = new char[reader->currentRecord.size];
+        memcpy(entry.record.data, reader->currentRecord.data, reader->currentRecord.size);
+        mergeHeap_.push_back(std::move(entry));
     }
-    
+
     // Build min-heap using explicit comparator: coord, strand, then input order.
     std::make_heap(mergeHeap_.begin(), mergeHeap_.end(), heapLess_);
 }
@@ -431,8 +425,8 @@ void SamtoolsSorter::cleanupSpillFiles() {
     spillReaders_.clear();
     
     // Delete spill files
-    for (const string& spillFile : spillFiles_) {
-        remove(spillFile.c_str());
+    for (const SpillFile& spillFile : spillFiles_) {
+        remove(spillFile.path.c_str());
     }
     spillFiles_.clear();
 }

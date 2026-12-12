@@ -79,11 +79,23 @@ Tag policy:
 PR, dev-release, master, and release workflows call `ci-partial-builds.yml`.
 Publishing waits for this gate. Each matrix job starts from a fresh source
 export and runs **one** target without first building `core` or `all`:
-`core`, `core-static`, `core-htslib`, `release-companion-tools`,
+`core`, `core-static`, `core-htslib`, `host-api`, `release-companion-tools`,
 `star-feature-call`, `feature-barcodes-tools`, `process-features-lib`, and
 `yremove-tools`. Only the standalone feature-tools job installs system HTSlib
 headers; the other jobs must use the bundled copy. Logs are retained as
 workflow artifacts.
+
+The `host-api` job uses its freshly built STAR and host library for three
+mandatory BAM checks. The job installs the `samtools` command for comparison.
+
+- `make -C core/legacy/source test_SamtoolsSorter` checks sorted and FIFO
+  spill integrity, shared temporary directories and failures during I/O.
+- `bash tests/run_bamsort_samtools_byte_parity.sh` compares single-end and
+  paired-end BAMs with `samtools sort` after decompression.
+- `python3 tests/test_bamsort_dual_output.py` requests sorted and unsorted
+  BAMs with CB/UB tags in one run. It checks each read against the input
+  and compares the full records and their order with separate output runs
+  and a run that fits in memory.
 
 `tests/test_htslib_build_discovery.py` also checks custom HTSlib prefixes,
 include overrides, missing dependencies, the default bundled includes, switching

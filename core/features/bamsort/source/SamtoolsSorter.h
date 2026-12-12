@@ -142,10 +142,15 @@ private:
     uint64_t nextInputOrder_;
     
     // Spill files for when memory limit is exceeded
-    std::vector<string> spillFiles_;
-    pthread_mutex_t spillFileCounterMutex_;  // Protects spillFileCounter_ from concurrent access
-    int spillFileCounter_;
-    
+    struct SpillFile {
+        string path;
+        uint64_t records = 0;
+        uint64_t bytes = 0;
+        uint32_t maxRecordSize = 0;
+    };
+    std::vector<SpillFile> spillFiles_;  // Ordered by buffer extraction under bufferMutex_
+    [[noreturn]] void spillError(const string& path, const string& reason, int code);
+
     // Forward declaration - SpillFileReader defined in .cpp file
     struct SpillFileReader;
     std::vector<SpillFileReader*> spillReaders_;

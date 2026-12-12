@@ -696,11 +696,9 @@ test_gene_resolver: GeneResolver.o
 	../test/test_gene_resolver
 
 .PHONY: test_SamtoolsSorter
-test_SamtoolsSorter: CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS)
-test_SamtoolsSorter: LDFLAGS := $(LDFLAGSextra) $(LDFLAGS_shared) $(LDFLAGS)
-test_SamtoolsSorter: Depend.list parametersDefault.xxd libflex libtrim libem $(OBJECTS_NO_MAIN)
-	$(CXX) $(CXXFLAGS) ../test/SamtoolsSorter_test.cpp $(OBJECTS_NO_MAIN) $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(LIBEM_LIB) $(LDFLAGS) -o ../test/samtools_sorter_test
-	../test/samtools_sorter_test
+test_SamtoolsSorter: libstar_suite $(BAMSORT_DIR)/test/SamtoolsSorter_test.cpp
+	$(CXX) $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS) $(BAMSORT_DIR)/test/SamtoolsSorter_test.cpp $(STAR_HOST_LIB) $(STAR_HOST_LINK_ARGS) $(LDFLAGSextra) $(LDFLAGS) -o ../test/test_samtools_sorter
+	../test/test_samtools_sorter
 
 .PHONY: test_trim_parity
 test_trim_parity: libtrim

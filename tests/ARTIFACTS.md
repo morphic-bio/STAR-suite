@@ -4,6 +4,18 @@ This file tracks where **test outputs and artifacts** should live and what is
 expected to be **untracked** in git. If you add a new smoke/regression test,
 update this file with its output location.
 
+## BAM sorter integrity checks
+
+`make -C core/legacy/source test_SamtoolsSorter` builds the ignored
+`core/legacy/test/test_samtools_sorter` executable and uses a temporary
+`/tmp/samtools_sorter_test_XXXXXX/` directory. The dual-output regression
+uses `$TMPDIR/star-bam-dual-*/` for synthetic FASTQs, the reference and BAMs.
+Both tests clean up after success. CI retains the samtools comparison summary
+and logs under `host-api/bam-parity/` in the `partial-build-host-api` artifact.
+
+Local review fixtures and validation receipts for the BAM and TranscriptVB
+repairs live in the ignored `tests/module_review_output_20261211/` directory.
+
 ## Feature UMI neighbor regression
 
 `test_umi_neighbors.py` writes synthetic FASTQs and feature matrices under

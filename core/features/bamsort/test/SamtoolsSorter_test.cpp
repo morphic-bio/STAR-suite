@@ -9,6 +9,11 @@
 #include <algorithm>
 #include <cstdlib>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <sys/resource.h>
+#include <csignal>
+#include <fstream>
+#include <stdexcept>
 
 static std::vector<char> make_bam_record(int32_t tid, int32_t pos,
                                          const std::string& qname,
@@ -61,201 +66,136 @@ static std::string get_qname(const char* bam) {
     return std::string(q, q + l_qname);
 }
 
-int main() {
-    Parameters P;
-    // Use unique temp dir per test run
-    P.outBAMsortTmpDir = "/tmp/samtools_sorter_test_" + std::to_string(getpid());
-    
-    // Clean up any existing test directory
-    system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-    mkdir(P.outBAMsortTmpDir.c_str(), 0755);
-
-    // Test 1: Multiple records per spill file
-    // Set maxRAM to allow 2-3 records before spilling (~150 bytes for 3 records)
-    // This ensures each spill file contains multiple records, exercising the ownership path
-    std::cout << "Test 1: Multiple records per spill file\n";
-    SamtoolsSorter sorter1(150, 1, P.outBAMsortTmpDir, P);
-
-    // Create records that will be grouped into spill files with multiple records each
-    // With maxRAM=150, we can fit ~3 records before spilling, ensuring multiple records per spill
-    auto r1 = make_bam_record(0, 10, "readB", 0, -1, -1, 0);
-    auto r2 = make_bam_record(0, 10, "readA", 0, -1, -1, 0);
-    auto r3 = make_bam_record(0, 10, "readC", 0, -1, -1, 0);
-    auto r4 = make_bam_record(0, 20, "readD", 0, -1, -1, 0);
-    auto r5 = make_bam_record(0, 20, "readE", 0, -1, -1, 0);
-    auto r6 = make_bam_record(0, 20, "readF", 0, -1, -1, 0);
-    auto r7 = make_bam_record(0, 30, "readG", 0, -1, -1, 0);
-    // Unmapped (should be last)
-    auto r8 = make_bam_record(-1, -1, "zzz", 0, -1, -1, 0);
-
-    uint32_t readId1 = 200;  // Higher readId
-    uint32_t readId2 = 100;  // Lower readId (will sort first)
-    uint32_t readId3 = 300;
-    uint32_t readId4 = 400;
-    uint32_t readId5 = 500;
-    uint32_t readId6 = 600;
-    uint32_t readId7 = 700;
-    uint32_t readId8 = 800;
-    
-    // Add records - with maxRAM=150, records 1-3 will be in first spill, 4-6 in second, etc.
-    // This ensures each spill file contains multiple records, exercising the ownership path
-    sorter1.addRecord(r1.data(), r1.size(), readId1, false);
-    sorter1.addRecord(r2.data(), r2.size(), readId2, false);
-    sorter1.addRecord(r3.data(), r3.size(), readId3, false);
-    sorter1.addRecord(r4.data(), r4.size(), readId4, false);
-    sorter1.addRecord(r5.data(), r5.size(), readId5, false);
-    sorter1.addRecord(r6.data(), r6.size(), readId6, false);
-    sorter1.addRecord(r7.data(), r7.size(), readId7, false);
-    sorter1.addRecord(r8.data(), r8.size(), readId8, false);
-    
-    // Check spill files before finalize
-    DIR* dir = opendir(P.outBAMsortTmpDir.c_str());
-    int spillCount1 = 0;
-    if (dir != nullptr) {
-        struct dirent* entry;
-        while ((entry = readdir(dir)) != nullptr) {
-            std::string name(entry->d_name);
-            if (name.find("samtools_sort_spill_") == 0 && name.find(".dat") != std::string::npos) {
-                spillCount1++;
-            }
-        }
-        closedir(dir);
+static std::vector<std::string> spills(const std::string& path) {
+    std::vector<std::string> files;
+    DIR* dir = opendir(path.c_str());
+    if (!dir) throw std::runtime_error("cannot list test directory");
+    while (auto* entry = readdir(dir)) {
+        std::string name(entry->d_name);
+        if (name.find("samtools_sort_spill_") == 0) files.push_back(path + "/" + name);
     }
-    
-    sorter1.finalize();
-
-    std::vector<std::string> out1;
-    std::vector<uint32_t> readIds1;
-    const char* bam = nullptr;
-    uint32_t size = 0;
-    uint32_t readId = 0;
-    bool hasY = false;
-    
-    // CRITICAL TEST: Exercise multiple records per spill file
-    // With maxRAM=150, each spill file contains 2-3 records. During merge, readNext() advances
-    // through multiple records in each spill file. This exercises the original bug where
-    // readNext() would advance before returning, invalidating the returned pointer.
-    // The fix uses returnedRecord_ buffer to preserve data until next call.
-    while (sorter1.nextRecord(&bam, &size, &readId, &hasY)) {
-        // Verify the returned pointer is valid and points to correct data
-        if (bam == nullptr || size == 0) {
-            std::cerr << "FAIL Test 1: invalid BAM pointer or size\n";
-            system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-            return 1;
-        }
-        
-        // Extract QNAME and verify it's valid (not garbage from freed memory)
-        std::string qname = get_qname(bam);
-        if (qname.empty() || qname.size() > 100) {  // Sanity check: QNAME shouldn't be empty or huge
-            std::cerr << "FAIL Test 1: invalid QNAME extracted: '" << qname << "' (size=" << qname.size() << ")\n";
-            std::cerr << "This indicates the returned pointer points to invalid/freed memory\n";
-            std::cerr << "This would happen with the original bug where readNext() advanced before returning\n";
-            system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-            return 1;
-        }
-        
-        out1.push_back(qname);
-        readIds1.push_back(readId);
-    }
-
-    // Expected order: coord (tid<<32|pos) then readId
-    // Records at coord (0,10): readId2=100, readId1=200, readId3=300
-    // Records at coord (0,20): readId4=400, readId5=500, readId6=600
-    // Records at coord (0,30): readId7=700
-    // Unmapped: readId8=800
-    if (out1.size() != 8 ||
-        out1[0] != "readA" ||  // readId=100, coord=(0,10)
-        out1[1] != "readB" ||  // readId=200, coord=(0,10)
-        out1[2] != "readC" ||  // readId=300, coord=(0,10)
-        out1[3] != "readD" ||  // readId=400, coord=(0,20)
-        out1[4] != "readE" ||  // readId=500, coord=(0,20)
-        out1[5] != "readF" ||  // readId=600, coord=(0,20)
-        out1[6] != "readG" ||  // readId=700, coord=(0,30)
-        out1[7] != "zzz") {    // unmapped, coord=(INT32_MAX, INT32_MAX)
-        std::cerr << "FAIL Test 1: unexpected order\n";
-        std::cerr << "Expected: readA readB readC readD readE readF readG zzz\n";
-        std::cerr << "Got: ";
-        for (const auto& qname : out1) std::cerr << qname << " ";
-        std::cerr << "\n";
-        system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-        return 1;
-    }
-    
-    // Verify readId round-trips through spill/merge unchanged
-    if (readIds1.size() != 8) {
-        std::cerr << "FAIL Test 1: expected 8 readId values, got " << readIds1.size() << "\n";
-        system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-        return 1;
-    }
-    std::vector<uint32_t> expectedReadIds1 = {readId2, readId1, readId3, readId4, readId5, readId6, readId7, readId8};
-    if (readIds1 != expectedReadIds1) {
-        std::cerr << "FAIL Test 1: readId round-trip mismatch\n";
-        std::cerr << "Expected: ";
-        for (auto r : expectedReadIds1) std::cerr << r << " ";
-        std::cerr << "\nGot: ";
-        for (auto r : readIds1) std::cerr << r << " ";
-        std::cerr << "\n";
-        system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-        return 1;
-    }
-    
-    // Verify spill files were created (with maxRAM=150 and 8 records, should create multiple spills)
-    if (spillCount1 == 0) {
-        std::cerr << "FAIL Test 1: No spill files created (expected with maxRAM=150 and 8 records)\n";
-        system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-        return 1;
-    }
-    
-    // With maxRAM=150 and 8 records, we should have multiple spill files with multiple records each
-    if (spillCount1 < 2) {
-        std::cerr << "WARNING Test 1: Only " << spillCount1 << " spill file(s) created\n";
-        std::cerr << "Expected multiple spill files with multiple records each to fully exercise the bug scenario\n";
-    } else {
-        std::cout << "Test 1 passed: " << spillCount1 << " spill file(s) created with multiple records each\n";
-    }
-    
-    // Clean up for next test
-    system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-    mkdir(P.outBAMsortTmpDir.c_str(), 0755);
-    
-    // Test 2: Single record per spill (extreme case)
-    std::cout << "Test 2: Single record per spill file (extreme case)\n";
-    SamtoolsSorter sorter2(64, 1, P.outBAMsortTmpDir, P);
-    
-    // Create 3 records - with maxRAM=64, each will be in its own spill file
-    auto s2r1 = make_bam_record(0, 10, "single1", 0, -1, -1, 0);
-    auto s2r2 = make_bam_record(0, 20, "single2", 0, -1, -1, 0);
-    auto s2r3 = make_bam_record(-1, -1, "single3", 0, -1, -1, 0);
-    
-    sorter2.addRecord(s2r1.data(), s2r1.size(), 100, false);
-    sorter2.addRecord(s2r2.data(), s2r2.size(), 200, false);
-    sorter2.addRecord(s2r3.data(), s2r3.size(), 300, false);
-    
-    sorter2.finalize();
-    
-    std::vector<std::string> out2;
-    while (sorter2.nextRecord(&bam, &size, &readId, &hasY)) {
-        std::string qname = get_qname(bam);
-        if (qname.empty() || qname.size() > 100) {
-            std::cerr << "FAIL Test 2: invalid QNAME\n";
-            system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-            return 1;
-        }
-        out2.push_back(qname);
-    }
-    
-    if (out2.size() != 3 || out2[0] != "single1" || out2[1] != "single2" || out2[2] != "single3") {
-        std::cerr << "FAIL Test 2: unexpected order\n";
-        system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-        return 1;
-    }
-    
-    std::cout << "Test 2 passed: Single record per spill file handled correctly\n";
-    
-    // Clean up temp directory
-    system(("rm -rf " + P.outBAMsortTmpDir).c_str());
-
-    std::cout << "All tests passed!\n";
-    return 0;
+    closedir(dir);
+    return files;
 }
 
+static bool checkOrder(SamtoolsSorter& sorter, const std::vector<unsigned>& order) {
+    const char* bam;
+    uint32_t size, id;
+    bool hasY;
+    size_t i = 0;
+    while (sorter.nextRecord(&bam, &size, &id, &hasY)) {
+        if (i >= order.size() || !bam || size < 36 || id != order[i++] ||
+            get_qname(bam) != "read" + std::to_string(id) || hasY != (id == 300))
+            return false;
+    }
+    return i == order.size();
+}
+
+// Two sorters share a directory in STAR with coordinate BAM and unsorted CB/UB.
+// Finish and destroy the coordinate sorter before draining the FIFO, as STAR does.
+static bool checkBoth(Parameters& p, uint64_t limit, size_t expectedSpills) {
+    SamtoolsSorter fifo(limit, 1, p.outBAMsortTmpDir, p, true);
+    {
+        SamtoolsSorter sorted(limit, 1, p.outBAMsortTmpDir, p);
+        for (unsigned id : {400, 200, 800, 100, 300, 500, 600, 700}) {
+            // Same position and strand retain insertion order, independent of read ID.
+            auto r = make_bam_record(id == 800 ? -1 : 0, id == 800 ? -1 : (id <= 300 ? 10 : 20),
+                                     "read" + std::to_string(id), id == 400 ? 16 : 0, -1, -1, 0);
+            sorted.addRecord(r.data(), r.size(), id, id == 300);
+            fifo.addRecord(r.data(), r.size(), id, id == 300);
+        }
+        if (spills(p.outBAMsortTmpDir).size() != 2 * expectedSpills ||
+            !checkOrder(sorted, {200, 100, 300, 500, 600, 700, 400, 800})) return false;
+    }
+    return spills(p.outBAMsortTmpDir).size() == expectedSpills &&
+           checkOrder(fifo, {400, 200, 800, 100, 300, 500, 600, 700});
+}
+
+// STAR reports a fatal I/O error by exiting. Exercise the real error path in
+// a child and require the specific status, so a crash cannot count as a pass.
+static bool checkFailure(Parameters& p, bool fifo, const std::string& fault, int expected) {
+    pid_t child = fork();
+    if (child < 0) return false;
+    if (child == 0) {
+        if (fault == "write") {
+            struct rlimit limit = {1, 1};
+            if (signal(SIGXFSZ, SIG_IGN) == SIG_ERR || setrlimit(RLIMIT_FSIZE, &limit)) _exit(2);
+        }
+        const bool late = fault == "late";
+        auto r = make_bam_record(0, 10, "pair", 0, -1, -1, 0);
+        if (late) {
+            // A long auxiliary string keeps the second record beyond stream read-ahead.
+            r.insert(r.end(), {'X', 'T', 'Z'});
+            r.insert(r.end(), 1024 * 1024, 'A');
+            r.push_back(0);
+            const uint32_t blockSize = r.size() - 4;
+            memcpy(r.data(), &blockSize, sizeof(blockSize));
+        }
+        SamtoolsSorter sorter(r.size() + 128, 1, p.outBAMsortTmpDir, p, fifo);
+        for (int i = 0; i < 2; ++i) sorter.addRecord(r.data(), r.size(), i, false);
+        const auto files = spills(p.outBAMsortTmpDir);
+        if (files.size() != 1) _exit(3);
+        const char* path = files[0].c_str();
+        struct stat st;
+        if (stat(path, &st)) _exit(4);
+        if (late) {
+            // Pass the initial file-size check, then lose part of the second record.
+            sorter.finalize();
+            if (truncate(path, st.st_size - 1)) _exit(5);
+        } else if (fault == "missing") {
+            if (unlink(path)) _exit(5);
+        } else if (fault == "block_size") {
+            // Keep the spill length intact but invalidate its first BAM block size.
+            std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+            file.seekp(sizeof(uint32_t) + sizeof(uint8_t) + sizeof(uint32_t) + sizeof(uint64_t));
+            const uint32_t zero = 0;
+            file.write(reinterpret_cast<const char*>(&zero), sizeof(zero));
+            file.close();
+            if (!file) _exit(7);
+        } else {
+            off_t len = st.st_size - 1;
+            if (fault == "empty") len = 0;
+            if (fault == "boundary") len = st.st_size / 2;
+            if (fault == "header") len = 2;
+            if (fault == "extra") len = st.st_size + 1;
+            if (truncate(path, len)) _exit(6);
+        }
+        // A second healthy spill must never mask the failure of the first.
+        if (!late) {
+            for (int i = 2; i < 4; ++i) sorter.addRecord(r.data(), r.size(), i, false);
+        }
+        checkOrder(sorter, {0, 1, 2, 3});
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(child, &status, 0) != child) return false;
+    for (const auto& f : spills(p.outBAMsortTmpDir)) unlink(f.c_str());
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != expected) {
+        std::cerr << "FAIL: " << fault << " fifo=" << fifo << " wait status=" << status << '\n';
+        return false;
+    }
+    return true;
+}
+
+int main() {
+    Parameters p;
+    p.runThreadN = 1;
+    char dir[] = "/tmp/samtools_sorter_test_XXXXXX";
+    if (!mkdtemp(dir)) return 1;
+    p.outBAMsortTmpDir = dir;
+    // No spills, one record per spill, then groups of three plus an in-memory tail.
+    if (!checkBoth(p, 0, 0) || !checkBoth(p, 64, 8) || !checkBoth(p, 310, 2)) {
+        std::cerr << "FAIL: spill count, record lifetime, order, ID, or Y flag\n";
+        return 1;
+    }
+    for (bool fifo : {false, true}) {
+        for (const char* fault : {"empty", "header", "boundary", "payload", "extra", "block_size"})
+            if (!checkFailure(p, fifo, fault, EXIT_CODE_INCONSISTENT_DATA)) return 1;
+        if (!checkFailure(p, fifo, "late", EXIT_CODE_INPUT_FILES) ||
+            !checkFailure(p, fifo, "missing", EXIT_CODE_FILE_OPEN) ||
+            !checkFailure(p, fifo, "write", EXIT_CODE_FILE_WRITE)) return 1;
+    }
+    if (rmdir(dir)) return 1;
+    std::cout << "PASS: sorted and FIFO BAM spill integrity, shared directory, order and metadata\n";
+    return 0;
+}
