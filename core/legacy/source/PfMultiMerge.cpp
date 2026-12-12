@@ -1,4 +1,5 @@
 #include "PfMultiMerge.h"
+#include "MexReader.h"
 #include "BarcodeViewIndex.h"
 #include "ErrorWarning.h"
 #include "Parameters.h"
@@ -249,8 +250,10 @@ vector<string> readLines(const string& path) {
                 result.push_back(line);
             }
         }
+        int status;
+        gzerror(file, &status);
         int rc = gzclose(file);
-        if (rc != Z_OK) {
+        if (rc != Z_OK || (status != Z_OK && status != Z_STREAM_END)) {
             ostringstream err;
             err << "Failed while reading gzipped file: " << path;
             throw runtime_error(err.str());
@@ -272,140 +275,28 @@ vector<string> readLines(const string& path) {
                 result.push_back(line);
             }
         }
+        if (file.bad()) throw runtime_error("Failed reading " + path);
     }
     
     return result;
 }
 
 MexData readMex(const string& mexDir) {
+    MexAxes axes = readMexAxes(mexDir);
     MexData data;
-    
-    string featuresPath = resolveMexFile(mexDir, "features.tsv");
-    vector<string> featureLines = readLines(featuresPath);
-    for (const auto& line : featureLines) {
-        istringstream ss(line);
-        string id, name, type;
-        if (getline(ss, id, '\t')) {
-            data.features.push_back(id);
-            if (getline(ss, name, '\t')) {
-                data.featureNames.push_back(name);
-                if (getline(ss, type, '\t')) {
-                    data.featureTypes.push_back(type);
-                } else {
-                    data.featureTypes.push_back("Gene Expression");
-                }
-            } else {
-                data.featureNames.push_back(id);
-                data.featureTypes.push_back("Gene Expression");
-            }
-        }
-    }
-    
-    string barcodesPath = resolveMexFile(mexDir, "barcodes.tsv");
-    data.barcodes = readLines(barcodesPath);
-    
-    string matrixPath = resolveMexFile(mexDir, "matrix.mtx");
-    bool isGz = (matrixPath.length() > 3 && matrixPath.substr(matrixPath.length() - 3) == ".gz");
-    uint32_t matrixNrows = 0;
-    uint32_t matrixNcols = 0;
-    
-    if (isGz) {
-        gzFile file = gzopen(matrixPath.c_str(), "rb");
-        if (file == nullptr) {
-            ostringstream err;
-            err << "Failed to open matrix.mtx.gz: " << matrixPath;
-            throw runtime_error(err.str());
-        }
+    data.features.swap(axes.features);
+    data.featureNames.swap(axes.featureNames);
+    data.featureTypes.swap(axes.featureTypes);
+    data.barcodes.swap(axes.barcodes);
 
-        string line;
-        bool headerDone = false;
-        uint64_t nnz = 0;
-        
-        while (gzGetLine(file, line)) {
-            if (line.empty()) continue;
-            
-            if (line[0] == '%') {
-                continue;
-            }
-            
-            if (!headerDone) {
-                istringstream ss(line);
-                ss >> matrixNrows >> matrixNcols >> nnz;
-                headerDone = true;
-                continue;
-            }
-            
-            istringstream ss(line);
-            uint32_t row, col;
-            double val;
-            if (ss >> row >> col >> val) {
-                if (row > 0 && col > 0 && row <= data.features.size() && col <= data.barcodes.size()) {
-                    MexWriter::Triplet t;
-                    t.gene_idx = row - 1;
-                    t.cell_idx = col - 1;
-                    t.count = static_cast<uint32_t>(val);
-                    data.triplets.push_back(t);
-                }
-            }
-        }
-        int rc = gzclose(file);
-        if (rc != Z_OK) {
-            ostringstream err;
-            err << "Failed while reading matrix.mtx.gz: " << matrixPath;
-            throw runtime_error(err.str());
-        }
-    } else {
-        ifstream file(matrixPath);
-        if (!file.is_open()) {
-            ostringstream err;
-            err << "Failed to open matrix.mtx: " << matrixPath;
-            throw runtime_error(err.str());
-        }
-        
-        string line;
-        bool headerDone = false;
-        uint64_t nnz = 0;
-        
-        while (getline(file, line)) {
-            if (line.empty()) continue;
-            if (line[0] == '%') continue;
-            
-            if (!headerDone) {
-                istringstream ss(line);
-                ss >> matrixNrows >> matrixNcols >> nnz;
-                headerDone = true;
-                continue;
-            }
-            
-            istringstream ss(line);
-            uint32_t row, col;
-            double val;
-            if (ss >> row >> col >> val) {
-                if (row > 0 && col > 0 && row <= data.features.size() && col <= data.barcodes.size()) {
-                    MexWriter::Triplet t;
-                    t.gene_idx = row - 1;
-                    t.cell_idx = col - 1;
-                    t.count = static_cast<uint32_t>(val);
-                    data.triplets.push_back(t);
-                }
-            }
-        }
+    mex::Reader matrix(resolveMexFile(mexDir, "matrix.mtx"));
+    matrix.checkAxes(data.features.size(), data.barcodes.size());
+    uint32_t row, col;
+    double value;
+    while (matrix.next(row, col, value)) {
+        if (value > UINT32_MAX) throw runtime_error("MEX count out of range in " + mexDir);
+        data.triplets.push_back({col - 1, row - 1, static_cast<uint32_t>(value)});
     }
-    
-    if (data.features.size() != data.featureNames.size() || 
-        data.features.size() != data.featureTypes.size()) {
-        throw runtime_error("Features array size mismatch");
-    }
-
-    if (matrixNrows != data.features.size() || matrixNcols != data.barcodes.size()) {
-        ostringstream err;
-        err << "Matrix Market dimension mismatch in " << matrixPath
-            << ": header rows=" << matrixNrows << " cols=" << matrixNcols
-            << " but features.tsv has " << data.features.size()
-            << " rows and barcodes.tsv has " << data.barcodes.size() << " columns";
-        throw runtime_error(err.str());
-    }
-    
     return data;
 }
 
@@ -988,6 +879,7 @@ MexAxes readMexAxes(const string& mexDir) {
     const string featuresPath = resolveMexFile(mexDir, "features.tsv");
     const vector<string> featureLines = readLines(featuresPath);
     for (const auto& line : featureLines) {
+        if (line.empty() || line[0] == '\t') throw runtime_error("Empty MEX feature in " + featuresPath);
         istringstream ss(line);
         string id, name, type;
         if (getline(ss, id, '\t')) {
@@ -1024,89 +916,23 @@ vector<uint32_t> buildColumnRemap(const vector<uint32_t>& colIndices, size_t sou
     return oldToNew;
 }
 
-static uint64_t countSubsetMatrixNnz(const string& matrixPath, const vector<uint32_t>& oldToNew) {
-    const bool isGz =
-        (matrixPath.length() > 3 && matrixPath.substr(matrixPath.length() - 3) == ".gz");
-
-    if (isGz) {
-        gzFile file = gzopen(matrixPath.c_str(), "rb");
-        if (file == nullptr) {
-            throw runtime_error("countSubsetMatrixNnz: failed to open " + matrixPath);
-        }
-        string line;
-        uint64_t localNnz = 0;
-        bool headerDone = false;
-        while (gzGetLine(file, line)) {
-            if (line.empty()) {
-                continue;
-            }
-            if (line[0] == '%') {
-                continue;
-            }
-            if (!headerDone) {
-                headerDone = true;
-                continue;
-            }
-            istringstream ss(line);
-            uint32_t row = 0;
-            uint32_t col = 0;
-            double val = 0;
-            if (ss >> row >> col >> val) {
-                const uint32_t oldCol = col - 1;
-                if (oldCol < oldToNew.size() && oldToNew[oldCol] != UINT32_MAX) {
-                    localNnz++;
-                }
-            }
-        }
-        if (gzclose(file) != Z_OK) {
-            throw runtime_error("countSubsetMatrixNnz: gzclose failed for " + matrixPath);
-        }
-        return localNnz;
-    }
-
-    ifstream file(matrixPath.c_str());
-    if (!file.is_open()) {
-        throw runtime_error("countSubsetMatrixNnz: failed to open " + matrixPath);
-    }
-    string line;
-    uint64_t localNnz = 0;
-    bool headerDone = false;
-    while (getline(file, line)) {
-        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
-            line.pop_back();
-        }
-        if (line.empty()) {
-            continue;
-        }
-        if (line[0] == '%') {
-            continue;
-        }
-        if (!headerDone) {
-            headerDone = true;
-            continue;
-        }
-        istringstream ss(line);
-        uint32_t row = 0;
-        uint32_t col = 0;
-        double val = 0;
-        if (ss >> row >> col >> val) {
-            const uint32_t oldCol = col - 1;
-            if (oldCol < oldToNew.size() && oldToNew[oldCol] != UINT32_MAX) {
-                localNnz++;
-            }
-        }
-    }
-    return localNnz;
-}
-
 uint64_t streamMatrixColumnSubset(const string& inputMatrixPath,
                                   const string& outputMatrixGzPath,
                                   const vector<uint32_t>& oldToNew,
                                   size_t nRows,
                                   size_t nColsOut) {
-    const uint64_t nnz = countSubsetMatrixNnz(inputMatrixPath, oldToNew);
-    const bool isGz =
-        (inputMatrixPath.length() > 3 && inputMatrixPath.substr(inputMatrixPath.length() - 3) == ".gz");
+    uint64_t nnz = 0;
+    mex::Reader source(inputMatrixPath);
+    source.checkAxes(nRows, oldToNew.size());
+    uint32_t row, col;
+    double value;
+    while (source.next(row, col, value)) {
+        if (value > UINT32_MAX) throw runtime_error("MEX count out of range in " + inputMatrixPath);
+        const uint32_t dest = oldToNew[col - 1];
+        if (dest == UINT32_MAX) continue;
+        if (dest >= nColsOut) throw runtime_error("Invalid MEX column remap");
+        ++nnz;
+    }
 
     gzFile outGz = gzopen(outputMatrixGzPath.c_str(), "wb");
     if (outGz == nullptr) {
@@ -1124,70 +950,27 @@ uint64_t streamMatrixColumnSubset(const string& inputMatrixPath,
         throw runtime_error("streamMatrixColumnSubset: failed to write header");
     }
 
-    auto writeDataLine = [&](const string& line, bool& headerDone) {
-        if (line.empty() || line[0] == '%') {
-            return;
+    try {
+        mex::Reader replay(inputMatrixPath);
+        replay.checkAxes(nRows, oldToNew.size());
+        uint64_t written = 0;
+        while (replay.next(row, col, value)) {
+            if (value > UINT32_MAX) throw runtime_error("MEX count out of range in " + inputMatrixPath);
+            const uint32_t dest = oldToNew[col - 1];
+            if (dest == UINT32_MAX) continue;
+            char buf[64];
+            const int n = snprintf(buf, sizeof(buf), "%u %u %u\n",
+                                   row, dest + 1, static_cast<uint32_t>(value));
+            if (n <= 0 || gzwrite(outGz, buf, n) != n)
+                throw runtime_error("streamMatrixColumnSubset: write failed");
+            ++written;
         }
-        if (!headerDone) {
-            headerDone = true;
-            return;
-        }
-        istringstream ss(line);
-        uint32_t row = 0;
-        uint32_t col = 0;
-        double val = 0;
-        if (ss >> row >> col >> val) {
-            const uint32_t oldCol = col - 1;
-            if (oldCol < oldToNew.size() && oldToNew[oldCol] != UINT32_MAX) {
-                char buf[64];
-                const int n = snprintf(buf, sizeof(buf), "%u %u %u\n",
-                                       row,
-                                       oldToNew[oldCol] + 1,
-                                       static_cast<uint32_t>(val));
-                if (n <= 0 || gzwrite(outGz, buf, n) <= 0) {
-                    throw runtime_error("streamMatrixColumnSubset: write failed");
-                }
-            }
-        }
-    };
-
-    if (isGz) {
-        gzFile inGz = gzopen(inputMatrixPath.c_str(), "rb");
-        if (inGz == nullptr) {
-            gzclose(outGz);
-            throw runtime_error("streamMatrixColumnSubset: failed to open input " + inputMatrixPath);
-        }
-        string line;
-        bool headerDone = false;
-        try {
-            while (gzGetLine(inGz, line)) {
-                writeDataLine(line, headerDone);
-            }
-        } catch (...) {
-            gzclose(inGz);
-            gzclose(outGz);
-            throw;
-        }
-        if (gzclose(inGz) != Z_OK) {
-            gzclose(outGz);
-            throw runtime_error("streamMatrixColumnSubset: input gzclose failed");
-        }
-    } else {
-        ifstream inFile(inputMatrixPath.c_str());
-        if (!inFile.is_open()) {
-            gzclose(outGz);
-            throw runtime_error("streamMatrixColumnSubset: failed to open input " + inputMatrixPath);
-        }
-        string line;
-        bool headerDone = false;
-        while (getline(inFile, line)) {
-            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
-                line.pop_back();
-            }
-            writeDataLine(line, headerDone);
-        }
+        if (written != nnz || replay.entries() != source.entries())
+            throw runtime_error("MEX changed between passes: " + inputMatrixPath);
+    } catch (...) {
+        gzclose(outGz);
+        throw;
     }
-
     if (gzclose(outGz) != Z_OK) {
         throw runtime_error("streamMatrixColumnSubset: output gzclose failed");
     }

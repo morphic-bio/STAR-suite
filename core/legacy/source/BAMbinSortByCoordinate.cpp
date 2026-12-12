@@ -73,8 +73,8 @@ void BAMbinSortByCoordinate(uint32 iBin, uint binN, uint binS, uint nThreads, st
             errOut <<"SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
             exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         };
-        outBAMwriteHeader(bgzfBin_Y,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
-        outBAMwriteHeader(bgzfBin_noY,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
+        outBAMwriteHeader(P, bgzfBin_Y,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
+        outBAMwriteHeader(P, bgzfBin_noY,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
         
         // Open primary bin file if keepBAM is enabled
         if (P.keepBAMyes) {
@@ -85,7 +85,7 @@ void BAMbinSortByCoordinate(uint32 iBin, uint binN, uint binS, uint nThreads, st
                 errOut <<"SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
                 exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
             };
-            outBAMwriteHeader(bgzfBin,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
+            outBAMwriteHeader(P, bgzfBin,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
         }
     } else {
         // Normal mode: open primary bin file
@@ -96,7 +96,7 @@ void BAMbinSortByCoordinate(uint32 iBin, uint binN, uint binS, uint nThreads, st
             errOut <<"SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
             exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         };
-        outBAMwriteHeader(bgzfBin,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
+        outBAMwriteHeader(P, bgzfBin,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
     }
     
     //send ordered aligns to bgzf one-by-one
@@ -115,28 +115,25 @@ void BAMbinSortByCoordinate(uint32 iBin, uint binN, uint binS, uint nThreads, st
             
             // Route to appropriate handle
             BGZF *targetHandle = hasY ? bgzfBin_Y : bgzfBin_noY;
-            bgzf_write(targetHandle, bam0, size0);
+            P.inOut->bamStatus.write(targetHandle, bam0, size0);
             
             // Also write to primary if enabled
             if (bgzfBin != nullptr) {
-                bgzf_write(bgzfBin, bam0, size0);
+                P.inOut->bamStatus.write(bgzfBin, bam0, size0);
             }
         } else {
-            bgzf_write(bgzfBin, bam0, size0);
+            P.inOut->bamStatus.write(bgzfBin, bam0, size0);
         }
     };
 
     if (bgzfBin != nullptr) {
-        bgzf_flush(bgzfBin);
-        bgzf_close(bgzfBin);
+        P.inOut->bamStatus.close(bgzfBin, dirBAMsort + "/b" + to_string(iBin));
     }
     if (bgzfBin_Y != nullptr) {
-        bgzf_flush(bgzfBin_Y);
-        bgzf_close(bgzfBin_Y);
+        P.inOut->bamStatus.close(bgzfBin_Y, dirBAMsort + "/b" + to_string(iBin) + "_Y");
     }
     if (bgzfBin_noY != nullptr) {
-        bgzf_flush(bgzfBin_noY);
-        bgzf_close(bgzfBin_noY);
+        P.inOut->bamStatus.close(bgzfBin_noY, dirBAMsort + "/b" + to_string(iBin) + "_noY");
     }
     //release memory
     delete [] bamIn;

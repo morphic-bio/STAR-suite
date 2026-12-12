@@ -1,4 +1,6 @@
 #include "FlexFilter.h"
+#include "FlexFilterIO.h"
+#include "../../../core/legacy/source/MexReader.h"
 // Inlined barcode utilities (formerly in TagDominanceCheck)
 #include "ErrorWarning.h"
 #include <algorithm>
@@ -1338,8 +1340,12 @@ static bool loadMEXFiles(
     vector<string>& features,
     SampleMatrixData& matrixData)
 {
-    // Load barcodes.tsv
-    string barcodesPath = matrixDir + "/barcodes.tsv";
+    string base;
+    if (!FlexFilterIO::resolveMexPrefix(matrixDir, base)) {
+        cerr << "ERROR: No complete MEX file set in " << matrixDir << endl;
+        return false;
+    }
+    string barcodesPath = base + "barcodes.tsv";
     ifstream barcodesFile(barcodesPath);
     if (!barcodesFile.is_open()) {
         cerr << "ERROR: Cannot open barcodes file: " << barcodesPath << endl;
@@ -1355,6 +1361,7 @@ static bool loadMEXFiles(
             barcodes.push_back(line);
         }
     }
+    if (barcodesFile.bad()) return false;
     barcodesFile.close();
     
     if (barcodes.empty()) {
@@ -1363,7 +1370,7 @@ static bool loadMEXFiles(
     }
     
     // Load features.tsv
-    string featuresPath = matrixDir + "/features.tsv";
+    string featuresPath = base + "features.tsv";
     ifstream featuresFile(featuresPath);
     if (!featuresFile.is_open()) {
         cerr << "ERROR: Cannot open features file: " << featuresPath << endl;
@@ -1381,6 +1388,7 @@ static bool loadMEXFiles(
             features.push_back(geneId);
         }
     }
+    if (featuresFile.bad()) return false;
     featuresFile.close();
     
     if (features.empty()) {
@@ -1388,117 +1396,65 @@ static bool loadMEXFiles(
         return false;
     }
     
-    // Load matrix.mtx (Matrix Market format)
-    string matrixPath = matrixDir + "/matrix.mtx";
-    ifstream matrixFile(matrixPath);
-    if (!matrixFile.is_open()) {
-        cerr << "ERROR: Cannot open matrix file: " << matrixPath << endl;
+    const string matrixPath = base + "matrix.mtx";
+    const uint32_t numCells = barcodes.size();
+    const uint32_t numGenes = features.size();
+    size_t entries = 0;
+    try {
+        mex::Reader matrix(matrixPath);
+        matrix.checkAxes(features.size(), barcodes.size());
+        matrixData = SampleMatrixData();
+        matrixData.nCells = numCells;
+        matrixData.nGenes = numGenes;
+        matrixData.countMatStride = 3;
+        matrixData.barcodes = barcodes;
+        matrixData.features = features;
+        matrixData.nUMIperCB.resize(numCells, 0);
+        matrixData.nGenePerCB.resize(numCells, 0);
+        matrixData.countCellGeneUMIindex.resize(barcodes.size() + 1, 0);
+
+        // Count then replay into one CSR buffer, preserving order and duplicates.
+        if (matrix.entries() > UINT32_MAX / matrixData.countMatStride)
+            throw runtime_error("Matrix exceeds 32-bit sparse offset capacity");
+        uint32_t row, col, count;
+        while (matrix.nextCount(row, col, count)) {
+            ++entries;
+            ++matrixData.nGenePerCB[col - 1];
+            matrixData.nUMIperCB[col - 1] += count;
+        }
+        uint32_t offset = 0;
+        for (uint32_t c = 0; c < numCells; ++c) {
+            matrixData.countCellGeneUMIindex[c] = offset;
+            offset += matrixData.nGenePerCB[c] * matrixData.countMatStride;
+        }
+        matrixData.countCellGeneUMIindex[numCells] = offset;
+        matrixData.countCellGeneUMI.resize(offset, 0);
+        if (entries) {
+            mex::Reader replay(matrixPath);
+            replay.checkAxes(features.size(), barcodes.size());
+            if (replay.entries() != entries) throw runtime_error("Matrix changed between passes");
+            vector<uint32_t> cursor(matrixData.countCellGeneUMIindex.begin(),
+                                    matrixData.countCellGeneUMIindex.end() - 1);
+            while (replay.nextCount(row, col, count)) {
+                uint32_t& dest = cursor[col - 1];
+                if (dest >= matrixData.countCellGeneUMIindex[col])
+                    throw runtime_error("Matrix changed between passes");
+                matrixData.countCellGeneUMI[dest] = row - 1;
+                matrixData.countCellGeneUMI[dest + 1] = count;
+                dest += matrixData.countMatStride;
+            }
+        }
+    } catch (const runtime_error& e) {
+        cerr << "ERROR: " << e.what() << endl;
         return false;
     }
-    
-    // Skip header lines (starting with %)
-    while (getline(matrixFile, line)) {
-        if (line.empty() || line[0] != '%') {
-            break;
-        }
-    }
-    
-    // Parse dimensions line: num_genes num_cells num_nonzero
-    uint32_t numGenes, numCells, numNonzero;
-    stringstream dimStream(line);
-    dimStream >> numGenes >> numCells >> numNonzero;
-    
-    if (numGenes != features.size()) {
-        cerr << "WARNING: Matrix num_genes (" << numGenes << ") != features size (" << features.size() << ")" << endl;
-    }
-    if (numCells != barcodes.size()) {
-        cerr << "WARNING: Matrix num_cells (" << numCells << ") != barcodes size (" << barcodes.size() << ")" << endl;
-    }
-    
-    // Initialize matrix data structures
-    matrixData.nCells = numCells;
-    matrixData.nGenes = numGenes;
-    matrixData.countMatStride = 3;
-    matrixData.barcodes = barcodes;
-    matrixData.features = features;
-    
-    // Initialize per-cell data
-    matrixData.nUMIperCB.resize(numCells, 0);
-    matrixData.nGenePerCB.resize(numCells, 0);
-    matrixData.countCellGeneUMIindex.resize(numCells + 1, 0);
-    
-    // Count first, then replay into one exact-size CSR buffer. This preserves
-    // each cell's input entry order, including duplicates and explicit zeros.
-    const std::streampos tripletsStart = matrixFile.tellg();
-    size_t entries = 0;
-
-    // Read triplets: gene_row cell_col count (1-based indices in MTX)
-    uint32_t geneRow, cellCol, count;
-    while (matrixFile >> geneRow >> cellCol >> count) {
-        if (geneRow == 0 || cellCol == 0) {
-            cerr << "ERROR: Matrix contains 0-based indices (expected 1-based)" << endl;
-            return false;
-        }
-        
-        // Convert to 0-based
-        uint32_t geneIdx = geneRow - 1;
-        uint32_t cellIdx = cellCol - 1;
-        
-        if (cellIdx >= numCells || geneIdx >= numGenes) {
-            cerr << "ERROR: Matrix indices out of bounds: cell=" << cellIdx << " gene=" << geneIdx << endl;
-            return false;
-        }
-        
-        if (++entries > UINT32_MAX / matrixData.countMatStride) {
-            cerr << "ERROR: Matrix exceeds 32-bit sparse offset capacity" << endl;
-            return false;
-        }
-        ++matrixData.nGenePerCB[cellIdx];
-        matrixData.nUMIperCB[cellIdx] += count;
-    }
-    uint32_t offset = 0;
-    for (uint32_t cellIdx = 0; cellIdx < numCells; ++cellIdx) {
-        matrixData.countCellGeneUMIindex[cellIdx] = offset;
-        offset += matrixData.nGenePerCB[cellIdx] * matrixData.countMatStride;
-    }
-    matrixData.countCellGeneUMIindex[numCells] = offset;
-    matrixData.countCellGeneUMI.resize(offset, 0);
-    if (entries != 0) {
-        matrixFile.clear();
-        matrixFile.seekg(tripletsStart);
-        if (!matrixFile) {
-            cerr << "ERROR: Cannot rewind matrix triplets" << endl;
-            return false;
-        }
-        vector<uint32_t> cursor(matrixData.countCellGeneUMIindex.begin(),
-                                matrixData.countCellGeneUMIindex.end() - 1);
-        size_t filled = 0;
-        while (matrixFile >> geneRow >> cellCol >> count) {
-            // Also validate the replay in case the input changed between passes.
-            if (geneRow == 0 || geneRow > numGenes || cellCol == 0 || cellCol > numCells ||
-                cursor[cellCol - 1] >= matrixData.countCellGeneUMIindex[cellCol]) {
-                cerr << "ERROR: Matrix changed between counting and filling" << endl;
-                return false;
-            }
-            uint32_t& destination = cursor[cellCol - 1];
-            matrixData.countCellGeneUMI[destination] = geneRow - 1;
-            matrixData.countCellGeneUMI[destination + 1] = count;
-            destination += matrixData.countMatStride;
-            ++filled;
-        }
-        if (filled != entries) {
-            cerr << "ERROR: Matrix entry count changed between passes" << endl;
-            return false;
-        }
-    }
-    matrixFile.close();
     cerr << "[mex-storage] cells=" << numCells << " entries=" << entries
          << " sparse_buffers=1" << endl;
 
     cout << "Loaded MEX files:\n";
     cout << "  Barcodes: " << barcodes.size() << "\n";
     cout << "  Features: " << features.size() << "\n";
-    cout << "  Non-zero entries: " << numNonzero << "\n";
+    cout << "  Non-zero entries: " << entries << "\n";
     
     return true;
 }
@@ -1543,6 +1499,12 @@ void FlexFilter::deriveSampleWhitelist(
 
 // File-based entry point
 int FlexFilter::runFromFiles(const FileInputs& inputs, Outputs* outputs, const Config& config) {
+    SampleMatrixData matrixData;
+    return runFromFiles(inputs, outputs, config, matrixData);
+}
+
+int FlexFilter::runFromFiles(const FileInputs& inputs, Outputs* outputs, const Config& config,
+                             SampleMatrixData& matrixData) {
     // Auto-populate config with external defaults for any zero/unset fields
     Config populatedConfig = config;
     populateConfigWithDefaults(populatedConfig);
@@ -1550,7 +1512,6 @@ int FlexFilter::runFromFiles(const FileInputs& inputs, Outputs* outputs, const C
     // Load MEX files
     vector<string> barcodes;
     vector<string> features;
-    SampleMatrixData matrixData;
     
     if (!loadMEXFiles(inputs.matrixDir, barcodes, features, matrixData)) {
         cerr << "ERROR: Failed to load MEX files from " << inputs.matrixDir << endl;

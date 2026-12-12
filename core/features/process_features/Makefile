@@ -129,6 +129,7 @@ $(CORE_OBJS) main.o: include/common.h include/pf_api.h include/pf_bgzf_input.h
 # call_features uses only htslib's header-only numerical helpers. Resolve them
 # from STAR's bundled HTSlib without changing the SAM API headers used by the
 # standalone demux_bam tool.
+call_features.o: include/call_features.h ../../legacy/source/MexReader.h
 call_features.o: CFLAGS += -I$(LEGACY_HTSLIB_INC)
 
 $(LIB_TARGET): $(CORE_OBJS)

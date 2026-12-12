@@ -2550,30 +2550,13 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
 
     finalizeSpatialPipeline();
 
-    // close some BAM files
-    if (P.inOut->outBAMfileUnsorted != NULL)
-    {
-        bgzf_flush(P.inOut->outBAMfileUnsorted);
-        bgzf_close(P.inOut->outBAMfileUnsorted);
-        P.inOut->outBAMfileUnsorted = nullptr;
-        if (P.emitNoYBAMyes) {
-            if (P.inOut->outBAMfileY != NULL) {
-                bgzf_close(P.inOut->outBAMfileY);
-                P.inOut->outBAMfileY = nullptr;
-            }
-            if (P.inOut->outBAMfileNoY != NULL) {
-                bgzf_close(P.inOut->outBAMfileNoY);
-                P.inOut->outBAMfileNoY = nullptr;
-            }
-        }
-    };
-    if (P.inOut->outQuantBAMfile != NULL)
-    {
-        bgzf_flush(P.inOut->outQuantBAMfile);
-        bgzf_close(P.inOut->outQuantBAMfile);
-        P.inOut->outQuantBAMfile = nullptr;
-    };
-
+    // Direct writers are finished. Close all of them before testing the status.
+    P.inOut->bamStatus.close(P.inOut->outBAMfileUnsorted, P.outBAMfileUnsortedName);
+    P.inOut->bamStatus.close(P.inOut->outBAMfileY, P.outBAMfileYName);
+    P.inOut->bamStatus.close(P.inOut->outBAMfileNoY, P.outBAMfileNoYName);
+    P.inOut->bamStatus.close(P.inOut->outQuantBAMfile, P.outQuantBAMfileName);
+    closeDirectOcmBamRouter(P);
+    P.inOut->bamStatus.check(P);
 
     time(&g_statsAll.timeFinishMap);
     *P.inOut->logStdOut << timeMonthDayTime(g_statsAll.timeFinishMap) << " ..... finished mapping\n"
@@ -2723,7 +2706,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
     
     // Finalize unsorted BAM with CB/UB tag injection (if buffered mode was used)
     bamUnsortedWithTags(P, *genomeMain.genomeOut.g, soloMain);
-    closeDirectOcmBamRouter(P);
+    P.inOut->bamStatus.check(P);
     
     // Transcript quantification (TranscriptVB mode)
     // TODO: Debug - check if transcriptomeMain is valid

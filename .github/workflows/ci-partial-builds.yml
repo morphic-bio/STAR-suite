@@ -56,6 +56,21 @@ jobs:
           make -C core/legacy/source -j4 test_SamtoolsSorter
           bash tests/run_bamsort_samtools_byte_parity.sh
           python3 tests/test_bamsort_dual_output.py
+      - name: Require final BAM write failures to reach the STAR exit status
+        if: matrix.target == 'host-api'
+        working-directory: ${{ runner.temp }}/partial-build/host-api/source
+        run: python3 tests/test_bam_finalization.py
+      - name: Check Flex input preservation and MEX readers and writers
+        if: matrix.target == 'host-api'
+        working-directory: ${{ runner.temp }}/partial-build/host-api/source
+        run: |
+          make -C core/legacy/source -j4 mex-integrity-harness
+          make -C flex/tools/flexfilter -j4
+          python3 tests/test_output_integrity.py core
+      - name: Check feature calling on valid and incomplete MEX files
+        if: matrix.target == 'feature-barcodes-tools'
+        working-directory: ${{ runner.temp }}/partial-build/feature-barcodes-tools/source
+        run: python3 tests/test_output_integrity.py caller
       - name: Preserve build logs
         if: always()
         uses: actions/upload-artifact@v4

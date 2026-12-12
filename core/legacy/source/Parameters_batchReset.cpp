@@ -425,8 +425,8 @@ void Parameters::reconfigureOutputPathsForSample(const std::string& sampleName) 
 
     if (quant.trSAM.bamYes) {
         if (inOut->outQuantBAMfile != nullptr) {
-            bgzf_close(inOut->outQuantBAMfile);
-            inOut->outQuantBAMfile = nullptr;
+            inOut->bamStatus.close(inOut->outQuantBAMfile, outQuantBAMfileName);
+            inOut->bamStatus.check(*this);
         }
         inOut->outQuantBAMfile = bgzf_open(outQuantBAMfileName.c_str(),
                                            ("w" + to_string((long long) quant.trSAM.bamCompression)).c_str());
@@ -442,16 +442,16 @@ void Parameters::reconfigureOutputPathsForSample(const std::string& sampleName) 
     // Reopen BAM outputs for this sample (batch mode uses per-sample output paths)
     if (outBAMunsorted) {
         if (inOut->outBAMfileUnsorted != nullptr) {
-            bgzf_close(inOut->outBAMfileUnsorted);
-            inOut->outBAMfileUnsorted = nullptr;
+            inOut->bamStatus.close(inOut->outBAMfileUnsorted, outBAMfileUnsortedName);
+            inOut->bamStatus.check(*this);
         }
         if (inOut->outBAMfileY != nullptr) {
-            bgzf_close(inOut->outBAMfileY);
-            inOut->outBAMfileY = nullptr;
+            inOut->bamStatus.close(inOut->outBAMfileY, outBAMfileYName);
+            inOut->bamStatus.check(*this);
         }
         if (inOut->outBAMfileNoY != nullptr) {
-            bgzf_close(inOut->outBAMfileNoY);
-            inOut->outBAMfileNoY = nullptr;
+            inOut->bamStatus.close(inOut->outBAMfileNoY, outBAMfileNoYName);
+            inOut->bamStatus.check(*this);
         }
 
         if (pSolo.samAttrYes && !pSolo.skipProcessing) {

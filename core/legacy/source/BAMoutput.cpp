@@ -83,6 +83,7 @@ std::string resolveOcmProjectRootLocal(const std::string& outPrefix) {
 
 struct DirectOcmBamSampleHandle {
     std::string sampleId;
+    std::string directory;
     BGZF* bam = nullptr;
     BGZF* bamY = nullptr;
     BGZF* bamNoY = nullptr;
@@ -96,6 +97,7 @@ struct DirectOcmBamRouter {
     bool enabled = false;
     std::vector<DirectOcmBamSampleHandle> samples;
     std::map<std::string, std::vector<size_t>> tagToSampleIndices;
+    std::string unassignedPath;
     BGZF* unassigned = nullptr;
     uint64_t unassignedRecords = 0;
     uint64_t assignedRecords = 0;
@@ -170,21 +172,23 @@ void ensureDirectOcmBamRouterInitialized(Parameters& P) {
     const std::string projectRoot = resolveOcmProjectRootLocal(P.outFileNamePrefix);
     const std::string multiCountDir = projectRoot + "outs/multi/count/";
     createDirectory(multiCountDir, P.runDirPerm, "OCM multi BAM output", P);
-    router.unassigned = openDirectOcmBamFile(multiCountDir + "unassigned_alignments.bam", P);
-    outBAMwriteHeader(router.unassigned, P.samHeader, *g_bamHeaderChrNames, *g_bamHeaderChrLengths);
+    router.unassignedPath = multiCountDir + "unassigned_alignments.bam";
+    router.unassigned = openDirectOcmBamFile(router.unassignedPath, P);
+    outBAMwriteHeader(P, router.unassigned, P.samHeader, *g_bamHeaderChrNames, *g_bamHeaderChrLengths);
 
     for (const auto& sample : config.samples) {
         const std::string sampleCountDir = projectRoot + "outs/per_sample_outs/" + sample.sample_id + "/count/";
         createDirectory(sampleCountDir, P.runDirPerm, "OCM per-sample BAM output", P);
         DirectOcmBamSampleHandle handle;
         handle.sampleId = sample.sample_id;
+        handle.directory = sampleCountDir;
         handle.bam = openDirectOcmBamFile(sampleCountDir + "sample_alignments.bam", P);
-        outBAMwriteHeader(handle.bam, P.samHeader, *g_bamHeaderChrNames, *g_bamHeaderChrLengths);
+        outBAMwriteHeader(P, handle.bam, P.samHeader, *g_bamHeaderChrNames, *g_bamHeaderChrLengths);
         if (P.emitNoYBAMyes) {
             handle.bamY = openDirectOcmBamFile(sampleCountDir + "sample_alignments_Y.bam", P);
-            outBAMwriteHeader(handle.bamY, P.samHeader, *g_bamHeaderChrNames, *g_bamHeaderChrLengths);
+            outBAMwriteHeader(P, handle.bamY, P.samHeader, *g_bamHeaderChrNames, *g_bamHeaderChrLengths);
             handle.bamNoY = openDirectOcmBamFile(sampleCountDir + "sample_alignments_noY.bam", P);
-            outBAMwriteHeader(handle.bamNoY, P.samHeader, *g_bamHeaderChrNames, *g_bamHeaderChrLengths);
+            outBAMwriteHeader(P, handle.bamNoY, P.samHeader, *g_bamHeaderChrNames, *g_bamHeaderChrLengths);
         }
         const size_t index = router.samples.size();
         router.samples.push_back(handle);
@@ -230,7 +234,7 @@ void routeDirectOcmBamRecord(const PendingSoloMeta& meta,
     auto it = router.tagToSampleIndices.find(ocmId);
     if (it == router.tagToSampleIndices.end() || it->second.empty()) {
         if (router.unassigned != nullptr) {
-            bgzf_write(router.unassigned, bamData, bamSize);
+            P.inOut->bamStatus.write(router.unassigned, bamData, bamSize);
             ++router.unassignedRecords;
         }
         return;
@@ -239,15 +243,15 @@ void routeDirectOcmBamRecord(const PendingSoloMeta& meta,
         if (sampleIndex >= router.samples.size() || router.samples[sampleIndex].bam == nullptr) {
             continue;
         }
-        bgzf_write(router.samples[sampleIndex].bam, bamData, bamSize);
+        P.inOut->bamStatus.write(router.samples[sampleIndex].bam, bamData, bamSize);
         ++router.samples[sampleIndex].records;
         if (meta.hasY) {
             if (router.samples[sampleIndex].bamY != nullptr) {
-                bgzf_write(router.samples[sampleIndex].bamY, bamData, bamSize);
+                P.inOut->bamStatus.write(router.samples[sampleIndex].bamY, bamData, bamSize);
                 ++router.samples[sampleIndex].recordsY;
             }
         } else if (router.samples[sampleIndex].bamNoY != nullptr) {
-            bgzf_write(router.samples[sampleIndex].bamNoY, bamData, bamSize);
+            P.inOut->bamStatus.write(router.samples[sampleIndex].bamNoY, bamData, bamSize);
             ++router.samples[sampleIndex].recordsNoY;
         }
     }
@@ -739,14 +743,14 @@ void BAMoutput::flushPendingToLedgerAndDisk() {
             if (P.emitNoYBAMyes && bgzfBAM_Y != nullptr && bgzfBAM_noY != nullptr) {
                 // Route to appropriate handle based on hasY flag.
                 BGZF *targetHandle = pendingSoloMeta_[metaIdx].hasY ? bgzfBAM_Y : bgzfBAM_noY;
-                bgzf_write(targetHandle, recordData, recordSize);
+                P.inOut->bamStatus.write(targetHandle, recordData, recordSize);
 
                 // Also write to primary if not suppressed.
                 if (!suppressPrimary_ && bgzfBAM != nullptr) {
-                    bgzf_write(bgzfBAM, recordData, recordSize);
+                    P.inOut->bamStatus.write(bgzfBAM, recordData, recordSize);
                 }
             } else if (bgzfBAM != nullptr) {
-                bgzf_write(bgzfBAM, recordData, recordSize);
+                P.inOut->bamStatus.write(bgzfBAM, recordData, recordSize);
             }
 
             if (routeOcmBam) {
@@ -759,7 +763,7 @@ void BAMoutput::flushPendingToLedgerAndDisk() {
     } else {
         // Normal mode: write entire buffer to primary BAM
         if (bgzfBAM != nullptr) {
-            bgzf_write(bgzfBAM, bamArray, binBytes1);
+            P.inOut->bamStatus.write(bgzfBAM, bamArray, binBytes1);
         }
     }
     
@@ -804,21 +808,17 @@ void closeDirectOcmBamRouter(Parameters &P) {
     }
     for (auto& sample : router.samples) {
         if (sample.bam != nullptr) {
-            bgzf_close(sample.bam);
-            sample.bam = nullptr;
+            P.inOut->bamStatus.close(sample.bam, sample.directory + "sample_alignments.bam");
         }
         if (sample.bamY != nullptr) {
-            bgzf_close(sample.bamY);
-            sample.bamY = nullptr;
+            P.inOut->bamStatus.close(sample.bamY, sample.directory + "sample_alignments_Y.bam");
         }
         if (sample.bamNoY != nullptr) {
-            bgzf_close(sample.bamNoY);
-            sample.bamNoY = nullptr;
+            P.inOut->bamStatus.close(sample.bamNoY, sample.directory + "sample_alignments_noY.bam");
         }
     }
     if (router.unassigned != nullptr) {
-        bgzf_close(router.unassigned);
-        router.unassigned = nullptr;
+        P.inOut->bamStatus.close(router.unassigned, router.unassignedPath);
     }
     router = DirectOcmBamRouter();
 }

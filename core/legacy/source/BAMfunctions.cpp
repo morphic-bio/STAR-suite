@@ -78,21 +78,27 @@ int bam_read1_fromArray(char *bamChar, bam1_t *b) //modified from samtools bam_r
 }
 
 
-void outBAMwriteHeader (BGZF* fp, const string &samh, const vector <string> &chrn, const vector <uint> &chrl) {
-    bgzf_write(fp,"BAM\001",4);
+void BamOutputStatus::check(Parameters& p) {
+    if (!error_.empty())
+        exitWithError("EXITING because of fatal BAM output error: failed to " + error_ + "\n",
+                      std::cerr, p.inOut->logMain, EXIT_CODE_FILE_WRITE, p);
+}
+
+void outBAMwriteHeader (Parameters& P, BGZF* fp, const string &samh, const vector <string> &chrn, const vector <uint> &chrl) {
+    P.inOut->bamStatus.write(fp,"BAM\001",4);
     int32 hlen=samh.size();
-    bgzf_write(fp,(char*) &hlen,sizeof(hlen));
-    bgzf_write(fp,samh.c_str(),hlen);
+    P.inOut->bamStatus.write(fp,(char*) &hlen,sizeof(hlen));
+    P.inOut->bamStatus.write(fp,samh.c_str(),hlen);
     int32 nchr=(int32) chrn.size();
-    bgzf_write(fp,(char*) &nchr,sizeof(nchr));
+    P.inOut->bamStatus.write(fp,(char*) &nchr,sizeof(nchr));
     for (int32 ii=0;ii<nchr;ii++) {
         int32 rlen = (int32) (chrn.at(ii).size()+1);
         int32 slen = (int32) chrl[ii];
-        bgzf_write(fp,(char*) &rlen,sizeof(rlen));
-        bgzf_write(fp,chrn.at(ii).data(),rlen); //this includes \0 at the end of the string
-        bgzf_write(fp,(char*) &slen,sizeof(slen));
+        P.inOut->bamStatus.write(fp,(char*) &rlen,sizeof(rlen));
+        P.inOut->bamStatus.write(fp,chrn.at(ii).data(),rlen); //this includes \0 at the end of the string
+        P.inOut->bamStatus.write(fp,(char*) &slen,sizeof(slen));
     };
-    bgzf_flush(fp);
+    P.inOut->bamStatus.flush(fp);
 };
 
 // calculate bin given an alignment covering [beg,end) (zero-based, half-close-half-open)

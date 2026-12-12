@@ -700,6 +700,10 @@ test_SamtoolsSorter: libstar_suite $(BAMSORT_DIR)/test/SamtoolsSorter_test.cpp
 	$(CXX) $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS) $(BAMSORT_DIR)/test/SamtoolsSorter_test.cpp $(STAR_HOST_LIB) $(STAR_HOST_LINK_ARGS) $(LDFLAGSextra) $(LDFLAGS) -o ../test/test_samtools_sorter
 	../test/test_samtools_sorter
 
+.PHONY: mex-integrity-harness
+mex-integrity-harness: libstar_suite $(ROOT_DIR)/tests/test_mex_integrity.cpp
+	$(CXX) $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS) $(ROOT_DIR)/tests/test_mex_integrity.cpp $(STAR_HOST_LIB) $(STAR_HOST_LINK_ARGS) $(LDFLAGSextra) $(LDFLAGS) -o mex_integrity_harness
+
 .PHONY: test_trim_parity
 test_trim_parity: libtrim
 	$(MAKE) -C $(TRIMVALIDATE_DIR) test
@@ -772,7 +776,7 @@ solo/CbBayesianResolver.o : $(FLEX_SRC_DIR)/solo/CbBayesianResolver.cpp $(FLEX_S
 
 .PHONY: clean
 clean:
-	'rm' -f *.o opal/opal.o solo/*.o flex/*.o STAR STARstatic STARlong libstar_suite.a libstar_suite.link star_feature_call transcriptvb_finalize trim_qc_fastq trim_qc_merge trim_qc_replay fastx_input_harness fastx_mate_reader_harness bgzf_input_harness cb_bucket_harness binseq_probe_harness cbq_reader_harness cbq_ordered_encoder cbq_star_adapter_harness cbq_pf_adapter_harness Depend.list parametersDefault.xxd .depend.htslib_*
+	'rm' -f *.o opal/opal.o solo/*.o flex/*.o STAR STARstatic STARlong libstar_suite.a libstar_suite.link star_feature_call mex_integrity_harness transcriptvb_finalize trim_qc_fastq trim_qc_merge trim_qc_replay fastx_input_harness fastx_mate_reader_harness bgzf_input_harness cb_bucket_harness binseq_probe_harness cbq_reader_harness cbq_ordered_encoder cbq_star_adapter_harness cbq_pf_adapter_harness Depend.list parametersDefault.xxd .depend.htslib_*
 	$(MAKE) -C $(LIBFLEX_DIR) clean
 	$(MAKE) -C $(LIBTRIM_DIR) clean
 	$(MAKE) -C $(LIBEM_DIR) clean

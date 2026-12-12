@@ -1,3 +1,4 @@
+#include "../../../core/legacy/source/MexReader.h"
 #include "FlexFilterIO.h"
 #include <fstream>
 #include <sstream>
@@ -195,20 +196,14 @@ bool loadCompositeMex(
     data.nCells = 0;
     data.nGenes = 0;
     
-    // Determine file paths (with InlineHashDedup_ prefix fallback)
-    std::string barcodesPath = mexDir + "/barcodes.tsv";
-    std::string featuresPath = mexDir + "/features.tsv";
-    std::string matrixPath = mexDir + "/matrix.mtx";
-    
-    // Check if standard files exist, otherwise try prefix
-    std::ifstream testBc(barcodesPath);
-    if (!testBc.is_open()) {
-        barcodesPath = mexDir + "/InlineHashDedup_barcodes.tsv";
-        featuresPath = mexDir + "/InlineHashDedup_features.tsv";
-        matrixPath = mexDir + "/InlineHashDedup_matrix.mtx";
+    std::string base;
+    if (!resolveMexPrefix(mexDir, base)) {
+        errorMsg = "No complete MEX file set in " + mexDir;
+        return false;
     }
-    testBc.close();
-    
+    const std::string barcodesPath = base + "barcodes.tsv";
+    const std::string featuresPath = base + "features.tsv";
+
     // Load barcodes
     std::ifstream bcFile(barcodesPath);
     if (!bcFile.is_open()) {
@@ -222,6 +217,7 @@ bool loadCompositeMex(
             data.barcodes.push_back(line);
         }
     }
+    if (bcFile.bad()) { errorMsg = "Cannot read " + barcodesPath; return false; }
     bcFile.close();
     
     if (data.barcodes.empty()) {
@@ -269,6 +265,7 @@ bool loadCompositeMex(
         
         data.features.emplace_back(geneId, geneName, featureType);
     }
+    if (ftFile.bad()) { errorMsg = "Cannot read " + featuresPath; return false; }
     ftFile.close();
     
     if (data.features.empty()) {
@@ -276,46 +273,22 @@ bool loadCompositeMex(
         return false;
     }
     
-    // Load matrix (Matrix Market COO format)
-    std::ifstream mtxFile(matrixPath);
-    if (!mtxFile.is_open()) {
-        errorMsg = "Cannot open matrix file: " + matrixPath;
+    uint64_t numNonZero = 0;
+    try {
+        mex::Reader matrix(base + "matrix.mtx");
+        matrix.checkAxes(data.features.size(), data.barcodes.size());
+        data.nCells = matrix.cols();
+        data.nGenes = matrix.rows();
+        data.cellGeneMap.resize(data.nCells);
+        uint32_t row, col, count;
+        while (matrix.nextCount(row, col, count))
+            data.cellGeneMap[col - 1].emplace_back(row - 1, count);
+        numNonZero = matrix.entries();
+    } catch (const std::runtime_error& e) {
+        errorMsg = e.what();
         return false;
     }
-    
-    // Skip comments
-    while (std::getline(mtxFile, line)) {
-        if (line.empty() || line[0] != '%') break;
-    }
-    
-    // Parse dimensions
-    uint32_t numGenes = 0, numCells = 0, numNonZero = 0;
-    {
-        std::istringstream dimStream(line);
-        dimStream >> numGenes >> numCells >> numNonZero;
-    }
-    
-    if (numCells == 0 || numGenes == 0) {
-        errorMsg = "Invalid matrix dimensions in: " + matrixPath;
-        return false;
-    }
-    
-    data.nCells = numCells;
-    data.nGenes = numGenes;
-    data.cellGeneMap.assign(numCells, {});
-    
-    // Read triplets: gene_row cell_col count (1-based)
-    uint32_t geneRow, cellCol, count;
-    while (mtxFile >> geneRow >> cellCol >> count) {
-        if (geneRow == 0 || cellCol == 0) continue;
-        uint32_t geneIdx = geneRow - 1;
-        uint32_t cellIdx = cellCol - 1;
-        if (cellIdx < numCells && geneIdx < numGenes) {
-            data.cellGeneMap[cellIdx].emplace_back(geneIdx, count);
-        }
-    }
-    mtxFile.close();
-    
+
     std::cout << "Loaded MEX: " << data.barcodes.size() << " barcodes, "
               << data.features.size() << " features, "
               << numNonZero << " entries" << std::endl;

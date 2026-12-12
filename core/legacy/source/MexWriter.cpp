@@ -189,18 +189,26 @@ int writeMatrix(const std::string& path,
         blocks[block].textBytes = 0;
     }
 
+    std::atomic<bool> invalid(false);
     parallelBlocks(nBlocks, matrixThreads, [&](size_t block) {
         uint64_t bytes = 0;
         auto cursor = triplets.cursor(blocks[block].begin);
         for (size_t index = blocks[block].begin;
              index < blocks[block].end; ++index) {
             const auto triplet = cursor.next();
-            if (validTriplet(triplet, nBarcodes, nFeatures))
-                bytes += tripletTextBytes(triplet);
+            if (!validTriplet(triplet, nBarcodes, nFeatures)) {
+                invalid.store(true, std::memory_order_relaxed);
+                return;
+            }
+            bytes += tripletTextBytes(triplet);
         }
         blocks[block].textBytes = bytes;
     });
 
+    if (invalid.load(std::memory_order_relaxed)) {
+        std::fprintf(stderr, "[MexWriter] ERROR: entry outside matrix dimensions in %s\n", path.c_str());
+        return -1;
+    }
     uint64_t fileBytes = header.size();
     for (MatrixBlock& block : blocks) {
         block.fileOffset = fileBytes;
@@ -263,8 +271,6 @@ int writeMatrix(const std::string& path,
         auto cursor = triplets.cursor(block.begin);
         for (size_t index = block.begin; index < block.end; ++index) {
             const auto triplet = cursor.next();
-            if (!validTriplet(triplet, nBarcodes, nFeatures))
-                continue;
             output = appendUnsigned(output, triplet.gene_idx + 1u);
             *output++ = ' ';
             output = appendUnsigned(output, triplet.cell_idx + 1u);
@@ -370,6 +376,11 @@ int writeMexImpl(const std::string& outputPrefix,
     std::string barcodes_path = dirMode ? (base + "barcodes.tsv") : (outputPrefix + "_barcodes.tsv");
     std::string features_path = dirMode ? (base + "features.tsv") : (outputPrefix + "_features.tsv");
     
+    // The sizing pass validates every index before opening any destination.
+    if (outputBarcodes.size() > UINT32_MAX || features.size() > UINT32_MAX ||
+        writeMatrix(mtx_path, triplets, outputBarcodes.size(), features.size(),
+                    std::max(1u, matrix_threads)) != 0) return -1;
+
     FILE *barcodes_fp = fopen(barcodes_path.c_str(), "w");
     FILE *features_fp = fopen(features_path.c_str(), "w");
     
@@ -382,14 +393,6 @@ int writeMexImpl(const std::string& outputPrefix,
         return -1;
     }
 
-    if (writeMatrix(mtx_path, triplets, outputBarcodes.size(), features.size(),
-                    std::max(1u, matrix_threads)) != 0) {
-        fclose(barcodes_fp);
-        fclose(features_fp);
-        return -1;
-    }
-    
-    // Write barcodes (ordered by column) - using normalized barcodes
     for (const auto& bc : outputBarcodes) {
         fprintf(barcodes_fp, "%s\n", bc.c_str());
     }

@@ -13,7 +13,7 @@ void BAMbinSortUnmapped(uint32 iBin, uint nThreads, string dirBAMsort, Parameter
         exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
     };
 
-    outBAMwriteHeader(bgzfBin,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
+    outBAMwriteHeader(P, bgzfBin,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
 
 
     vector<string> bamInFile;
@@ -60,7 +60,7 @@ void BAMbinSortUnmapped(uint32 iBin, uint nThreads, string dirBAMsort, Parameter
             if (solo.pSolo.samAttrYes)
 	        solo.soloFeat[solo.pSolo.featureInd[solo.pSolo.samAttrFeature]]->addBAMtags(bam0,size0,bam1);
 
-            bgzf_write(bgzfBin, bam0, size0);
+            P.inOut->bamStatus.write(bgzfBin, bam0, size0);
             bamInStream[it].read(bamIn[it],sizeof(int32));//read record size
             if (bamInStream[it].good()) {
                  bamSize[it]=((*(uint32*)bamIn[it])+sizeof(int32));
@@ -79,8 +79,7 @@ void BAMbinSortUnmapped(uint32 iBin, uint nThreads, string dirBAMsort, Parameter
         startPos.erase(startPos.begin());
     };
 
-    bgzf_flush(bgzfBin);
-    bgzf_close(bgzfBin);
+    P.inOut->bamStatus.close(bgzfBin, dirBAMsort + "/b" + to_string(iBin));
 
 
     for (uint it=0; it<bamInFile.size(); it++) {//destroy at the end

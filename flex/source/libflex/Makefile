@@ -50,3 +50,5 @@ clean:
 
 FlexFilter.o FlexFilterTagAware.o FlexFilterAdapters.o: FlexFilter.h
 FlexFilterTagAware.o: $(LIBSCRNA_INC)/ParallelTasks.h $(LIBSCRNA_INC)/ThreadPermits.h $(LIBSCRNA_INC)/SimpleEDCaller.h
+
+FlexFilter.o FlexFilterIO.o: FlexFilterIO.h $(ROOT_DIR)/core/legacy/source/MexReader.h

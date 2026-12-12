@@ -12,7 +12,7 @@ src=args.source_dir.resolve() if args.source_dir else repo/'flex/source/libflex'
 out=args.out.resolve();out.mkdir(exist_ok=False)
 inc=[src,repo/'core/legacy/source',repo/'flex/source',repo/'flex/source/libflex',repo/'core/features/libscrna/include',repo/'core/features/process_features/include',repo/'core/features/vbem/source',repo/'core/features/vbem/source/libem',repo/'core/features/bamsort/source',repo/'slam/source',repo/'core/legacy/source/htslib']
 flags=['-std=c++11','-O2','-g','-fopenmp','-ffunction-sections','-fdata-sections']+(['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer'] if args.sanitize else [])
-cmd=['g++',*flags,*['-I'+str(p) for p in inc],'-DLOADER_SOURCE="'+str(src/'FlexFilter.cpp')+'"',str(repo/'tests/test_flex_mex_storage.cpp'),'-Wl,--gc-sections','-o',str(out/'probe')]
+cmd=['g++',*flags,*['-I'+str(p) for p in inc],'-DLOADER_SOURCE="'+str(src/'FlexFilter.cpp')+'"',str(repo/'tests/test_flex_mex_storage.cpp'),'-Wl,--gc-sections','-lz','-o',str(out/'probe')]
 run=[str(out/'probe'),*[str(p) for p in sorted(args.fixtures.resolve().iterdir()) if p.is_dir()]]
 rec={'status':'building','commands':[cmd],'source_sha256':hashlib.sha256((src/'FlexFilter.cpp').read_bytes()).hexdigest(),'started_unix':time.time()};p=out/'execution.json'
 def save():p.write_text(json.dumps(rec,indent=2)+'\n')
