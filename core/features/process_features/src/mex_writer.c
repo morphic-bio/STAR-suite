@@ -136,7 +136,7 @@ int mex_write_all(
             khash_t(u32u32) *deduped_hash = (khash_t(u32u32)*)kh_val(counts->barcode_to_deduped_hash, k);
 
             if (config->filtered_barcodes_hash) {
-                char barcode[barcode_length + 1];
+                char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
                 code2string((unsigned char *)&bcode_key, barcode, barcode_code_length);
                 if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
                 if (!filtered_barcode_hash_contains(config->filtered_barcodes_hash, barcode)) continue;
@@ -332,7 +332,7 @@ int mex_write_feature_per_cell(
         uint32_t barcode_key = kh_key(counts->barcode_to_deduped_hash, k);
         khash_t(u32u32) *features_in_barcode = (khash_t(u32u32)*)kh_val(counts->barcode_to_deduped_hash, k);
         
-        char barcode[barcode_length + 1];
+        char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
         code2string((unsigned char *)&barcode_key, barcode, barcode_code_length);
         if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
         
@@ -429,7 +429,7 @@ static int mex_write_barcodes_matrix(
         khash_t(u32u32) *deduped_hash = (khash_t(u32u32)*)kh_val(counts->barcode_to_deduped_hash, k);
         
         if (filtered_barcodes_hash) {
-            char barcode[barcode_length + 1];
+            char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
             code2string((unsigned char *)&bcode_key, barcode, barcode_code_length);
             if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
             if (!filtered_barcode_hash_contains(filtered_barcodes_hash, barcode)) continue;
@@ -491,7 +491,7 @@ static int mex_write_barcodes_matrix(
         if (kdedup != kh_end(counts->barcode_to_deduped_hash)) {
             khash_t(u32u32) *deduped_hash = (khash_t(u32u32)*)kh_val(counts->barcode_to_deduped_hash, kdedup);
             if (deduped_hash && kh_size(deduped_hash) > 0) {
-                char barcode[barcode_length + 1];
+                char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
                 code2string(entry->sequence_code, barcode, barcode_code_length);
                 if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
                 
@@ -632,7 +632,7 @@ static int build_and_write_heatmaps(
         uint32_t barcode_key = kh_key(counts->barcode_to_deduped_hash, k);
         khash_t(u32u32) *features_in_barcode = (khash_t(u32u32)*)kh_val(counts->barcode_to_deduped_hash, k);
         
-        char barcode[barcode_length + 1];
+        char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
         code2string((unsigned char *)&barcode_key, barcode, barcode_code_length);
         if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
         
@@ -772,7 +772,7 @@ static int build_and_write_heatmaps(
             uint32_t barcode_key = kh_key(counts->barcode_to_deduped_hash, k);
             khash_t(u32u32) *features_in_barcode = (khash_t(u32u32)*)kh_val(counts->barcode_to_deduped_hash, k);
             
-            char barcode[barcode_length + 1];
+            char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
             code2string((unsigned char *)&barcode_key, barcode, barcode_code_length);
             if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
             

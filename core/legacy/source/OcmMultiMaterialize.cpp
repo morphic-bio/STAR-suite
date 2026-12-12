@@ -1,6 +1,7 @@
 #include "OcmMultiMaterialize.h"
 #include "OcmMultiConfig.h"
 #include "OcmCountStore.h"
+#include "MexReader.h"
 #include "PfMultiMerge.h"
 #include "VelocytoMexWriter.h"
 #include "SoloMemoryProfile.h"
@@ -326,79 +327,13 @@ static PfMultiMerge::MexAxes axesWithOcmFlexTagsStripped(const PfMultiMerge::Mex
     return out;
 }
 
-static bool gzGetLineLocal(gzFile file, string& lineOut) {
-    lineOut.clear();
-    if (file == nullptr) {
-        return false;
-    }
-    char buffer[8192];
-    while (true) {
-        char* ret = gzgets(file, buffer, static_cast<int>(sizeof(buffer)));
-        if (ret == nullptr) {
-            return !lineOut.empty();
-        }
-        lineOut.append(buffer);
-        if (!lineOut.empty() && lineOut.back() == '\n') {
-            while (!lineOut.empty() && (lineOut.back() == '\n' || lineOut.back() == '\r')) {
-                lineOut.pop_back();
-            }
-            return true;
-        }
-    }
-}
-
 template <typename ShapeFn, typename EntryFn>
 static void streamMtxEntries(const string& matrixPath, ShapeFn onShape, EntryFn onEntry) {
-    const bool isGz = matrixPath.size() > 3 && matrixPath.substr(matrixPath.size() - 3) == ".gz";
-    bool shapeSeen = false;
-    uint64_t nRows = 0, nCols = 0, expected = 0, entries = 0;
-    auto processLine = [&](const string& line) {
-        if (line.empty() || line[0] == '%') return;
-        istringstream ss(line);
-        if (!shapeSeen) {
-            if (!(ss >> nRows >> nCols >> expected) || nRows > UINT32_MAX || nCols > UINT32_MAX)
-                throw std::runtime_error("Invalid MatrixMarket dimensions in " + matrixPath);
-            onShape(nRows, nCols, expected);
-            shapeSeen = true;
-            return;
-        }
-        uint32_t row = 0, col = 0;
-        double value = 0;
-        if (!(ss >> row >> col >> value) || row == 0 || row > nRows || col == 0 || col > nCols ||
-            !std::isfinite(value) || value < 0 || entries == expected)
-            throw std::runtime_error("Invalid MatrixMarket entry in " + matrixPath);
-        ++entries;
-        onEntry(row, col, value);
-    };
-    if (isGz) {
-        gzFile gz = gzopen(matrixPath.c_str(), "rb");
-        if (!gz) throw std::runtime_error("Failed to open MatrixMarket file: " + matrixPath);
-        gzbuffer(gz, 1 << 20);
-        try {
-            string line;
-            while (gzGetLineLocal(gz, line)) processLine(line);
-            int error = Z_OK;
-            gzerror(gz, &error);
-            if (error != Z_OK && error != Z_STREAM_END)
-                throw std::runtime_error("Failed while reading MatrixMarket file: " + matrixPath);
-        } catch (...) {
-            gzclose(gz);
-            throw;
-        }
-        if (gzclose(gz) != Z_OK)
-            throw std::runtime_error("Failed while closing MatrixMarket file: " + matrixPath);
-    } else {
-        ifstream in(matrixPath.c_str());
-        if (!in.is_open()) throw std::runtime_error("Failed to open MatrixMarket file: " + matrixPath);
-        string line;
-        while (getline(in, line)) {
-            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-            processLine(line);
-        }
-        if (in.bad()) throw std::runtime_error("Failed while reading MatrixMarket file: " + matrixPath);
-    }
-    if (!shapeSeen || entries != expected)
-        throw std::runtime_error("Missing MatrixMarket dimensions or truncated entries in " + matrixPath);
+    mex::Reader reader(matrixPath);
+    onShape(reader.rows(), reader.cols(), reader.entries());
+    uint32_t row, col;
+    double value;
+    while (reader.next(row, col, value)) onEntry(row, col, value);
 }
 
 struct RoutedMexGroup {
@@ -470,8 +405,8 @@ static void streamMexMatrixToGroups(const string& inputMexDir,
                                     const string& tempDir,
                                     const string& label,
                                     Parameters& P,
-                                    bool nativeCounts = true,
-                                    uint64_t expectedRows = UINT64_MAX) {
+                                    bool nativeCounts,
+                                    uint64_t expectedRows) {
     if (groups.empty()) {
         return;
     }
@@ -499,7 +434,7 @@ static void streamMexMatrixToGroups(const string& inputMexDir,
     streamMtxEntries(
         matrixPath,
         [&](uint64_t rows, uint64_t cols, uint64_t) {
-            if (expectedRows != UINT64_MAX && rows != expectedRows)
+            if (rows != expectedRows)
                 throw std::runtime_error("OCM matrix rows disagree with feature axis: " + matrixPath);
             nRows = rows;
             nCols = cols;
@@ -995,7 +930,8 @@ static void streamVelocytoGroups(const string& veloRawDir,
         throw std::runtime_error("Velocyto raw MEX has no count layers under " + veloRawDir);
     }
     for (const string& layer : layers) {
-        streamMexMatrixToGroups(veloRawDir, layer, groups, tempDir, "Velocyto", P);
+        streamMexMatrixToGroups(veloRawDir, layer, groups, tempDir, "Velocyto", P,
+                                true, veloAxes.features.size());
     }
     if (!haveMatrix) {
         vector<ofstream> bodies(groups.size());
@@ -1031,7 +967,7 @@ static void streamVelocytoGroups(const string& veloRawDir,
                         return;
                     }
                     const uint32_t oldCol = col - 1;
-                    const uint32_t intValue = value < 0.0 ? 0 : static_cast<uint32_t>(value + 0.5);
+                    const uint32_t intValue = ocmCountValue(value, true);
                     if (intValue == 0) {
                         return;
                     }

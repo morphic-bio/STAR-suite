@@ -130,7 +130,7 @@ def check_core(path, out, success, compressed):
         raise AssertionError(f"Solo published a result for {path}")
 
 
-def check_matrices(root, caller):
+def matrix_cases(root):
     cases = {
         "valid": VALID,
         "extra": "2 2 2\n" + BODY,
@@ -163,6 +163,11 @@ def check_matrices(root, caller):
             data = gzip.compress(m.read_bytes())
             (path / "matrix.mtx.gz").write_bytes(data[:-5] if name == "gzip-damaged" else data)
             m.unlink()
+        yield name, path, out, success, compressed
+
+
+def check_matrices(root, caller):
+    for _, path, out, success, compressed in matrix_cases(root):
         if caller:
             check_caller(path, out, success)
         else:

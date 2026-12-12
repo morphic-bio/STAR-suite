@@ -36,6 +36,15 @@ def check():
             assert term in commands, commands
     legacy = plan(FEATURES / "feature_barcodes", "-W", "src/../include/barcode_match.h", "assignBarcodes")
     assert "-o assignBarcodes.o" in legacy and "-o assignBarcodes " in legacy, legacy
+    for module in (pf, FEATURES / "feature_barcodes"):
+        commands = plan(module, "-W", "src/../include/../../feature_packed.h",
+                        "-W", "../feature_packed.h", "assignBarcodes", "demux_fastq", "demux_bam")
+        for term in ("-o feature_packed.o", "-o assignBarcodes.o", "-o assignBarcodes ",
+                     "-o demux_fastq ", "-o demux_bam "):
+            assert term in commands, commands
+    commands = plan(pf, "-W", "src/../include/pf_mex_input.h", "lib-integrated")
+    for source in ("pf_api", "call_features", "mex_10x"):
+        assert f"-o {source}.o" in commands, commands
     with tempfile.TemporaryDirectory(dir=pf / "tests") as tmp:
         fail = Path(tmp) / "intentional_failure"
         fail.write_text("#!/bin/sh\necho failed-as-planned\nexit 73\n")

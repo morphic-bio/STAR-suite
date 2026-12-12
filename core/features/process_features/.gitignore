@@ -8,6 +8,8 @@ call_features
 
 # Test binaries
 tests/test_pf_api
+tests/test_feature_packed
+tests/mex_reader_harness
 
 # Editor files
 *.swp

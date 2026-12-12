@@ -10,7 +10,8 @@ A, B, OBS = "CCGTAGCACATCGTAC", "ATGTAGCACATCGTAC", "ACGTAGCACATCGTAC"
 ANCHOR, RESCUE = "GGATCGAACTAGTTCCAGAC", "ACCTTACCGGTAGTCCGACT"
 
 
-def check(binary, api, prefix, length, blocked=False):
+def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filter_length=None):
+    first, second, observed = (s[:cb_length] for s in (A, B, OBS))
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         reads, output = root / "reads", root / "output"
@@ -22,20 +23,29 @@ def check(binary, api, prefix, length, blocked=False):
         elif blocked:
             (output / "reads").write_text("blocked")
         wl, panel = root / "whitelist.txt", root / "features.csv"
-        wl.write_text(f"{A}\n{B}\n")
+        wl.write_text(f"{first}\n{second}\n")
         panel.write_text(f"name,sequence\nanchor,{ANCHOR}\nrescue,{RESCUE}\n")
         with gzip.open(reads / "test_R1_001.fastq.gz", "wt") as r1, \
              gzip.open(reads / "test_R2_001.fastq.gz", "wt") as r2:
-            # Same exact counts. Only OBS position 0 has low quality.
-            for i, barcode in enumerate([A, B, OBS] * 2):
-                seq = prefix + barcode + ("TGCAGTACGATC" if barcode != OBS else "CTGATAGCTAGT")[:length]
-                q = "I" * len(prefix) + ("!" if barcode == OBS else "I") + "I" * (15 + length)
+            # Same exact counts. Only the selected OBS mismatch has low quality.
+            for i, barcode in enumerate([first, second, observed] * 2):
+                seq = prefix + barcode + ("TGCAGTACGATCTGAA" if barcode != observed else "CTGATAGCTAGTACAG")[:length]
+                q = "I" * len(seq)
+                if barcode == observed:
+                    pos = len(prefix) + low
+                    q = q[:pos] + "!" + q[pos+1:]
                 r1.write(f"@r{i}\n{seq}\n+\n{q}\n")
-                r2.write(f"@r{i}\n{RESCUE if barcode == OBS else ANCHOR}\n+\n{'I'*20}\n")
+                r2.write(f"@r{i}\n{RESCUE if barcode == observed else ANCHOR}\n+\n{'I'*20}\n")
         offset = str(len(prefix))
-        args = ([wl, panel, reads, output, offset, str(length)] if api else
+        args = ([wl, panel, reads, output, offset, str(length), str(cb_length)] if api else
                 ["-w", wl, "-f", panel, "-d", output, "-u", str(length),
-                 "-m", "0", "-o", "0", "-B", offset, reads])
+                 "-m", "0", "-o", "0", "-B", offset, "-b", str(cb_length), reads])
+        if filter_length is not None:
+            selector = root / "external.txt"
+            selector.write_text(first.ljust(filter_length, "A") + "\n")
+            args[-1:-1] = ["--filtered_barcodes", selector]
+            if binary.parent.name == "process_features":
+                args[-1:-1] = ["--source_namespace", "NXT", "--target_namespace", "NXT"]
         proc = subprocess.run([binary, *args], cwd=root, text=True, timeout=30,
                               env=dict(os.environ, OMP_NUM_THREADS="1"),
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -52,8 +62,14 @@ def check(binary, api, prefix, length, blocked=False):
         features = (matrix.parent / "features.txt").read_text().splitlines()
         rows = [s.split() for s in matrix.read_text().splitlines() if not s.startswith("%")]
         counts = sorted((cells[int(c)-1], features[int(f)-1], float(n)) for f, c, n in rows[1:])
-        expected = sorted([(A, "anchor", 1), (B, "anchor", 1), (A, "rescue", 1)])
+        # v1.13.4 uses the complete packed bytes for both labels and filters.
+        labels = [s.ljust(16, "A") for s in (first, second)]
+        expected = sorted([(labels[0], "anchor", 1), (labels[1], "anchor", 1),
+                           (labels[low], "rescue", 1)])
         assert counts == expected, (binary, prefix, length, counts, proc.stdout)
+        if filter_length is not None:
+            filtered = (matrix.parent / "filtered/barcodes.txt").read_text().splitlines()
+            assert filtered == ([labels[0]] if filter_length == 16 else []), (filtered, proc.stdout)
 
 
 if __name__ == "__main__":
@@ -62,6 +78,13 @@ if __name__ == "__main__":
         for n in (9, 10, 11, 12):
             for prefix in ("", "T"):
                 check(path, i > 0, prefix, n)
+        for n in (13, 14, 15, 16):
+            check(path, i > 0, "TGCA", n, low=1)
+        for cb in (13, 14, 15):
+            check(path, i > 0, "AC", 10, cb_length=cb)
+        if i == 0:
+            for size in (13, 16):
+                check(path, False, "ACGT", 10, cb_length=13, filter_length=size)
         for fault in ("full", "blocked"):
             check(path, i > 0, "T", 10, blocked=fault)
         print("PASS barcode rescue", path)

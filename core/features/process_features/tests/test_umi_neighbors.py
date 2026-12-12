@@ -79,8 +79,8 @@ if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="star_feature_umi_neighbors_") as tmp:
         errors = []
-        for length in (9, 10, 11, 12, 16):
+        for length in range(9, 17):
             errors.extend(run(binary, Path(tmp) / str(length), length))
     if errors:
         sys.exit("\n".join(errors))
-    print("PASS: all single substitutions and component controls at 9, 10, 11, 12 and 16 bases")
+    print("PASS: all single substitutions and component controls at 9 through 16 bases")

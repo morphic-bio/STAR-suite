@@ -70,13 +70,19 @@ jobs:
           make -C core/legacy/source -j4 mex-integrity-harness
           make -C flex/tools/flexfilter -j4
           python3 tests/test_output_integrity.py core
+          make -C core/legacy/source -j4 ocm-multi-unit-tests
+          python3 tests/test_ocm_mex.py
       - name: Check feature counts, build dependencies and guide output recovery
         if: matrix.target == 'feature-barcodes-tools'
         working-directory: ${{ runner.temp }}/partial-build/feature-barcodes-tools/source
         run: |
           python3 tests/test_output_integrity.py caller
+          make -C core/features/process_features -j4 tests/mex_reader_harness
+          python3 tests/test_feature_mex.py
+          bash core/features/process_features/tests/test_adt_mex.sh
+          bash core/features/process_features/tests/test_hash_demux_mex.sh
           make -C core/features/process_features -j4 test
-          make -C core/features/feature_barcodes -j4 test-umi-neighbors
+          make -C core/features/feature_barcodes -j4 all test-umi-neighbors
           python3 core/features/process_features/tests/test_barcode_rescue.py core/features/feature_barcodes/assignBarcodes
           python3 tests/test_feature_build_contract.py
           python3 tests/test_guide_outputs.py

@@ -113,12 +113,22 @@ The same job builds `make -C core/legacy/source mex-integrity-harness` and
 `make -C flex/tools/flexfilter` after STAR. It runs
 `python3 tests/test_output_integrity.py core` to verify that standalone Flex
 preserves the input directory, matrix readers reject inconsistent counts
-and both COO and CSR writers reject invalid coordinates. The
-`feature-barcodes-tools` job runs `python3 tests/test_output_integrity.py caller`
-on the independently built feature caller using the same matrix fixtures.
-It also runs the 14 self-contained feature programs, an API fixture,
-the saved feature baseline, both counters' UMI and rescue checks, and
-the guide publication rollback test. `tests/test_feature_build_contract.py`
+and both COO and CSR writers reject invalid coordinates. The job also builds
+`ocm-multi-unit-tests` and runs `python3 tests/test_ocm_mex.py`. The tiny OCM
+fixture checks pooled and sample counts, existing filtered matrices,
+Velocyto layers, gzip, forced spill and malformed input.
+
+The `feature-barcodes-tools` job runs `python3 tests/test_output_integrity.py caller`
+and `python3 tests/test_feature_mex.py` on a common set of valid and damaged
+matrices. A Linux linker wrapper captures the sparse arrays passed to
+EmptyDrops, including offsets for empty columns and explicit zeros.
+The tests check plain-file precedence over gzip, preservation of compressed
+input during in-place conversion and preservation of prior protein exports
+on invalid input. Protein and hash outputs also have end-to-end checks.
+The job runs the native feature programs, the saved
+feature baseline, packing and decoding checks, both counters' UMI and
+offset-aware rescue tests, and the guide publication rollback test.
+`tests/test_feature_build_contract.py`
 checks the three workflow path lists, incremental builds, the compatibility
 alias and propagation of a deliberately failed test. The image build runs
 both guide suites, including global PIP guide ties.

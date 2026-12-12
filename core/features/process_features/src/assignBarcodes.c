@@ -1485,7 +1485,7 @@ unsigned char* read_whiteList(char *whitelist_filename, khash_t(u32ptr) *hash, i
         int seq_len = (int)strlen(token);
         if (barcode_length == 0) {
             barcode_length = seq_len;
-            barcode_code_length = (barcode_length + 3) / 4;
+            barcode_code_length = FEATURE_PACKED_BYTES(barcode_length);
         } else if (seq_len != barcode_length) {
             fprintf(stderr,
                     "Error: Invalid barcode length %d in whitelist row (expected %d): %s",
@@ -2344,7 +2344,7 @@ void update_feature_counts(char *barcodeString, char *umi, uint32_t feature_inde
 void update_feature_counts_from_code(unsigned char *code, char *umi, uint32_t feature_index, data_structures *hashes, memory_pool_collection *pools){
     pf_trace_counts_init_once();
     if (pf_trace_counts_enabled) {
-        char bcode_str[4 * barcode_code_length + 1];
+        char bcode_str[FEATURE_LABEL_SIZE(barcode_code_length)];
         char umi_str[umi_length + 1];
         int trace = 0;
         code2string(code, bcode_str, barcode_code_length);
@@ -2479,22 +2479,8 @@ char check_neighbor(uint64_t code64, uint32_t *counts, data_structures *hashes) 
     return 1;
 }
 int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_structures *hashes){
-    int neighbor_count = 0;
-    unsigned char *umi = (unsigned char *)&key64 + barcode_code_length;
-    for (int base = 0; base < umi_length; ++base) {
-        unsigned char *packed = &umi[base / 4];
-        const unsigned char original = *packed;
-        // string2code packs the first base into the high two bits of each byte.
-        const unsigned int shift = 6 - 2 * (base % 4);
-        for (unsigned int difference = 1; difference <= 3; ++difference) {
-            *packed = original ^ (difference << shift);
-            if (check_neighbor(key64, counts, hashes)) {
-                neighbors[neighbor_count++] = key64;
-            }
-        }
-        *packed = original;
-    }
-    return neighbor_count;
+    return feature_umi_neighbors(key64, barcode_code_length, umi_length,
+                                 neighbors, counts, hashes, check_neighbor);
 }
 void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts, uint16_t stringency, uint16_t min_counts){
     uint32_t clique_counts[number_of_features+1];
@@ -2549,7 +2535,7 @@ void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_de
                 temp_deduped_hash = (khash_t(u32u32)*)kh_val(barcode_to_deduped_counts, k4);
             }
             int trace = 0;
-            char bcode_str[4 * barcode_code_length + 1];
+            char bcode_str[FEATURE_LABEL_SIZE(barcode_code_length)];
             char umi_str[4 * umi_code_length + 1];
             if (pf_trace_dedup_enabled) {
                 unsigned char *code8 = (unsigned char *)&lookup_key;
@@ -2792,7 +2778,7 @@ static void pf_trace_validate_keys(data_structures *hashes, khash_t(u32ptr)* bar
             filtered_mismatch++;
             if (barcode_code_length == (int)sizeof(uint32_t)) {
                 unsigned char key_code[sizeof(uint32_t)];
-                char key_barcode[barcode_length + 1];
+                char key_barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
                 memcpy(key_code, &key, sizeof(uint32_t));
                 code2string(key_code, key_barcode, barcode_code_length);
                 fprintf(pf_trace_keys_fp,
@@ -2805,7 +2791,7 @@ static void pf_trace_validate_keys(data_structures *hashes, khash_t(u32ptr)* bar
             }
         }
         if (pf_trace_keys_list) {
-            char barcode[barcode_length + 1];
+            char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
             code2string(entry->sequence_code, barcode, barcode_code_length);
             if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
             if (pf_trace_list_contains(pf_trace_keys_list, barcode)) {
@@ -2838,7 +2824,7 @@ static void pf_trace_validate_keys(data_structures *hashes, khash_t(u32ptr)* bar
                     key, derived);
         }
         if (pf_trace_keys_list || pf_trace_keys_feature > 0) {
-            char barcode[barcode_length + 1];
+            char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
             code2string(entry->sequence_code, barcode, barcode_code_length);
             if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
             if (pf_trace_keys_list &&
@@ -2956,7 +2942,7 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
         void *value = kh_val(barcode_to_deduped_hash, k);
         
         if (filtered_barcodes_hash) {
-            char barcode[barcode_length + 1];
+            char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
             code2string((unsigned char *)&bcode_key, barcode, barcode_code_length);
             if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
             if (!filtered_barcode_hash_contains(filtered_barcodes_hash, barcode)) {
@@ -2995,7 +2981,7 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
         uint32_t barcode_key = kh_key(barcode_to_deduped_hash, k);
         void *deduped_hash_value = kh_val(barcode_to_deduped_hash, k);
         
-        char barcode[barcode_length + 1];
+        char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
         code2string((unsigned char *)&barcode_key, barcode, barcode_code_length);
         if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
         if (filtered_barcodes_hash) {
@@ -3113,7 +3099,7 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
         if (kdedup != kh_end(barcode_to_deduped_hash)) {
             khash_t(u32u32)* deduped_hash = (khash_t(u32u32)*)kh_val(barcode_to_deduped_hash, kdedup);
             if (deduped_hash && kh_size(deduped_hash) > 0) {
-                char barcode[barcode_length + 1];
+                char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
                 code2string(entry->sequence_code, barcode, barcode_code_length);
                 if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
                 if (filtered_barcodes_hash) {
@@ -3282,8 +3268,8 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
             uint32_t barcode_key = kh_key(barcode_to_deduped_hash, k);
             void *deduped_hash_value = kh_val(barcode_to_deduped_hash, k);
             
-            char barcode[barcode_length + 1];
-            code2string((unsigned char *)&barcode_key, barcode, barcode_code_length);    
+            char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
+            code2string((unsigned char *)&barcode_key, barcode, barcode_code_length);
             if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
             if (filtered_barcodes_hash) {
                 if (!filtered_barcode_hash_contains(filtered_barcodes_hash, barcode))
@@ -3403,7 +3389,7 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
         uint32_t barcode_key = kh_key(barcode_to_deduped_hash, k);
         void *deduped_hash_value = kh_val(barcode_to_deduped_hash, k);
         
-        char barcode[barcode_length + 1];
+        char barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
         code2string((unsigned char *)&barcode_key, barcode, barcode_code_length);
         if (translate_NXT) translate_nxt_inplace(barcode, barcode_length);
 
@@ -3504,9 +3490,8 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
             if (retcode != 0) {
                 unmatched_barcodes_features current_entry;
                 read_unmatched_barcodes_features_block(current_entry_block, &current_entry);
-                char umi[4 * umi_code_length + 1];
-                code2string(current_entry.umi, umi, umi_code_length);
-                umi[umi_length] = '\0';
+                char umi[umi_length + 1];
+                feature_decode_bases(current_entry.umi, umi, umi_length);
                 update_feature_counts_from_code(retcode, umi, current_entry.feature_index, hashes, pools);
             }
             current_entry_block = current_entry_block->next;
@@ -3537,18 +3522,16 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
                     for (size_t i = 0; i < selections_n; i++) {
                         unmatched_barcodes_features selected_entry;
                         read_unmatched_barcodes_features_block(selections[i].entry_block, &selected_entry);
-                        char selected_umi[4 * umi_code_length + 1];
-                        code2string(selected_entry.umi, selected_umi, umi_code_length);
-                        selected_umi[umi_length] = '\0';
+                        char selected_umi[umi_length + 1];
+                        feature_decode_bases(selected_entry.umi, selected_umi, umi_length);
                         update_feature_counts_from_code(selections[i].barcode_code, selected_umi, selected_entry.feature_index, hashes, pools);
                     }
                     free(selections);
 
                     unmatched_barcodes_features current_entry;
                     read_unmatched_barcodes_features_block(current_entry_block, &current_entry);
-                    char umi[4 * umi_code_length + 1];
-                    code2string(current_entry.umi, umi, umi_code_length);
-                    umi[umi_length] = '\0';
+                    char umi[umi_length + 1];
+                    feature_decode_bases(current_entry.umi, umi, umi_length);
                     update_feature_counts_from_code(retcode, umi, current_entry.feature_index, hashes, pools);
 
                     current_entry_block = current_entry_block->next;
@@ -3558,9 +3541,8 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
                         if (legacy_retcode != 0) {
                             unmatched_barcodes_features legacy_entry;
                             read_unmatched_barcodes_features_block(current_entry_block, &legacy_entry);
-                            char legacy_umi[4 * umi_code_length + 1];
-                            code2string(legacy_entry.umi, legacy_umi, umi_code_length);
-                            legacy_umi[umi_length] = '\0';
+                            char legacy_umi[umi_length + 1];
+                            feature_decode_bases(legacy_entry.umi, legacy_umi, umi_length);
                             update_feature_counts_from_code(legacy_retcode, legacy_umi, legacy_entry.feature_index, hashes, pools);
                         }
                         current_entry_block = current_entry_block->next;
@@ -3580,9 +3562,8 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
     for (size_t i = 0; i < selections_n; i++) {
         unmatched_barcodes_features current_entry;
         read_unmatched_barcodes_features_block(selections[i].entry_block, &current_entry);
-        char umi[4 * umi_code_length + 1];
-        code2string(current_entry.umi, umi, umi_code_length);
-        umi[umi_length] = '\0';
+        char umi[umi_length + 1];
+        feature_decode_bases(current_entry.umi, umi, umi_length);
         update_feature_counts_from_code(selections[i].barcode_code, umi, current_entry.feature_index, hashes, pools);
     }
     free(selections);
@@ -3599,7 +3580,7 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
     int total_counts_arr[max_barcode_mismatches+1];
     double total_evidence = 0.0;
     int trace = 0;
-    char obs_barcode[4 * barcode_code_length + 1];
+    char obs_barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
     char umi_str[4 * umi_code_length + 1];
     pf_trace_rescue_init_once();
     if (pf_trace_rescue_enabled) {
@@ -3611,7 +3592,7 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
             trace = 1;
         } else {
             for (int i = 0; i < entry->number_of_closest_barcodes; i++) {
-                char cand_barcode[4 * barcode_code_length + 1];
+                char cand_barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
                 unsigned char *cand = (entry->closest_barcodes) + i * barcode_code_length;
                 code2string(cand, cand_barcode, barcode_code_length);
                 if (pf_trace_list_contains(pf_trace_rescue_list, cand_barcode)) {
@@ -3645,7 +3626,7 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
                 obs_barcode, umi_str, entry->feature_index, entry->match_position,
                 entry->number_of_closest_barcodes, min_posterior);
         for (int i = 0; i < entry->number_of_closest_barcodes; i++) {
-            char cand_barcode[4 * barcode_code_length + 1];
+            char cand_barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
             unsigned char *cand = (entry->closest_barcodes) + i * barcode_code_length;
             code2string(cand, cand_barcode, barcode_code_length);
             fprintf(pf_trace_rescue_fp,
@@ -3661,7 +3642,7 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
         if(posteriors > min_posterior){
             stats->pending_recovered++;
             if (trace) {
-                char chosen_barcode[4 * barcode_code_length + 1];
+                char chosen_barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
                 unsigned char *chosen = (entry->closest_barcodes) + i * barcode_code_length;
                 code2string(chosen, chosen_barcode, barcode_code_length);
                 fprintf(pf_trace_rescue_fp,
@@ -4172,12 +4153,11 @@ size_t barcode_code2number(unsigned char *code){
     return (key-whitelist)/barcode_code_length+1;
 }
 int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint16_t match_position, data_structures *hashes, memory_pool_collection *pools, statistics *stats, int barcode_constant_offset){
-    if (barcode_constant_offset < 0 ||
-        strlen(lines[0]) < (size_t)barcode_constant_offset + barcode_length + umi_length) {
+    char *sequence = feature_barcode_start(lines[0], barcode_constant_offset, barcode_length, umi_length);
+    if (!sequence) {
         fprintf(stderr, "Error: Incomplete barcode %s\n", lines[0]);
         return 0;
     }
-    char *sequence = lines[0] + barcode_constant_offset;
     if (!check_sequence(sequence + barcode_length, umi_length)){
         stats->nMismatches++;
         return 0;
@@ -4253,8 +4233,8 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
                     raw_barcode, translated_barcode, nMatches);
             for (int i = 0; i < nMatches; i++) {
                 char candidate_match[barcode_length + 1];
-                code2string(corrected_codes + i * barcode_code_length,
-                            candidate_match, barcode_code_length);
+                feature_decode_bases(corrected_codes + i * barcode_code_length,
+                                     candidate_match, barcode_length);
                 fprintf(pf_trace_namespace_fp,
                         "  cand[%d]=%s mismatch_pos=%u\n",
                         i, candidate_match, (unsigned int)indices[i]);
@@ -4272,7 +4252,7 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
         //if unique closest barcode found then correct
         if (nMatches==1){
             char corrected_barcode[barcode_length+1];   
-            code2string(corrected_codes, corrected_barcode, barcode_code_length);
+            feature_decode_bases(corrected_codes, corrected_barcode, barcode_length);
             if (trace_namespace) {
                 fprintf(pf_trace_namespace_fp,
                         "NS_DECISION raw=%s decision=unique_rescue chosen=%s\n",
@@ -4288,8 +4268,9 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
             //otherwise store it for later processing when we have counts to calculate the posterior probabilities
             if (nMatches > 1){
                 unsigned char qscores[max_barcode_mismatches+1];
-                for (int i=0; i<nMatches; i++){
-                    qscores[i] = lines[1][barcode_constant_offset + indices[i]];
+                if (!feature_rescue_qualities(lines[1], barcode_constant_offset, indices, nMatches, qscores)) {
+                    fprintf(stderr, "Error: Incomplete barcode quality\n");
+                    return 0;
                 }
                 if (trace_namespace) {
                     fprintf(pf_trace_namespace_fp,
@@ -4317,7 +4298,7 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
             unsigned char code[barcode_code_length];
             string2code(n_match_barcode, barcode_length, code);
             char corrected_barcode[barcode_length+1];   
-            code2string(code, corrected_barcode, barcode_code_length);
+            feature_decode_bases(code, corrected_barcode, barcode_length);
             uint32_t key = *(uint32_t*)code;
             khint_t k = kh_get(u32ptr, whitelist_hash, key);
             if (k != kh_end(whitelist_hash)){
@@ -4333,7 +4314,7 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
         if (number_of_matches == 1){
             stats->recovered++;
             char corrected_barcode[barcode_length+1];   
-            code2string(corrected_code, corrected_barcode, barcode_code_length);
+            feature_decode_bases(corrected_code, corrected_barcode, barcode_length);
             if (trace_namespace) {
                 fprintf(pf_trace_namespace_fp,
                         "NS_DECISION raw=%s decision=unique_N_rescue chosen=%s\n",

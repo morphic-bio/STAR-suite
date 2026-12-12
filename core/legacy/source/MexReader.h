@@ -17,6 +17,7 @@ typedef struct {
     gzFile file;  // zlib also reads uncompressed input
     uint64_t rows, cols, expected, seen;
     const char *error;
+    const char *count_text;  // validated value token, valid until the next read
     char line[8192];
 } MexReader;
 
@@ -46,7 +47,10 @@ static inline int mex_word(const char **p, const char *word) {
     return 1;
 }
 
-static inline const char *mex_data_line(MexReader *m, int header) {
+// Exporters can preserve header metadata while replacing the format banner.
+typedef int (*MexCommentFn)(const char *line, void *context);
+
+static inline const char *mex_data_line(MexReader *m, int header, MexCommentFn comment, void *context) {
     while (gzgets(m->file, m->line, sizeof(m->line))) {
         const char *p = mex_skip_space(m->line);
         if (!strchr(m->line, '\n') && !gzeof(m->file)) {
@@ -63,6 +67,9 @@ static inline const char *mex_data_line(MexReader *m, int header) {
                 return NULL;
             }
             header = 0;
+        } else if (comment && comment(m->line, context)) {
+            m->error = "cannot copy matrix comment";
+            return NULL;
         }
     }
     int status;
@@ -72,7 +79,8 @@ static inline const char *mex_data_line(MexReader *m, int header) {
     return NULL;
 }
 
-static inline void mex_open(MexReader *m, const char *path) {
+static inline void mex_open_with_comments(MexReader *m, const char *path,
+                                          MexCommentFn comment, void *context) {
     memset(m, 0, sizeof(*m));
     m->file = gzopen(path, "rb");
     if (!m->file) {
@@ -80,18 +88,29 @@ static inline void mex_open(MexReader *m, const char *path) {
         return;
     }
     gzbuffer(m->file, 1 << 16);
-    const char *p = mex_data_line(m, 1);
+    const char *p = mex_data_line(m, 1, comment, context);
     if (!m->error && (!p || !mex_uint(&p, &m->rows) || !mex_uint(&p, &m->cols) ||
         !mex_uint(&p, &m->expected) || *mex_skip_space(p) ||
         m->rows > UINT32_MAX || m->cols > UINT32_MAX))
         m->error = "invalid or missing dimensions";
 }
 
+static inline void mex_open(MexReader *m, const char *path) {
+    mex_open_with_comments(m, path, NULL, NULL);
+}
+
+static inline const char *mex_axes_error(const MexReader *m, size_t features, size_t barcodes) {
+    if (m->error) return m->error;
+    if (m->rows != features || m->cols != barcodes)
+        return "matrix dimensions disagree with feature or barcode count";
+    return NULL;
+}
+
 // Returns one for a complete entry and zero on EOF or failure. Always check
 // mex_close, including after reading the declared number of entries.
 static inline int mex_next(MexReader *m, uint32_t *row, uint32_t *col, double *value) {
     if (m->error || !m->file) return 0;
-    const char *p = mex_data_line(m, 0);
+    const char *p = mex_data_line(m, 0, NULL, NULL);
     if (!p) {
         if (!m->error && m->seen != m->expected) m->error = "fewer entries than declared";
         return 0;
@@ -114,6 +133,7 @@ static inline int mex_next(MexReader *m, uint32_t *row, uint32_t *col, double *v
         m->error = "invalid count or extra fields";
         return 0;
     }
+    m->count_text = p;
     *row = (uint32_t)r;
     *col = (uint32_t)c;
     ++m->seen;
@@ -165,8 +185,7 @@ public:
     uint32_t cols() const { return input_.cols; }
     uint64_t entries() const { return input_.expected; }
     void checkAxes(size_t features, size_t barcodes) const {
-        if (features != rows() || barcodes != cols())
-            fail("matrix dimensions disagree with feature or barcode count");
+        if (const char *error = mex_axes_error(&input_, features, barcodes)) fail(error);
     }
     bool nextCount(uint32_t& row, uint32_t& col, uint32_t& count) {
         if (mex_next_count(&input_, &row, &col, &count)) return true;

@@ -8,6 +8,7 @@ AR=ar
 SRCDIR = src
 INCDIR = include
 VPATH = $(SRCDIR)
+vpath feature_packed.c ..
 
 # libscrna (EmptyDrops library)
 LIBSCRNA_DIR = ../libscrna
@@ -26,7 +27,7 @@ DEFINES :=
 # Note: heatmap.c now uses Plotly (HTML+JSON), no external dependencies
 # pf_counts.c and mex_writer.c provide modular counts/output stages
 # nbem.c provides NB-EM feature calling (SCEPTRE-style)
-CORE_SRCS = assignBarcodes.c queue.c globals.c utils.c memory.c io.c barcode_match.c pf_api.c pf_split_read.c call_features.c gmm.c nbem.c mex_10x.c adt_mex.c hash_demux.c plot_histogram.c pf_counts.c mex_writer.c emptydrops_bridge.c barcode_filter.c heatmap.c
+CORE_SRCS = assignBarcodes.c queue.c globals.c utils.c memory.c io.c barcode_match.c feature_packed.c pf_api.c pf_split_read.c call_features.c gmm.c nbem.c mex_10x.c adt_mex.c hash_demux.c plot_histogram.c pf_counts.c mex_writer.c emptydrops_bridge.c barcode_filter.c heatmap.c
 
 # CLI-specific sources
 MAIN_SRCS = main.c
@@ -63,10 +64,10 @@ LIB_TARGET=libprocess_features.a
 INTEGRATED_LIB_TARGET=libprocess_features_integrated.a
 
 # demux_fastq sources/objects
-DEMUX_SRCS=demux_fastq.c io.c utils.c globals.c barcode_match.c
+DEMUX_SRCS=demux_fastq.c io.c utils.c globals.c barcode_match.c feature_packed.c
 DEMUX_OBJS=$(DEMUX_SRCS:.c=.o)
 
-DEMUX_BAM_SRCS_FULL=demux_bam.c utils.c globals.c barcode_match.c io.c memory.c
+DEMUX_BAM_SRCS_FULL=demux_bam.c utils.c globals.c barcode_match.c feature_packed.c io.c memory.c
 DEMUX_BAM_OBJS=$(DEMUX_BAM_SRCS_FULL:.c=.o)
 
 # Test programs
@@ -99,7 +100,18 @@ test-fastq-discovery: $(TEST_FASTQ_DISCOVERY_TARGET)
 test-umi-neighbors: $(TARGET)
 	python3 tests/test_umi_neighbors.py ./$(TARGET)
 
-test: test-fastq-discovery test-umi-neighbors
+tests/test_feature_packed: tests/test_feature_packed.c feature_packed.o ../feature_packed.h
+	$(CC) $(CFLAGS) -o $@ $< feature_packed.o
+
+tests/mex_reader_harness: tests/mex_reader_harness.c $(LIB_TARGET) $(LIBSCRNA)
+	$(CC) $(CFLAGS) -c $< -o $@.o
+	$(CXX) -o $@ $@.o -Wl,--wrap=scrna_emptydrops_run $(LIB_TARGET) $(LIBSCRNA) $(LDFLAGS)
+
+.PHONY: test-feature-packed
+test-feature-packed: tests/test_feature_packed
+	./tests/test_feature_packed
+
+test: test-fastq-discovery test-umi-neighbors test-feature-packed
 
 PF_BGZF_TEST = ../../../tests/pf_bgzf_harness
 $(PF_BGZF_TEST): ../../../tests/pf_bgzf_harness.cpp $(LIB_TARGET) $(LIBSCRNA)
@@ -260,7 +272,7 @@ test-hash-demux-mex: $(TARGET)
 -include $(wildcard *.d)
 
 clean:
-	rm -f *.d
+	rm -f *.d tests/test_feature_packed tests/mex_reader_harness
 	rm -f $(TEST_FASTQ_DISCOVERY_TARGET)
 	rm -f $(TEST_ZERO_N_FALLBACK_TARGET)
 	rm -f *.o $(TARGET) $(DEMUX_TARGET) $(DEMUX_BAM_TARGET) $(CALL_FEATURES_TARGET) $(LIB_TARGET) $(INTEGRATED_LIB_TARGET) $(TEST_API_TARGET) $(TEST_PF_COUNTS_TARGET) $(TEST_MEX_WRITER_TARGET) $(TEST_MEX_PARITY_TARGET) $(TEST_BARCODE_FILTER_TARGET) $(TEST_OFFSET_DETECTION_TARGET) $(TEST_ANCHOR_PATTERN_TARGET) $(TEST_FILTERED_NAMESPACE_TARGET) $(TEST_PF_API_ISOLATION_TARGET) $(TEST_PREHASH_AMBIGUITY_TARGET) $(TEST_UNION_WHITELIST_TARGET) $(TEST_PREHASH_MEMORY_TARGET) $(TEST_CATATAC_SPLIT_TARGET) $(TEST_FEATURE_DUPLICATES_TARGET) $(TEST_FASTQ_PAIRING_TARGET) tests/*.o $(PF_BGZF_TEST)

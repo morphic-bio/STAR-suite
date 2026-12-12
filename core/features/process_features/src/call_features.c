@@ -4,7 +4,7 @@
  */
 
 #include "../include/call_features.h"
-#include "../../../legacy/source/MexReader.h"
+#include "../include/pf_mex_input.h"
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -129,88 +129,6 @@ static int count_lines(const char *path) {
     return count;
 }
 
-/* Helper: load names from a file (one per line) */
-static int load_names(const char *path, char ***names_out, char **storage_out, int *count_out) {
-    cf_file fh;
-    if (open_text_file(path, &fh) != 0) return -1;
-    
-    /* Count lines first */
-    int count = 0;
-    char line[MAX_LINE_LENGTH];
-    size_t total_len = 0;
-    while (cf_gets(&fh, line, sizeof(line))) {
-        size_t len = strlen(line);
-        if (len > 0 && line[len-1] == '\n') line[--len] = '\0';
-        if (len > 0 && line[len-1] == '\r') line[--len] = '\0';
-        if (!len || line[0] == '\t' || len == sizeof(line) - 1 || count == INT_MAX ||
-            total_len > SIZE_MAX - len - 1) {
-            close_text_file(&fh);
-            return -1;
-        }
-        total_len += len + 1;
-        count++;
-    }
-    
-    if (close_text_file(&fh)) return -1;
-    if (count == 0) {
-        *names_out = NULL;
-        *storage_out = NULL;
-        *count_out = 0;
-        return 0;
-    }
-    
-    /* Allocate storage */
-    char *storage = malloc(total_len);
-    char **names = malloc(count * sizeof(char*));
-    if (!storage || !names) {
-        free(storage);
-        free(names);
-        return -1;
-    }
-    
-    /* Read names */
-    if (open_text_file(path, &fh) != 0) {
-        free(storage);
-        free(names);
-        return -1;
-    }
-    int i = 0;
-    char *ptr = storage;
-    while (cf_gets(&fh, line, sizeof(line))) {
-        size_t len = strlen(line);
-        if (len > 0 && line[len-1] == '\n') line[--len] = '\0';
-        if (len > 0 && line[len-1] == '\r') line[--len] = '\0';
-        
-        /* Handle tab-separated (features.tsv format) - take first column */
-        char *tab = strchr(line, '\t');
-        if (tab) *tab = '\0';
-        len = strlen(line);
-        
-        /* Note: Keep barcode suffixes like -1 intact for CR9 compatibility */
-        
-        if (!len || i >= count || len + 1 > total_len - (size_t)(ptr - storage)) {
-            close_text_file(&fh);
-            free(storage);
-            free(names);
-            return -1;
-        }
-        strcpy(ptr, line);
-        names[i] = ptr;
-        ptr += len + 1;
-        i++;
-    }
-    
-    if (close_text_file(&fh) || i != count) {
-        free(storage);
-        free(names);
-        return -1;
-    }
-    *names_out = names;
-    *storage_out = storage;
-    *count_out = i;
-    return 0;
-}
-
 cf_sparse_matrix* cf_load_mex(const char *mex_dir) {
     if (!mex_dir) return NULL;
     
@@ -219,43 +137,35 @@ cf_sparse_matrix* cf_load_mex(const char *mex_dir) {
     char barcodes_path[MAX_LINE_LENGTH];
     char features_path[MAX_LINE_LENGTH];
     
-    snprintf(matrix_path, sizeof(matrix_path), "%s/matrix.mtx", mex_dir);
-    snprintf(barcodes_path, sizeof(barcodes_path), "%s/barcodes.txt", mex_dir);
-    snprintf(features_path, sizeof(features_path), "%s/features.txt", mex_dir);
-    
-    /* Check if files exist (try .tsv variants) */
-    if (!file_exists_with_gz(barcodes_path)) {
-        snprintf(barcodes_path, sizeof(barcodes_path), "%s/barcodes.tsv", mex_dir);
-    }
-    if (!file_exists_with_gz(features_path)) {
-        snprintf(features_path, sizeof(features_path), "%s/features.tsv", mex_dir);
-    }
-    
+    if (pf_mex_path(matrix_path, sizeof(matrix_path), mex_dir, "matrix.mtx") ||
+        pf_mex_path(barcodes_path, sizeof(barcodes_path), mex_dir, "barcodes.txt") ||
+        pf_mex_path(features_path, sizeof(features_path), mex_dir, "features.txt")) return NULL;
+    if (!file_exists(barcodes_path) &&
+        pf_mex_path(barcodes_path, sizeof(barcodes_path), mex_dir, "barcodes.tsv")) return NULL;
+    if (!file_exists(features_path) &&
+        pf_mex_path(features_path, sizeof(features_path), mex_dir, "features.tsv")) return NULL;
+
     /* Allocate matrix */
     cf_sparse_matrix *matrix = calloc(1, sizeof(cf_sparse_matrix));
     if (!matrix) return NULL;
     
     /* Load barcodes */
-    if (load_names(barcodes_path, &matrix->col_names, &matrix->col_names_storage, &matrix->num_cols) != 0) {
+    if (pf_load_mex_names(barcodes_path, 1, &matrix->col_names, &matrix->col_names_storage, &matrix->num_cols) != 0) {
         fprintf(stderr, "Failed to load barcodes from %s\n", barcodes_path);
         cf_free_matrix(matrix);
         return NULL;
     }
     
     /* Load features */
-    if (load_names(features_path, &matrix->row_names, &matrix->row_names_storage, &matrix->num_rows) != 0) {
+    if (pf_load_mex_names(features_path, 1, &matrix->row_names, &matrix->row_names_storage, &matrix->num_rows) != 0) {
         fprintf(stderr, "Failed to load features from %s\n", features_path);
         cf_free_matrix(matrix);
         return NULL;
     }
     
-    if (!file_exists(matrix_path))
-        snprintf(matrix_path, sizeof(matrix_path), "%s/matrix.mtx.gz", mex_dir);
     MexReader reader;
     mex_open(&reader, matrix_path);
-    if (!reader.error && (reader.rows != (uint64_t)matrix->num_rows ||
-                          reader.cols != (uint64_t)matrix->num_cols))
-        reader.error = "matrix dimensions disagree with feature or barcode count";
+    reader.error = mex_axes_error(&reader, matrix->num_rows, matrix->num_cols);
     if (!reader.error && (reader.expected > INT_MAX ||
                           reader.expected > SIZE_MAX / sizeof(cf_matrix_entry)))
         reader.error = "matrix exceeds feature caller capacity";

@@ -46,7 +46,7 @@ def prepare(source, dest, native):
     return dest
 
 
-def run(binary, root, threads=4, memory=1 << 30, success=True):
+def run(binary, root, threads=4, memory=1 << 30, success=True, late_failure=False):
     env = dict(os.environ)
     for key in ('OCM_TEST_RUN_DIR', 'OCM_TEST_CONFIG'):
         env.pop(key, None)
@@ -64,6 +64,9 @@ def run(binary, root, threads=4, memory=1 << 30, success=True):
     (root / 'COMPLETE.json').write_text(json.dumps(record, indent=2) + '\n')
     assert (result.returncode == 0) == success, (root, record)
     if not success:
+        assert result.returncode > 0, (root, record)
+        assert not list(root.rglob('ocm_materialization_summary.json')), root
+    if not success and not late_failure:
         assert not list((root / 'outs/per_sample_outs').rglob('matrix.mtx.gz')), root
     assert not list(root.rglob('ocm-counts-*')), root
     assert not list(root.rglob('*.tmp')), root
@@ -121,6 +124,12 @@ def main():
         path.unlink()
         run(args.candidate, compressed, threads=1)
         checks[label + '_gzip'] = compare(control, compressed)
+    check_invalid(args.candidate, fixture, root, checks)
+    (root / 'PARITY.json').write_text(json.dumps(checks, indent=2) + '\n')
+    print(json.dumps(checks, indent=2))
+
+
+def check_invalid(binary, fixture, root, checks):
     # Count/shape/truncation failures must stop before publishing sample MEXs.
     bad_entries = {
         'bad_column': '2 5 1\n1 6 1\n',
@@ -135,12 +144,12 @@ def main():
         changed = prepare(fixture, root / label, True)
         (changed / 'run/Solo.out/GeneFull/raw/matrix.mtx').write_text(
             '%%MatrixMarket matrix coordinate integer general\n%\n' + body)
-        run(args.candidate, changed, success=False, memory=0)
+        run(binary, changed, success=False, memory=0)
         checks[label] = 'rejected'
     changed = prepare(fixture, root / 'bad_shape_existing', False)
     (changed / 'run/Solo.out/GeneFull/raw/matrix.mtx').write_text(
         '%%MatrixMarket matrix coordinate integer general\n%\n3 5 1\n1 1 1\n')
-    run(args.candidate, changed, success=False)
+    run(binary, changed, success=False)
     checks['bad_shape_existing'] = 'rejected'
     for label in ('bad_crc', 'truncated_gzip'):
         changed = prepare(fixture, root / label, True)
@@ -152,10 +161,8 @@ def main():
             data = data[:-6]
         Path(str(path) + '.gz').write_bytes(data)
         path.unlink()
-        run(args.candidate, changed, success=False)
+        run(binary, changed, success=False)
         checks[label] = 'rejected'
-    (root / 'PARITY.json').write_text(json.dumps(checks, indent=2) + '\n')
-    print(json.dumps(checks, indent=2))
 
 
 if __name__ == '__main__':

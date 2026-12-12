@@ -286,7 +286,7 @@ int main(int argc, char *argv[])
     while ((c = getopt_long(argc, argv, "w:b:f:m:s:S:i:t:T:o:d:u:c:vakrDB:R:L:M:h", long_options, &option_index)) != -1) {
         switch (c) {
             case 'w': strcpy(whitelist_filename, optarg); break;
-            case 'b': barcode_length=atoi(optarg); barcode_code_length=(barcode_length+3)/4; break;
+            case 'b': barcode_length=atoi(optarg); barcode_code_length=FEATURE_PACKED_BYTES(barcode_length); break;
             case 'f':
                 strncpy(adt_feature_ref_path, optarg, sizeof(adt_feature_ref_path) - 1);
                 adt_feature_ref_path[sizeof(adt_feature_ref_path) - 1] = '\0';
@@ -341,7 +341,7 @@ int main(int argc, char *argv[])
                 bgzf_crc_check = atoi(optarg);
                 break;
             case 't': max_concurrent_processes=atoi(optarg); break;
-            case 'u': umi_length=atoi(optarg); umi_code_length=(umi_length+3)/4; break;
+            case 'u': umi_length=atoi(optarg); umi_code_length=FEATURE_PACKED_BYTES(umi_length); break;
             case 'c': set_consumer_threads_per_set=atoi(optarg); break;
             case 'v': debug = 1; break;
             case 'a': sample_flag=0; break;

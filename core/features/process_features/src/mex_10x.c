@@ -4,6 +4,8 @@
 #include "../include/prototypes.h"
 #include "../include/pf_counts.h"
 #include "../include/io.h"
+#include "../include/pf_mex_input.h"
+#include "../../feature_io.h"
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -13,233 +15,214 @@
 #include <zlib.h>
 
 typedef struct {
-    int gzip;
-    FILE *fp;
+    FILE *plain;
     gzFile gz;
 } out_handle;
 
 static int ensure_dir(const char *path) {
     struct stat st;
-    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
-        return 0;
-    }
-    if (mkdir(path, 0755) == 0) {
-        return 0;
-    }
-    return -1;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return 0;
+    return mkdir(path, 0755);
 }
 
-static int out_open(out_handle *out, const char *path, int gzip) {
+static int out_close(out_handle *out) {
+    int rc = 0;
+    if (out->plain && close_count_file(out->plain, "MEX output")) rc = -1;
+    if (out->gz && gzclose(out->gz) != Z_OK) rc = -1;
+    return rc;
+}
+
+static int out_open(out_handle *out, const char *path, int plain, int gzip) {
     memset(out, 0, sizeof(*out));
-    out->gzip = gzip;
+    if (plain && !(out->plain = fopen(path, "w"))) return -1;
     if (gzip) {
-        out->gz = gzopen(path, "wb");
-        return out->gz ? 0 : -1;
+        char gz_path[4096];
+        int n = snprintf(gz_path, sizeof(gz_path), "%s.gz", path);
+        if (n < 0 || (size_t)n >= sizeof(gz_path) || !(out->gz = gzopen(gz_path, "wb"))) {
+            out_close(out);
+            return -1;
+        }
     }
-    out->fp = fopen(path, "w");
-    return out->fp ? 0 : -1;
+    return 0;
 }
 
-static void out_close(out_handle *out) {
-    if (!out) return;
-    if (out->gzip) {
-        if (out->gz) gzclose(out->gz);
-    } else {
-        if (out->fp) fclose(out->fp);
-    }
-}
-
-static int out_vprintf(out_handle *out, const char *fmt, va_list args) {
-    char buf[4096];
-    int n = vsnprintf(buf, sizeof(buf), fmt, args);
-    if (n < 0) return -1;
-    if (out->gzip) {
-        return gzputs(out->gz, buf) >= 0 ? 0 : -1;
-    }
-    return fputs(buf, out->fp) >= 0 ? 0 : -1;
+static int out_line(const char *line, void *context) {
+    out_handle *out = context;
+    if (out->plain && fputs(line, out->plain) == EOF) return -1;
+    if (out->gz && gzputs(out->gz, line) < 0) return -1;
+    return 0;
 }
 
 static int out_printf(out_handle *out, const char *fmt, ...) {
-    int rc;
     va_list args;
     va_start(args, fmt);
-    rc = out_vprintf(out, fmt, args);
+    char buf[16384];
+    int n = vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
+    if (n < 0 || (size_t)n >= sizeof(buf)) return -1;
+    return out_line(buf, out);
+}
+
+static int write_axis(const char *source, const char *dest, const char *feature_type,
+                      feature_arrays *features, int gzip, size_t *count) {
+    out_handle out;
+    if (out_open(&out, dest, 1, gzip)) return -1;
+    int rc = 0;
+    *count = 0;
+    if (features) {
+        for (int i = 0; i < features->number_of_features && !rc; ++i) {
+            const char *name = features->feature_names[i];
+            const char *id = features->feature_ids ? features->feature_ids[i] : name;
+            if (!id || !id[0]) id = name;
+            if (!name || !name[0]) name = id;
+            rc = out_printf(&out, "%s\t%s\t%s\n", id, name, feature_type);
+            ++*count;
+        }
+    } else {
+        gzFile in = gzopen(source, "rb");
+        if (!in) {
+            out_close(&out);
+            return -1;
+        }
+        char line[4096];
+        while (!rc && gzgets(in, line, sizeof(line))) {
+            if (!strchr(line, '\n') && !gzeof(in)) {
+                rc = -1;
+                break;
+            }
+            if (feature_type) {
+                line[strcspn(line, "\r\n")] = '\0';
+                if (!line[0]) continue;
+                rc = out_printf(&out, "%s\t%s\t%s\n", line, line, feature_type);
+            } else {
+                if (!strcspn(line, "\r\n")) {
+                    rc = -1;
+                    break;
+                }
+                rc = out_line(line, &out);
+            }
+            ++*count;
+        }
+        if (pf_close_mex_axis(in)) rc = -1;
+        if (rc) fprintf(stderr, "Invalid MEX axis %s\n", source);
+    }
+    if (out_close(&out)) rc = -1;
     return rc;
 }
 
-static int copy_lines(FILE *in, out_handle *out) {
-    char line[4096];
-    while (fgets(line, sizeof(line), in)) {
-        if (out_printf(out, "%s", line) != 0) return -1;
-    }
-    return 0;
-}
-
-static int write_barcodes(const char *input_dir, const char *output_dir, int gzip) {
-    char in_path[4096];
-    char out_path[4096];
-    snprintf(in_path, sizeof(in_path), "%s/barcodes.txt", input_dir);
-    snprintf(out_path, sizeof(out_path), "%s/barcodes.tsv%s", output_dir, gzip ? ".gz" : "");
-
-    FILE *in = fopen(in_path, "r");
-    if (!in) return -1;
-
+static int write_matrix(const char *source, const char *dest, size_t features, size_t barcodes,
+                        int plain, int gzip) {
     out_handle out;
-    if (out_open(&out, out_path, gzip) != 0) {
-        fclose(in);
-        return -1;
+    if (out_open(&out, dest, plain, gzip)) return -1;
+    int rc = out_line("%%MatrixMarket matrix coordinate integer general\n", &out);
+    MexReader reader;
+    mex_open_with_comments(&reader, source, out_line, &out);
+    reader.error = mex_axes_error(&reader, features, barcodes);
+    if (!reader.error && (rc || out_line(reader.line, &out))) reader.error = "cannot write dimensions";
+    uint32_t row, col;
+    double value;
+    while (mex_next(&reader, &row, &col, &value)) {
+        /* Preserve the protein exporter's half-up rounding and long range. */
+        if (value + 0.5 >= (double)LONG_MAX + 1.0) {
+            reader.error = "rounded count exceeds long range";
+            break;
+        }
+        if (out_printf(&out, "%u %u %ld\n", row, col, (long)(value + 0.5))) {
+            reader.error = "cannot write matrix entry";
+            break;
+        }
     }
-
-    int rc = copy_lines(in, &out);
-    fclose(in);
-    out_close(&out);
+    if (mex_close(&reader)) {
+        fprintf(stderr, "Invalid MEX %s: %s\n", source, reader.error);
+        rc = -1;
+    }
+    if (out_close(&out)) rc = -1;
     return rc;
 }
 
-static int write_features_from_ref(const char *output_dir, feature_arrays *features, const char *default_feature_type, int gzip) {
-    char out_path[4096];
-    snprintf(out_path, sizeof(out_path), "%s/features.tsv%s", output_dir, gzip ? ".gz" : "");
-
-    out_handle out;
-    if (out_open(&out, out_path, gzip) != 0) {
-        return -1;
-    }
-
-    for (int i = 0; i < features->number_of_features; ++i) {
-        const char *id = features->feature_ids ? features->feature_ids[i] : features->feature_names[i];
-        const char *name = features->feature_names[i];
-        const char *ftype = default_feature_type;
-        if (!id || !id[0]) id = name;
-        if (!name || !name[0]) name = id;
-        if (out_printf(&out, "%s\t%s\t%s\n", id, name, ftype) != 0) {
-            out_close(&out);
-            return -1;
-        }
-    }
-
-    out_close(&out);
-    return 0;
+static int output_path(char *path, size_t size, const char *dir, const char *name, int gz) {
+    int n = snprintf(path, size, "%s/%s%s", dir, name, gz ? ".gz" : "");
+    return n < 0 || (size_t)n >= size;
 }
 
-static int write_features(const char *input_dir, const char *output_dir, const char *feature_type, int gzip) {
-    char in_path[4096];
-    char out_path[4096];
-    snprintf(in_path, sizeof(in_path), "%s/features.txt", input_dir);
-    snprintf(out_path, sizeof(out_path), "%s/features.tsv%s", output_dir, gzip ? ".gz" : "");
-
-    FILE *in = fopen(in_path, "r");
-    if (!in) return -1;
-
-    out_handle out;
-    if (out_open(&out, out_path, gzip) != 0) {
-        fclose(in);
-        return -1;
-    }
-
-    char line[4096];
-    while (fgets(line, sizeof(line), in)) {
-        char *name = line;
-        size_t len = strlen(name);
-        while (len > 0 && (name[len - 1] == '\n' || name[len - 1] == '\r')) {
-            name[--len] = '\0';
-        }
-        if (len == 0) continue;
-        if (out_printf(&out, "%s\t%s\t%s\n", name, name, feature_type) != 0) {
-            fclose(in);
-            out_close(&out);
-            return -1;
+/* Stage the converted files beside their destinations until the matrix and
+ * both axes have passed validation. Never truncate an in-place source. */
+static int convert_mex(const char *input_dir, const char *output_dir, feature_arrays *features,
+                       const char *feature_type, int gzip) {
+    if (!input_dir || !output_dir || !feature_type || ensure_dir(output_dir)) return -1;
+    const char *source_names[] = {"barcodes.txt", "features.txt", "matrix.mtx"};
+    const char *names[] = {"barcodes.tsv", "features.tsv", "matrix.mtx"};
+    char stage[4096], input[3][4096], dest[3][2][4096], staged[3][2][4096];
+    int preserve[3][2] = {{0}};
+    struct stat src, dst;
+    gzip = !!gzip;
+    if (output_path(stage, sizeof(stage), output_dir, ".mex-XXXXXX", 0)) return -1;
+    for (int i = 0; i < 3; ++i) {
+        if (pf_mex_path(input[i], sizeof(input[i]), input_dir, source_names[i])) return -1;
+        if (i == 2 && stat(input[i], &src)) return -1;
+        for (int gz = 0; gz <= gzip; ++gz) {
+            char *to = dest[i][gz];
+            if (output_path(to, sizeof(dest[i][gz]), output_dir, names[i], gz)) return -1;
+            if (lstat(to, &dst) == 0) {
+                if (!S_ISREG(dst.st_mode)) return -1;
+                preserve[i][gz] = i == 2 && src.st_dev == dst.st_dev && src.st_ino == dst.st_ino;
+            } else if (errno != ENOENT) return -1;
         }
     }
-
-    fclose(in);
-    out_close(&out);
-    return 0;
-}
-
-static int write_matrix(const char *input_dir, const char *output_dir, int gzip) {
-    char in_path[4096];
-    char out_path[4096];
-    snprintf(in_path, sizeof(in_path), "%s/matrix.mtx", input_dir);
-    snprintf(out_path, sizeof(out_path), "%s/matrix.mtx%s", output_dir, gzip ? ".gz" : "");
-
-    FILE *in = fopen(in_path, "r");
-    if (!in) return -1;
-
-    out_handle out;
-    if (out_open(&out, out_path, gzip) != 0) {
-        fclose(in);
-        return -1;
-    }
-
-    char line[4096];
-    int header_written = 0;
-    while (fgets(line, sizeof(line), in)) {
-        if (!header_written) {
-            if (out_printf(&out, "%%%%MatrixMarket matrix coordinate integer general\n") != 0) {
-                fclose(in);
-                out_close(&out);
+    if (!mkdtemp(stage)) return -1;
+    size_t rows, cols;
+    int rc = -1;
+    for (int i = 0; i < 3; ++i) {
+        for (int gz = 0; gz <= gzip; ++gz) {
+            if (output_path(staged[i][gz], sizeof(staged[i][gz]), stage, names[i], gz)) {
+                rmdir(stage);
                 return -1;
             }
-            header_written = 1;
-            continue;
-        }
-        if (line[0] == '%') {
-            if (out_printf(&out, "%s", line) != 0) {
-                fclose(in);
-                out_close(&out);
-                return -1;
-            }
-            continue;
-        }
-        break;
-    }
-
-    if (line[0] != '\0') {
-        if (out_printf(&out, "%s", line) != 0) {
-            fclose(in);
-            out_close(&out);
-            return -1;
         }
     }
+    if (write_axis(input[0], staged[0][0], NULL, NULL, gzip, &cols) ||
+        write_axis(input[1], staged[1][0], feature_type, features, gzip, &rows) ||
+        write_matrix(input[2], staged[2][0], rows, cols, !preserve[2][0],
+                     gzip && !preserve[2][1])) goto cleanup;
 
-    while (fgets(line, sizeof(line), in)) {
-        long row = 0, col = 0;
-        double val = 0.0;
-        if (sscanf(line, "%ld %ld %lf", &row, &col, &val) != 3) continue;
-        if (out_printf(&out, "%ld %ld %ld\n", row, col, (long)(val + 0.5)) != 0) {
-            fclose(in);
-            out_close(&out);
-            return -1;
+    for (int i = 0; i < 3; ++i) {
+        for (int gz = 0; gz <= gzip; ++gz) {
+            if (!preserve[i][gz] && rename(staged[i][gz], dest[i][gz])) goto cleanup;
         }
     }
-
-    fclose(in);
-    out_close(&out);
-    return 0;
+    rc = 0;
+cleanup:
+    for (int i = 0; i < 3; ++i)
+        for (int gz = 0; gz <= gzip; ++gz) remove(staged[i][gz]);
+    rmdir(stage);
+    return rc;
 }
 
-int pf_write_mex_10x_from_features(const char *input_dir,
-                                   const char *output_dir,
-                                   feature_arrays *features,
-                                   const char *default_feature_type,
+int pf_write_mex_10x_from_features(const char *input_dir, const char *output_dir,
+                                   feature_arrays *features, const char *default_feature_type,
                                    int gzip_output) {
-    if (!input_dir || !output_dir || !features || !default_feature_type) return -1;
-    if (ensure_dir(output_dir) != 0) return -1;
+    if (!features) return -1;
+    return convert_mex(input_dir, output_dir, features, default_feature_type, gzip_output);
+}
 
-    int same_dir = (strcmp(input_dir, output_dir) == 0);
+int pf_write_mex_10x(const char *input_dir, const char *output_dir,
+                     const char *feature_type, int gzip_output) {
+    return convert_mex(input_dir, output_dir, NULL, feature_type, gzip_output);
+}
 
-    if (write_barcodes(input_dir, output_dir, 0) != 0) return -1;
-    if (write_features_from_ref(output_dir, features, default_feature_type, 0) != 0) return -1;
-    if (!same_dir && write_matrix(input_dir, output_dir, 0) != 0) return -1;
-
-    if (gzip_output) {
-        if (write_barcodes(input_dir, output_dir, 1) != 0) return -1;
-        if (write_features_from_ref(output_dir, features, default_feature_type, 1) != 0) return -1;
-        if (write_matrix(input_dir, output_dir, 1) != 0) return -1;
+static int gzip_copy(const char *path) {
+    FILE *in = fopen(path, "r");
+    if (!in) return -1;
+    out_handle out;
+    int rc = out_open(&out, path, 0, 1);
+    if (!rc) {
+        char line[4096];
+        while (!rc && fgets(line, sizeof(line), in)) rc = out_line(line, &out);
+        if (out_close(&out)) rc = -1;
     }
-
-    return 0;
+    if (ferror(in)) rc = -1;
+    if (fclose(in)) rc = -1;
+    return rc;
 }
 
 static uint32_t pf_barcode_string_to_key(const char *barcode) {
@@ -349,8 +332,8 @@ int pf_write_mex_10x_from_counts_subset(const char *assign_output_dir,
     for (size_t col = 0; col < n_barcodes; ++col) {
         fprintf(bc_fp, "%s\n", barcodes[col]);
     }
-    fclose(bc_fp);
-    fclose(feat_fp);
+    int rc = close_count_file(bc_fp, barcodes_out);
+    if (close_count_file(feat_fp, features_out)) rc = -1;
 
     char matrix_tmp[4096];
     snprintf(matrix_tmp, sizeof(matrix_tmp), "%s/matrix_body.tmp", output_dir);
@@ -381,7 +364,7 @@ int pf_write_mex_10x_from_counts_subset(const char *assign_output_dir,
             nnz++;
         }
     }
-    fclose(body_fp);
+    if (close_count_file(body_fp, matrix_tmp)) rc = -1;
 
     FILE *mtx_fp = fopen(matrix_out, "w");
     if (!mtx_fp) {
@@ -406,70 +389,15 @@ int pf_write_mex_10x_from_counts_subset(const char *assign_output_dir,
     while (fgets(line, sizeof(line), body_in)) {
         fputs(line, mtx_fp);
     }
-    fclose(body_in);
-    fclose(mtx_fp);
+    if (ferror(body_in)) rc = -1;
+    if (fclose(body_in)) rc = -1;
+    if (close_count_file(mtx_fp, matrix_out)) rc = -1;
     remove(matrix_tmp);
 
-    if (gzip_output) {
-        char barcodes_gz[4096];
-        char features_gz[4096];
-        char matrix_gz[4096];
-        snprintf(barcodes_gz, sizeof(barcodes_gz), "%s/barcodes.tsv.gz", output_dir);
-        snprintf(features_gz, sizeof(features_gz), "%s/features.tsv.gz", output_dir);
-        snprintf(matrix_gz, sizeof(matrix_gz), "%s/matrix.mtx.gz", output_dir);
-
-        FILE *plain = fopen(barcodes_out, "r");
-        out_handle gz_out;
-        if (plain && out_open(&gz_out, barcodes_gz, 1) == 0) {
-            copy_lines(plain, &gz_out);
-            fclose(plain);
-            out_close(&gz_out);
-        } else if (plain) {
-            fclose(plain);
-        }
-
-        plain = fopen(features_out, "r");
-        if (plain && out_open(&gz_out, features_gz, 1) == 0) {
-            copy_lines(plain, &gz_out);
-            fclose(plain);
-            out_close(&gz_out);
-        } else if (plain) {
-            fclose(plain);
-        }
-
-        plain = fopen(matrix_out, "r");
-        if (plain && out_open(&gz_out, matrix_gz, 1) == 0) {
-            copy_lines(plain, &gz_out);
-            fclose(plain);
-            out_close(&gz_out);
-        } else if (plain) {
-            fclose(plain);
-        }
-    }
-
+    if (!rc && gzip_output && (gzip_copy(barcodes_out) || gzip_copy(features_out) ||
+                               gzip_copy(matrix_out))) rc = -1;
     for (size_t i = 0; i < n_barcodes; ++i) free(barcodes[i]);
     free(barcodes);
     free(old_to_new);
-    return 0;
-}
-
-int pf_write_mex_10x(const char *input_dir,
-                     const char *output_dir,
-                     const char *feature_type,
-                     int gzip_output) {
-    if (!input_dir || !output_dir || !feature_type) return -1;
-    if (ensure_dir(output_dir) != 0) return -1;
-
-    /* Always write plain TSV/MTX for local consumers; optionally add .gz */
-    if (write_barcodes(input_dir, output_dir, 0) != 0) return -1;
-    if (write_features(input_dir, output_dir, feature_type, 0) != 0) return -1;
-    if (write_matrix(input_dir, output_dir, 0) != 0) return -1;
-
-    if (gzip_output) {
-        if (write_barcodes(input_dir, output_dir, 1) != 0) return -1;
-        if (write_features(input_dir, output_dir, feature_type, 1) != 0) return -1;
-        if (write_matrix(input_dir, output_dir, 1) != 0) return -1;
-    }
-
-    return 0;
+    return rc;
 }

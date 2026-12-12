@@ -16,9 +16,6 @@ void initialize_statistics(statistics *stats);
 double get_time_in_seconds();
 void lowerCaseDifferences(char *ref, char *query, int length);
 int compare_feature_sequences(const void *a, const void *b);
-void initseq2Code();
-void initcode2seq();
-void initdiff2hamming(unsigned char *difference);
 void free_feature_arrays(feature_arrays *features);
 void initialize_unit_sizes();
 int pf_is_directory(const char *path);
@@ -29,7 +26,6 @@ unmatched_barcodes_features_block* add_unmatched_barcode_store_feature(unsigned 
 unsigned char* read_whiteList(char *whitelist_filename, khash_t(u32ptr) *hash, int reverse_complement_flag);
 int split_line(char *line, char *fields[], const char *split_string);
 char check_sequence(char *sequence, int sequence_length);
-int string2code(char *string, int sequence_length, unsigned char *code);
 void string2all_codes(char *string, unsigned char codes[][LINE_LENGTH/2+1], int *lengths);
 int check_barcode(char *barcode, unsigned char *code);
 int find_matching_codes(unsigned char *sequence_code, unsigned char *feature_code, size_t feature_code_length, size_t feature_length);
@@ -52,7 +48,6 @@ int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_s
 void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts, uint16_t stringency, uint16_t min_counts);
 void find_connected_component(uint64_t start_key, uint32_t *counts, data_structures *hashes);
 void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts, uint16_t stringency, uint16_t min_counts);
-void code2string(unsigned char *code, char *string, int length);
 void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barcoded_counts, vec_u32_t **feature_hist, char *directory, data_structures *hashes, statistics *stats, khash_t(u32ptr)* barcode_to_deduped_hash, khash_t(strptr)* filtered_barcodes_hash);
 int find_closest_barcodes(unsigned char* code,unsigned char *corrected_codes, unsigned char *indices);
 int find_variant_match(unsigned char *code, int sequence_index, unsigned char *corrected_bases );

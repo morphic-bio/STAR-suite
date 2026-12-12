@@ -1,9 +1,6 @@
 #include "../include/globals.h"
 
 // Global variables definitions
-unsigned char seq2code[256];
-char code2seq[256][4];
-unsigned char diff2Hamming[256];
 unsigned char match[256];
 unit_sizes dynamic_struct_sizes;
 

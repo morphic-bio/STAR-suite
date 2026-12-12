@@ -186,9 +186,9 @@ static void pf_apply_context_globals(pf_context *ctx) {
     }
 
     barcode_length = ctx->config->barcode_length;
-    barcode_code_length = (barcode_length + 3) / 4;
+    barcode_code_length = FEATURE_PACKED_BYTES(barcode_length);
     umi_length = ctx->config->umi_length;
-    umi_code_length = (umi_length + 3) / 4;
+    umi_code_length = FEATURE_PACKED_BYTES(umi_length);
     max_barcode_mismatches = ctx->config->max_barcode_mismatches;
     max_feature_n = ctx->config->max_feature_n;
     max_barcode_n = ctx->config->max_barcode_n;
@@ -2830,183 +2830,76 @@ int pf_get_feature_no_ambiguity(pf_context *ctx, int level, int index) {
 #include <dirent.h>
 #include <ctype.h>
 
-/* Helper: read barcodes.tsv into array */
-static int read_barcodes_tsv(const char *path, char ***barcodes_out, uint32_t *n_barcodes_out) {
-    FILE *f = fopen(path, "r");
-    if (!f) {
-        /* Try .gz */
-        char gz_path[1024];
-        snprintf(gz_path, sizeof(gz_path), "%s.gz", path);
-        f = fopen(gz_path, "r");
-        if (!f) return -1;
+#include "../include/pf_mex_input.h"
+
+/* Preserve the standalone adapter's historical %u conversion of a validated
+ * token (2.7 -> 2, 1e3 -> 1). Other MEX consumers have different policies. */
+static int emptydrops_count(MexReader *reader, uint32_t *count) {
+    char *end;
+    errno = 0;
+    unsigned long long value = strtoull(reader->count_text, &end, 10);
+    if (errno || end == reader->count_text || value > UINT32_MAX) {
+        reader->error = "expected a count with an unsigned 32-bit integer prefix";
+        return -1;
     }
-    
-    char **barcodes = NULL;
-    uint32_t n = 0, capacity = 1000;
-    barcodes = malloc(capacity * sizeof(char*));
-    if (!barcodes) { fclose(f); return -1; }
-    
-    char line[256];
-    while (fgets(line, sizeof(line), f)) {
-        /* Strip newline */
-        size_t len = strlen(line);
-        while (len > 0 && (line[len-1] == '\n' || line[len-1] == '\r')) line[--len] = '\0';
-        if (len == 0) continue;
-        
-        if (n >= capacity) {
-            capacity *= 2;
-            barcodes = realloc(barcodes, capacity * sizeof(char*));
-        }
-        barcodes[n++] = strdup(line);
-    }
-    fclose(f);
-    
-    *barcodes_out = barcodes;
-    *n_barcodes_out = n;
+    *count = (uint32_t)value;
     return 0;
 }
 
-/* Helper: read features.tsv into array */
-static int read_features_tsv(const char *path, char ***features_out, uint32_t *n_features_out) {
-    FILE *f = fopen(path, "r");
-    if (!f) {
-        /* Try .gz */
-        char gz_path[1024];
-        snprintf(gz_path, sizeof(gz_path), "%s.gz", path);
-        f = fopen(gz_path, "r");
-        if (!f) return -1;
-    }
-    
-    char **features = NULL;
-    uint32_t n = 0, capacity = 100;
-    features = malloc(capacity * sizeof(char*));
-    if (!features) { fclose(f); return -1; }
-    
-    char line[1024];
-    while (fgets(line, sizeof(line), f)) {
-        /* Extract first column (tab-separated) */
-        char *tab = strchr(line, '\t');
-        if (tab) *tab = '\0';
-        size_t len = strlen(line);
-        while (len > 0 && (line[len-1] == '\n' || line[len-1] == '\r')) line[--len] = '\0';
-        if (len == 0) continue;
-        
-        if (n >= capacity) {
-            capacity *= 2;
-            features = realloc(features, capacity * sizeof(char*));
-        }
-        features[n++] = strdup(line);
-    }
-    fclose(f);
-    
-    *features_out = features;
-    *n_features_out = n;
-    return 0;
-}
+/* Preserve source order within each column, including duplicates and zeros.
+ * The caller owns all allocations, including on a failed second pass. */
+static int read_matrix_mtx(const char *path, scrna_matrix_input *input) {
+    const size_t cells = input->n_cells;
+    input->sparse_cell_index = calloc(cells + 1, sizeof(uint32_t));
+    input->n_genes_per_cell = calloc(cells ? cells : 1, sizeof(uint32_t));
+    input->umi_counts = calloc(cells ? cells : 1, sizeof(uint32_t));
+    if (!input->sparse_cell_index || !input->n_genes_per_cell || !input->umi_counts) return -1;
 
-/* Helper: read matrix.mtx and build sparse arrays */
-static int read_matrix_mtx(const char *path,
-                           uint32_t n_features, uint32_t n_barcodes,
-                           uint32_t **umi_counts_out,
-                           uint32_t **sparse_gene_ids_out,
-                           uint32_t **sparse_counts_out,
-                           uint32_t **sparse_cell_index_out,
-                           uint32_t **n_genes_per_cell_out,
-                           size_t *nnz_out) {
-    FILE *f = fopen(path, "r");
-    if (!f) {
-        /* Try .gz - would need zlib, skip for now */
-        return -1;
-    }
-    
-    char line[1024];
-    
-    /* Skip header comments */
-    while (fgets(line, sizeof(line), f)) {
-        if (line[0] != '%') break;
-    }
-    
-    /* Parse dimensions: nrows ncols nnz */
-    uint32_t nrows, ncols, nnz;
-    if (sscanf(line, "%u %u %u", &nrows, &ncols, &nnz) != 3) {
-        fclose(f);
-        return -1;
-    }
-    
-    if (nrows != n_features || ncols != n_barcodes) {
-        fprintf(stderr, "[pf_api] Matrix dimensions (%u x %u) don't match features (%u) and barcodes (%u)\n",
-                nrows, ncols, n_features, n_barcodes);
-        fclose(f);
-        return -1;
-    }
-    
-    /* Allocate sparse arrays */
-    uint32_t *sparse_gene_ids = malloc(nnz * sizeof(uint32_t));
-    uint32_t *sparse_counts = malloc(nnz * sizeof(uint32_t));
-    uint32_t *cell_starts = calloc(n_barcodes + 1, sizeof(uint32_t));  /* Temp: count per cell */
-    
-    if (!sparse_gene_ids || !sparse_counts || !cell_starts) {
-        free(sparse_gene_ids);
-        free(sparse_counts);
-        free(cell_starts);
-        fclose(f);
-        return -1;
-    }
-    
-    /* First pass: count entries per cell */
-    long pos = ftell(f);
-    while (fgets(line, sizeof(line), f)) {
-        uint32_t row, col, val;
-        if (sscanf(line, "%u %u %u", &row, &col, &val) == 3) {
-            if (col >= 1 && col <= n_barcodes) {
-                cell_starts[col]++;  /* 1-indexed to 0-indexed mapping */
+    for (int pass = 0; pass < 2; ++pass) {
+        MexReader reader;
+        mex_open(&reader, path);
+        reader.error = mex_axes_error(&reader, input->n_features, cells);
+        if (!reader.error && reader.expected > UINT32_MAX)
+            reader.error = "matrix exceeds sparse index capacity";
+        if (!reader.error && pass && reader.expected != input->sparse_nnz)
+            reader.error = "entry count changed between passes";
+        uint32_t row, col, count;
+        double value;
+        while (mex_next(&reader, &row, &col, &value)) {
+            if (!pass) {
+                ++input->sparse_cell_index[col];
+                continue;
             }
+            if (emptydrops_count(&reader, &count)) break;
+            const uint32_t cell = col - 1;
+            const uint32_t pos = input->sparse_cell_index[cell] + input->n_genes_per_cell[cell];
+            if (pos >= input->sparse_cell_index[col]) {
+                reader.error = "column sizes changed between passes";
+                break;
+            }
+            if (count > UINT32_MAX - input->umi_counts[cell]) {
+                reader.error = "cell UMI total exceeds uint32 range";
+                break;
+            }
+            input->sparse_gene_ids[pos] = row - 1;
+            input->sparse_counts[pos] = count;
+            ++input->n_genes_per_cell[cell];
+            input->umi_counts[cell] += count;
+        }
+        if (mex_close(&reader)) {
+            fprintf(stderr, "Invalid MEX %s: %s\n", path, reader.error);
+            return -1;
+        }
+        if (!pass) {
+            for (size_t i = 1; i <= cells; ++i)
+                input->sparse_cell_index[i] += input->sparse_cell_index[i - 1];
+            input->sparse_nnz = reader.expected;
+            const size_t size = reader.expected ? reader.expected : 1;
+            input->sparse_gene_ids = calloc(size, sizeof(uint32_t));
+            input->sparse_counts = calloc(size, sizeof(uint32_t));
+            if (!input->sparse_gene_ids || !input->sparse_counts) return -1;
         }
     }
-    
-    /* Compute cumulative starts */
-    uint32_t *sparse_cell_index = malloc((n_barcodes + 1) * sizeof(uint32_t));
-    uint32_t *n_genes_per_cell = calloc(n_barcodes, sizeof(uint32_t));
-    sparse_cell_index[0] = 0;
-    for (uint32_t i = 0; i < n_barcodes; i++) {
-        n_genes_per_cell[i] = cell_starts[i + 1];  /* cell_starts is 1-indexed counts */
-        sparse_cell_index[i + 1] = sparse_cell_index[i] + cell_starts[i + 1];
-    }
-    
-    /* Reset cell_starts for use as current write position */
-    memset(cell_starts, 0, (n_barcodes + 1) * sizeof(uint32_t));
-    
-    /* Second pass: fill sparse arrays */
-    fseek(f, pos, SEEK_SET);
-    uint32_t *umi_counts = calloc(n_barcodes, sizeof(uint32_t));
-    
-    while (fgets(line, sizeof(line), f)) {
-        uint32_t row, col, val;
-        if (sscanf(line, "%u %u %u", &row, &col, &val) == 3) {
-            if (col >= 1 && col <= n_barcodes && row >= 1 && row <= n_features) {
-                uint32_t cell_idx = col - 1;
-                uint32_t gene_idx = row - 1;
-                uint32_t write_pos = sparse_cell_index[cell_idx] + cell_starts[col];
-                
-                sparse_gene_ids[write_pos] = gene_idx;
-                sparse_counts[write_pos] = val;
-                cell_starts[col]++;
-                
-                umi_counts[cell_idx] += val;
-            }
-        }
-    }
-    
-    fclose(f);
-    free(cell_starts);
-    
-    *umi_counts_out = umi_counts;
-    *sparse_gene_ids_out = sparse_gene_ids;
-    *sparse_counts_out = sparse_counts;
-    *sparse_cell_index_out = sparse_cell_index;
-    *n_genes_per_cell_out = n_genes_per_cell;
-    *nnz_out = nnz;
-    
     return 0;
 }
 
@@ -3117,68 +3010,29 @@ pf_error pf_run_emptydrops_mex(const char *mex_dir, const char *output_dir, int 
     
     fprintf(stderr, "[pf_api] Running EmptyDrops on MEX directory %s (standalone mode)...\n", mex_dir);
     
-    /* Build file paths */
-    char barcodes_path[1024], features_path[1024], matrix_path[1024];
-    snprintf(barcodes_path, sizeof(barcodes_path), "%s/barcodes.tsv", mex_dir);
-    snprintf(features_path, sizeof(features_path), "%s/features.tsv", mex_dir);
-    snprintf(matrix_path, sizeof(matrix_path), "%s/matrix.mtx", mex_dir);
-    
-    /* Read barcodes */
-    char **barcodes = NULL;
-    uint32_t n_barcodes = 0;
-    if (read_barcodes_tsv(barcodes_path, &barcodes, &n_barcodes) != 0) {
-        fprintf(stderr, "[pf_api] Failed to read barcodes from %s\n", barcodes_path);
-        return PF_ERR_FILE_NOT_FOUND;
-    }
-    fprintf(stderr, "[pf_api] Loaded %u barcodes\n", n_barcodes);
-    
-    /* Read features */
-    char **features = NULL;
-    uint32_t n_features = 0;
-    if (read_features_tsv(features_path, &features, &n_features) != 0) {
-        fprintf(stderr, "[pf_api] Failed to read features from %s\n", features_path);
-        for (uint32_t i = 0; i < n_barcodes; i++) free(barcodes[i]);
-        free(barcodes);
-        return PF_ERR_FILE_NOT_FOUND;
-    }
-    fprintf(stderr, "[pf_api] Loaded %u features\n", n_features);
-    
-    /* Read matrix */
-    uint32_t *umi_counts = NULL;
-    uint32_t *sparse_gene_ids = NULL;
-    uint32_t *sparse_counts = NULL;
-    uint32_t *sparse_cell_index = NULL;
-    uint32_t *n_genes_per_cell = NULL;
-    size_t nnz = 0;
-    
-    if (read_matrix_mtx(matrix_path, n_features, n_barcodes,
-                        &umi_counts, &sparse_gene_ids, &sparse_counts,
-                        &sparse_cell_index, &n_genes_per_cell, &nnz) != 0) {
-        fprintf(stderr, "[pf_api] Failed to read matrix from %s\n", matrix_path);
-        for (uint32_t i = 0; i < n_barcodes; i++) free(barcodes[i]);
-        free(barcodes);
-        for (uint32_t i = 0; i < n_features; i++) free(features[i]);
-        free(features);
-        return PF_ERR_FILE_NOT_FOUND;
-    }
-    fprintf(stderr, "[pf_api] Loaded matrix: %zu non-zero entries\n", nnz);
-    
-    /* Set up EmptyDrops input */
-    scrna_matrix_input input;
-    memset(&input, 0, sizeof(input));
-    input.umi_counts = umi_counts;
-    input.barcodes = barcodes;
-    input.features = features;
+    char barcodes_path[4096], features_path[4096], matrix_path[4096];
+    if (pf_mex_path(barcodes_path, sizeof(barcodes_path), mex_dir, "barcodes.tsv") ||
+        pf_mex_path(features_path, sizeof(features_path), mex_dir, "features.tsv") ||
+        pf_mex_path(matrix_path, sizeof(matrix_path), mex_dir, "matrix.mtx"))
+        return PF_ERR_INVALID_ARG;
+
+    scrna_matrix_input input = {0};
+    char *barcode_storage = NULL, *feature_storage = NULL;
+    int n_barcodes, n_features;
+    pf_error status = PF_ERR_FILE_NOT_FOUND;
+    if (pf_load_mex_names(barcodes_path, 0, &input.barcodes, &barcode_storage, &n_barcodes) ||
+        pf_load_mex_names(features_path, 1, &input.features, &feature_storage, &n_features))
+        goto cleanup;
     input.n_cells = n_barcodes;
     input.n_features = n_features;
-    input.sparse_gene_ids = sparse_gene_ids;
-    input.sparse_counts = sparse_counts;
-    input.sparse_cell_index = sparse_cell_index;
-    input.n_genes_per_cell = n_genes_per_cell;
-    input.sparse_nnz = nnz;
-    
+    if (read_matrix_mtx(matrix_path, &input)) goto cleanup;
+    fprintf(stderr, "[pf_api] Loaded %d barcodes, %d features, %zu matrix entries\n",
+            n_barcodes, n_features, input.sparse_nnz);
+    status = PF_ERR_IO_ERROR;
+
     /* Create config */
     scrna_ed_config *config = scrna_ed_config_create();
+    if (!config) goto cleanup;
     if (n_expected_cells > 0) {
         config->n_expected_cells = n_expected_cells;
     }
@@ -3207,20 +3061,19 @@ pf_error pf_run_emptydrops_mex(const char *mex_dir, const char *output_dir, int 
     
     scrna_ed_result_free(&result);
     scrna_ed_config_destroy(config);
-    
+    if (rc == 0) status = PF_OK;
+
 cleanup:
-    /* Free memory */
-    for (uint32_t i = 0; i < n_barcodes; i++) free(barcodes[i]);
-    free(barcodes);
-    for (uint32_t i = 0; i < n_features; i++) free(features[i]);
-    free(features);
-    free(umi_counts);
-    free(sparse_gene_ids);
-    free(sparse_counts);
-    free(sparse_cell_index);
-    free(n_genes_per_cell);
-    
-    return (rc == 0) ? PF_OK : PF_ERR_IO_ERROR;
+    free(input.barcodes);
+    free(barcode_storage);
+    free(input.features);
+    free(feature_storage);
+    free(input.umi_counts);
+    free(input.sparse_gene_ids);
+    free(input.sparse_counts);
+    free(input.sparse_cell_index);
+    free(input.n_genes_per_cell);
+    return status;
 }
 
 void pf_config_set_split_read_layout(pf_config *config, const pf_split_read_layout *layout) {

@@ -39,6 +39,7 @@ int main(int argc, char *argv[]) {
     
     if (argc > 5) pf_config_set_barcode_offset(config, atoi(argv[5]));
     if (argc > 6) pf_config_set_umi_length(config, atoi(argv[6]));
+    if (argc > 7) pf_config_set_barcode_length(config, atoi(argv[7]));
 
     /* Initialize context */
     printf("Initializing context...\n");

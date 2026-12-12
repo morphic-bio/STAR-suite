@@ -4,6 +4,7 @@ CC=gcc
 SRCDIR = src
 INCDIR = include
 VPATH = $(SRCDIR)
+vpath feature_packed.c ..
 
 # Use pkg-config to get the correct flags for glib-2.0
 # Note: cairo dependency removed - heatmaps now use Plotly HTML+JSON
@@ -15,7 +16,7 @@ DEFINES :=
 
 # Source files (basenames only)
 # Note: heatmap.c now uses Plotly (HTML+JSON), no external dependencies
-SRCS_BASE=main.c assignBarcodes.c queue.c globals.c utils.c memory.c io.c plot_histogram.c barcode_match.c heatmap.c
+SRCS_BASE=main.c assignBarcodes.c queue.c globals.c utils.c memory.c io.c plot_histogram.c barcode_match.c feature_packed.c heatmap.c
 SRCS = $(SRCS_BASE)
 
 # Compiler flags: optimise by default, but if DEBUG=1 build with symbols and no optimisations
@@ -34,11 +35,11 @@ TARGET=assignBarcodes
 DEMUX_TARGET=demux_fastq
 
 # demux_fastq sources/objects
-DEMUX_SRCS=demux_fastq.c io.c utils.c globals.c barcode_match.c
+DEMUX_SRCS=demux_fastq.c io.c utils.c globals.c barcode_match.c feature_packed.c
 DEMUX_OBJS=$(DEMUX_SRCS:.c=.o)
 
 DEMUX_BAM_TARGET=demux_bam
-DEMUX_BAM_SRCS=demux_bam.c utils.c globals.c barcode_match.c io.c memory.c
+DEMUX_BAM_SRCS=demux_bam.c utils.c globals.c barcode_match.c feature_packed.c io.c memory.c
 DEMUX_BAM_OBJS=$(DEMUX_BAM_SRCS:.c=.o)
 
 .PHONY: all clean

@@ -15,11 +15,6 @@ static inline void barcode_match_init(void) {
 /* Shared helpers (moved from assignBarcodes.c) */
 int split_line(char *line, char *fields[], const char *split_string);
 char check_sequence(char *sequence, int sequence_length);
-int string2code(char *string, int sequence_length, unsigned char *code);
-void code2string(unsigned char *code, char *string, int length);
-void initseq2Code(void);
-void initcode2seq(void);
-void initdiff2hamming(unsigned char *difference);
 void free_feature_arrays(feature_arrays *features);
 
 int feature_lookup_kmer(const char *seq, int len, const struct feature_arrays *fa, int direct_search);

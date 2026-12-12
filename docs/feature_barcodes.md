@@ -1,4 +1,4 @@
-# Feature Barcode Tools (process_features vendor)
+# Feature Barcode Tools (process_features)
 
 `process_features` is the canonical feature-processing implementation in this
 repo. Both FASTQ feature extraction and MEX feature calling are built from the
@@ -22,6 +22,32 @@ make feature-barcodes-tools
 ```
 This target is a compatibility alias and builds the same
 `core/features/process_features` tools.
+
+## Shared barcode and matrix code
+
+Both feature counters use [feature_packed.h](../core/features/feature_packed.h)
+and [feature_packed.c](../core/features/feature_packed.c) for two-bit encoding,
+decoding, single-substitution UMI neighbors and barcode quality offsets.
+The first base occupies the high two bits of each byte. Use
+`feature_decode_bases` for a buffer sized to the sequence length plus one.
+`code2string` takes a byte count and decodes four bases per byte. For
+compatibility with v1.13.4, feature barcode labels and external filter keys
+include the trailing A padding of a partial byte. A 13-base barcode therefore
+uses a 16-base filter key. Allocate `FEATURE_LABEL_SIZE(barcode_code_length)`
+bytes for the complete string. Each counter retains its own hash lookup,
+visited state and clique resolution.
+
+[MexReader.h](../core/legacy/source/MexReader.h) validates Matrix Market
+coordinates, record counts and stream completion. Duplicate coordinates and
+explicit zeros each occupy a record. Count conversion stays in the consuming
+module.
+
+| Consumer | Conversion for valid input |
+| --- | --- |
+| `call_features` | Requires an unsigned 32-bit integer value. |
+| Standalone `pf_run_emptydrops_mex` | Keeps the historical unsigned decimal prefix. Both `2.7` and `2e3` contribute 2. Supply integer counts. |
+| Protein MEX export | Rounds half up to a `long` and preserves header comments. In-place export keeps the original plain matrix. |
+| OCM | Truncates pooled and previously filtered routing counts. Native sample and Velocyto routing rounds half up and skips rounded zeros. |
 
 ## Quick Usage (assignBarcodes)
 

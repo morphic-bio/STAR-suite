@@ -100,7 +100,7 @@ emptydrops_input* emptydrops_input_from_counts(
         khash_t(u32u32) *deduped = (khash_t(u32u32)*)kh_val(hash, k);
         
         /* Decode barcode to string */
-        char *barcode_str = calloc(barcode_length + 1, 1);
+        char *barcode_str = calloc(FEATURE_LABEL_SIZE(barcode_code_length), 1);
         if (!barcode_str) {
             emptydrops_input_free(input);
             return NULL;

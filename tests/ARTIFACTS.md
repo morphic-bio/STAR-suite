@@ -43,6 +43,17 @@ Both remove their synthetic inputs and outputs on exit. The Make target
 `mex-integrity-harness` builds the ignored
 `core/legacy/source/mex_integrity_harness` executable.
 
+`tests/test_feature_mex.py` and `tests/test_ocm_mex.py` remove their generated
+fixtures and outputs from `$TMPDIR/star-feature-mex-*/` and
+`$TMPDIR/star-ocm-mex-*/` on exit. The builds produce ignored executables
+`core/features/process_features/tests/mex_reader_harness`,
+`core/features/process_features/tests/test_feature_packed` and
+`core/legacy/source/ocm_multi_unit_tests`. Separate baseline comparisons
+with `tests/run_ocm_direct_counts_regression.py` keep the fixtures, per-run
+completion records and `PARITY.json` in the requested `--output` directory.
+The local v1.13.4 comparison used `/tmp/round-a.*/parity-labels/` and saved
+controls from `/tmp/round-a.*/parity/`.
+
 ## Feature UMI neighbor regression
 
 `test_umi_neighbors.py` writes synthetic FASTQs and feature matrices under

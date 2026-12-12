@@ -4,9 +4,6 @@
 #include "common.h"
 
 // Use 'extern' to declare global variables, making them accessible across files.
-extern unsigned char seq2code[256];
-extern char code2seq[256][4];
-extern unsigned char diff2Hamming[256];
 extern unsigned char match[256];
 extern unit_sizes dynamic_struct_sizes;
 
