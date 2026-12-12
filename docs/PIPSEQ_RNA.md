@@ -400,14 +400,14 @@ Two layouts, for example:
 1. Every placement of a target in R2 with at most one substitution is a
    candidate. `5p` gives one placement, at the read start. The spacer has to
    lie inside the read.
-2. A spacer matches a guide exactly, or the one guide a single substitution
-   away; N counts as a substitution. A sequence one substitution from two
-   guides in the same target and offset group matches neither. That
-   placement drops out before the groups are compared. A single surviving
-   guide in a different group can therefore win at the same distance.
-3. Over the remaining candidates, the guide with the fewest substitutions
-   in target and spacer together is assigned. If different guides tie, the read is left
-   unassigned. A read counts for at most one guide.
+2. A spacer may match exactly or with one substitution. N counts as a
+   substitution. Each guide retains its score even when multiple guides
+   match at the same target and offset.
+3. The score is the total substitutions in the target and spacer. Assign
+   the read only if one distinct guide has the lowest score across all
+   groups. Repeated placements of that guide count once. If two guides in
+   one group and a third in another group all tie for best, the read is
+   ambiguous. A strictly better match wins even when lower-ranked guides tie.
 
 **Counting.** The count is reads per cell and guide, as documented ("counting
 the gRNA reads (disregarding BIs and IMIs)"). A guide read starts at a fixed

@@ -230,18 +230,28 @@ class GuideCounts(unittest.TestCase):
         self.assertEqual(m["guide_assigned"] + m["guide_ambiguous"] + m["target_without_guide"]
                          + m["target_not_found"], 17)
 
-    def test_existing_within_group_ambiguity_precedes_global_ranking(self):
+    def test_global_ties_include_ambiguous_spacers(self):
         read = "ACGTTGACCATGCAGTTCGAT"
         shifted = read[1:11] + "A" + read[12:]
-        self.assertEqual(sum(a != b for a, b in zip(shifted, read[1:])), 1)
-        panel = self.panel_file("groups.csv", [
-            ("first", "5p", 0, read[:19] + "C"),
-            ("second", "5p", 0, read[:19] + "G"),
-            ("third", "5p", 1, shifted),
-        ])
+        pair = [("first", "5p", 0, read[:19] + "C"),
+                ("second", "5p", 0, read[:19] + "G")]
+        third = ("third", "5p", 1, shifted)
+        exact = ("third", "5p", 1, read[1:])
         lane = self.fastq("groups", [(barcode_read(X), read)])
-        self.run_cli([lane], panel=panel)
-        self.assertEqual(set(self.table()), {(cell(X), "third")})
+        for panel, winner in [(pair + [third], False), ([third] + pair, False),
+                              ([pair[0], third], False), (pair + [exact], True),
+                              ([exact] + pair, True)]:
+            with self.subTest(panel=panel):
+                self.run_cli([lane], panel=self.panel_file("groups.csv", panel))
+                self.assertEqual(self.table(), {(cell(X), "third"): (1, 1, 1)} if winner else {})
+                self.assertEqual(self.metrics()["guide_ambiguous"], int(not winner))
+
+    def test_repeated_best_placements_of_one_guide(self):
+        read = TARGET + ALPHA + TARGET + ALPHA
+        lane = self.fastq("repeat", [(barcode_read(X), read)])
+        self.run_cli([lane])
+        self.assertEqual(self.table(), {(cell(X), "alpha"): (1, 1, 1)})
+        self.assertEqual(self.metrics()["guide_ambiguous"], 0)
 
     def test_rejects_bad_input(self):
         lane = self.fastq("L1", self.standard_records()[:2])
