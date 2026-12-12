@@ -50,6 +50,10 @@ reported write failures. Existing STAR genome indexes can be reused.
 
 ## Source builds
 
+Source archives no longer contain old builds of `demux_fastq` or
+`demux_bam`. To build these compatibility tools from source, run
+`make -C core/features/feature_barcodes all`.
+
 Flex and feature tools now share more implementation files through
 repository links. Preserve symbolic links when copying source trees. The
 active multi-library implementation is `PfMulti`. External builds that
