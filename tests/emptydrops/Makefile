@@ -88,4 +88,4 @@ clean:
 # Integration fixture: run explicitly with a fresh output directory, then compare
 # its saved internal results against scrna_simpleed using check_flex_tag_aware.py.
 test_flex_tag_aware: test_flex_tag_aware.cpp $(LIBSCRNA) ../../flex/source/libflex/libflex.a ../../core/legacy/source/MexWriter.o
-	$(CXX) $(CXXFLAGS) -fopenmp $(INCLUDES) -I../../flex/source -I../../core/legacy/source -o $@ $< ../../flex/source/libflex/libflex.a ../../core/legacy/source/MexWriter.o $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -fopenmp $(INCLUDES) -I../../flex/source -I../../core/legacy/source -o $@ $< ../../flex/source/libflex/libflex.a ../../core/legacy/source/MexWriter.o $(LDFLAGS) -lz

@@ -87,6 +87,13 @@ bool readSlamDump(const std::string& path,
 // Compute a stable key for weight matching from a buffered read.
 SlamWeightKey computeSlamWeightKey(const SlamBufferedRead& read);
 
+// Normalize alignment scores over each (file index, read name) group.
+bool buildVbGeneWeights(const std::vector<const SlamReadBuffer*>& buffers,
+                        const std::vector<double>& genePosterior,
+                        uint64_t maxReads,
+                        std::vector<double>* out,
+                        std::string* err);
+
 // Write/read weight sidecar file (keyed + ordered).
 bool writeSlamWeights(const std::string& path,
                       const SlamDumpMetadata& dumpMeta,

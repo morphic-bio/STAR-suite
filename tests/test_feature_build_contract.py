@@ -13,7 +13,8 @@ def plan(root, *args):
 
 def paths():
     required = {"scripts/count_pipseq_guides.py", "scripts/count_splitseq_guides.py",
-                "scripts/guide_outputs.py"}
+                "scripts/guide_outputs.py", "scripts/a375_feature_sweep.sh",
+                "scripts/test_cr_multi.sh", "tools/feature_barcodes/assignbarcodes_mex_stub.py"}
     patterns = []
     for name in ("pr", "dev-release", "master"):
         workflow = (ROOT / f".github/workflows/ci-{name}.yml").read_text()
@@ -42,6 +43,14 @@ def check():
         for term in ("-o feature_packed.o", "-o assignBarcodes.o", "-o assignBarcodes ",
                      "-o demux_fastq ", "-o demux_bam "):
             assert term in commands, commands
+        for helper in ("memory", "heatmap", "queue"):
+            source = FEATURES / "feature_helpers" / helper
+            assert (module / "include" / (helper + ".h")).samefile(source.with_suffix(".h"))
+            assert (module / "src" / (helper + ".c")).samefile(source.with_suffix(".c"))
+            deps = (module / (helper + ".d")).read_text()
+            assert f"src/{helper}.c" in deps and "include/common.h" in deps, deps
+            commands = plan(module, "-W", f"include/{helper}.h", "assignBarcodes")
+            assert f"-o {helper}.o" in commands and "-o assignBarcodes " in commands, commands
     commands = plan(pf, "-W", "src/../include/pf_mex_input.h", "lib-integrated")
     for source in ("pf_api", "call_features", "mex_10x"):
         assert f"-o {source}.o" in commands, commands

@@ -37,6 +37,29 @@ uses a 16-base filter key. Allocate `FEATURE_LABEL_SIZE(barcode_code_length)`
 bytes for the complete string. Each counter retains its own hash lookup,
 visited state and clique resolution.
 
+The [shared helpers](../core/features/feature_helpers) provide queue, memory
+pool and heatmap implementations. Each counter's original source and header
+paths link to them so existing builds use the correct local types. Growing
+the UMI traversal queue now preserves FIFO order even when it wraps. This
+can change counts for components with more than 16 pending neighbors.
+
+### A375 sweep
+
+`bash scripts/a375_feature_sweep.sh` keeps its historical
+`core/features/feature_barcodes/assignBarcodes` default. Build it with
+`make -C core/features/feature_barcodes all`. To select the public counter
+after `make feature-barcodes-tools`, set
+`ASSIGN_BIN="$PWD/core/features/process_features/assignBarcodes"`.
+Each run saves the actual arguments in `command.txt`.
+
+The sweep uses the raw matrix by default. Setting `FILTERED_BARCODES`
+selects `filtered/matrix.mtx` and the corresponding barcode and feature
+files. A missing selected matrix stops the sweep. For filtered input with
+the public counter, set both `SOURCE_NAMESPACE` and `TARGET_NAMESPACE`
+to the actual barcode namespaces (`NXT` or `TRU`). The sweep never infers
+a namespace. Reference totals include only rows matching `CR_FEATURE_TYPE`.
+Both totals skip Matrix Market dimensions.
+
 [MexReader.h](../core/legacy/source/MexReader.h) validates Matrix Market
 coordinates, record counts and stream completion. Duplicate coordinates and
 explicit zeros each occupy a record. Count conversion stays in the consuming

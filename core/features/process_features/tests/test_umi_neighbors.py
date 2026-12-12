@@ -1,6 +1,7 @@
 """Exercise feature UMI connected components from paired FASTQs to the output MEX."""
 
 import gzip
+from itertools import product
 import random
 import subprocess
 import sys
@@ -27,6 +28,18 @@ def cases(length):
     yield "transitive", [("guideA", umi) for umi in (parent, bridge, distant)], {"guideA": 1}
     yield "competing guides", [("guideA", parent)] * 2 + [("guideB", bridge)], {"guideA": 1}
     yield "tied guides", [("guideA", parent), ("guideB", bridge)], {}
+
+    # Every start vertex of a 7-dimensional binary cube has 21 distance-two
+    # neighbors and 35 distance-three neighbors. Traversal must grow the FIFO
+    # twice without dropping the intermediates connecting the outer layers.
+    # Each vertex has a private leaf. Adjacent vertices use different leaf
+    # bases so dropping a vertex from the queue strands its leaf.
+    cube = []
+    for bits in product("AC", repeat=7):
+        leaf = "AG"[bits.count("C") % 2]
+        for marker in ("T", leaf):
+            cube.append(("guideA", "".join(bits) + marker + parent[8:]))
+    yield "wide component", cube, {"guideA": 1}
 
 
 def run(binary, root, length):

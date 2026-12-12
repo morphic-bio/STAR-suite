@@ -70,11 +70,8 @@ uint64_t floor_log2_u64(uint64_t value) {
     return result;
 }
 
-std::string normalize_header_payload(const std::string& header_payload) {
-    if (!header_payload.empty() && (header_payload[0] == '@' || header_payload[0] == '>')) {
-        return header_payload.substr(1);
-    }
-    return header_payload;
+size_t header_prefix_size(const std::string& header) {
+    return !header.empty() && (header[0] == '@' || header[0] == '>') ? 1 : 0;
 }
 
 class ZstdRuntime {
@@ -389,10 +386,10 @@ struct CbqBlock {
 
     uint64_t estimate_record_size(const std::vector<star::input::CbqWriterSegment>& segments) const {
         uint64_t size = 0;
-        for (size_t ii = 0; ii < segments.size(); ++ii) {
-            size += ((static_cast<uint64_t>(segments[ii].sequence.size()) + 31U) / 32U) * 8U;
-            size += static_cast<uint64_t>(normalize_header_payload(segments[ii].header_payload).size());
-            size += static_cast<uint64_t>(segments[ii].quality.size());
+        for (const auto& segment : segments) {
+            size += ((static_cast<uint64_t>(segment.sequence.size()) + 31U) / 32U) * 8U;
+            size += segment.header_payload.size() - header_prefix_size(segment.header_payload);
+            size += segment.quality.size();
         }
         return size;
     }
@@ -403,10 +400,10 @@ struct CbqBlock {
         if (sequence.size() != quality.size()) {
             throw std::runtime_error("internal CBQ sequence/quality length mismatch");
         }
-        const std::string normalized_header = normalize_header_payload(header_payload);
+        const size_t prefix = header_prefix_size(header_payload);
         seq_lengths.push_back(static_cast<uint64_t>(sequence.size()));
-        header_lengths.push_back(static_cast<uint64_t>(normalized_header.size()));
-        append_bytes(&headers, normalized_header);
+        header_lengths.push_back(static_cast<uint64_t>(header_payload.size() - prefix));
+        headers.insert(headers.end(), header_payload.begin() + prefix, header_payload.end());
         append_bytes(&qualities, quality);
 
         for (size_t ii = 0; ii < sequence.size(); ++ii) {
@@ -426,12 +423,12 @@ struct CbqBlock {
         ++num_sequences;
     }
 
-    void add_record(const std::vector<star::input::CbqWriterSegment>& segments) {
+    void add_record(const std::vector<star::input::CbqWriterSegment>& segments, uint64_t estimated) {
         for (size_t ii = 0; ii < segments.size(); ++ii) {
             add_sequence(segments[ii].sequence, segments[ii].quality, segments[ii].header_payload);
         }
         ++num_records;
-        virtual_size += estimate_record_size(segments);
+        virtual_size += estimated;
     }
 };
 
@@ -746,7 +743,7 @@ bool CbqWriter::add_record(const std::vector<CbqWriterSegment>& segments, std::s
     }
 
     try {
-        impl_->block.add_record(segments);
+        impl_->block.add_record(segments, estimated);
     } catch (const std::exception& ex) {
         if (error != NULL) {
             *error = ex.what();

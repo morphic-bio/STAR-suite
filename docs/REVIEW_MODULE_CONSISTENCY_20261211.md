@@ -9,9 +9,28 @@ The [required builds](../.github/workflows/ci-partial-builds.yml) exercise
 [BAM destination checks](../tests/test_bam_finalization.py), [Flex and matrix
 checks](../tests/test_output_integrity.py), CBQ and SLAM output, FASTQ splitting,
 feature rescue and build dependencies. The guide wrappers use one
-[output writer](../scripts/guide_outputs.py). The broader consolidation proposals
-remain separate work. Synthetic fixtures cannot establish the frequency of
-these failures in production.
+[output writer](../scripts/guide_outputs.py). The following ownership changes are in the working tree after that release.
+Synthetic fixtures cannot establish the frequency of these failures in production.
+
+### Consolidation after v1.13.4
+
+| Area | Current owner and compatibility boundary |
+|---|---|
+| Round A | [Packed feature operations](../core/features/feature_packed.h) and [MEX input validation](../core/legacy/source/MexReader.h) are shared. The [feature contract](feature_barcodes.md#shared-barcode-and-matrix-code) describes each consumer's conversions. |
+| Round B, CBQ | [CbqWriter](../core/legacy/source/input/CbqWriter.cpp) owns block sizing, compression, indexing and finalization. The [CLI](../core/legacy/source/input/cbq_ordered_encoder.cpp) still parses FASTQs and checks mate identifiers. |
+| Round B, SLAM | [SlamDump.cpp](../slam/source/SlamDump.cpp) owns dump and weight headers, ordered weight records, and per-file, per-read VB normalization. Dump replay still streams records. The [regression](../tests/test_slam_cbq_io.sh) pins the three dump versions and two weight modes to pre-refactor bytes from `de6817f`. |
+| Round C, Flex | [libscrna](../core/features/libscrna) owns the cell-calling stages, PCG headers and original Simple Good–Turing header with its license. [libflex](../flex/source/libflex/Makefile) builds the four orchestration objects. The Flex Solo adapter links to [core](../core/legacy/source/SoloFeature_flexfilter.cpp), preserving separate tag-aware and legacy settings. |
+| Round C, multi-library | The build, CLI, host archive and test sources use `PfMulti`. No live source, build rule or exported API in this repository referenced the five removed `CrMulti` pairs. Out-of-tree users of those internal headers must migrate to `PfMulti`. The active `CrMultimapRescuePolicy` remains separate. [PfMultiConfig](../core/legacy/source/PfMultiConfig.cpp) now parses a section identically at the next section boundary and at EOF, preserving the existing empty-header exception. |
+| Round C, features | The two counters compile the [same queue, memory pool and heatmap sources](../core/features/feature_helpers) through their original paths. Their hash tables, lookup rules, defaults and feature winners remain separate. The [sweep](../scripts/a375_feature_sweep.sh) keeps its historical executable by default. |
+
+The FIFO fix preserves all queued UMI neighbors when a full ring grows.
+Before the fix a [256-UMI connected component](../core/features/process_features/tests/test_umi_neighbors.py)
+gave 15 or 16 counts on each original binary across UMI lengths 9–16.
+After the fix each case gives one. This is a synthetic stress case.
+The sweep reporting correction skips Matrix Market dimensions and selects the
+filtered output only when the user supplies filtered barcodes.
+
+The findings and proposed actions below describe the original review snapshot.
 
 ### Transcriptome records in the genomic noY output
 

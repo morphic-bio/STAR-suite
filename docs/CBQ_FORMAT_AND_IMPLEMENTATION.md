@@ -180,9 +180,11 @@ parallel; `range` makes a missing index fatal.
 
 ## Ordered Encoder
 
-The reference encoder is implemented in
-`core/legacy/source/input/cbq_ordered_encoder.cpp`. It uses zlib for gzipped
-FASTQ input and loads libzstd dynamically for column compression.
+The [ordered CLI](../core/legacy/source/input/cbq_ordered_encoder.cpp)
+reads plain or gzip FASTQs into reusable segments and checks mate names.
+It shares [CbqWriter](../core/legacy/source/input/CbqWriter.cpp) with the
+Y/noY output path for block boundaries, dynamically loaded zstd compression,
+index generation and error checks through close.
 
 Build and run it with:
 

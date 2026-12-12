@@ -58,6 +58,7 @@ Tag policy:
 - `.github/workflows/release.yml`
 - `docker/**`
 - `scripts/count_pipseq_guides.py`, `scripts/count_splitseq_guides.py` and `scripts/guide_outputs.py`
+- `scripts/a375_feature_sweep.sh`, `scripts/test_cr_multi.sh` and `tools/feature_barcodes/assignbarcodes_mex_stub.py`
 - `scripts/docker/**`
 - `scripts/release/**`
 - `core/**`
@@ -103,13 +104,15 @@ mandatory BAM checks. The job installs the `samtools` command for comparison.
   It also verifies that Y and non-Y genomic splits exclude transcriptome
   records with both values of `--keepBAM`.
 
-The host job runs `tests/test_slam_cbq_io.sh` for SLAM dump and weight
-round trips, version checks, failing destinations and CBQ byte parity.
+The host job runs `tests/test_slam_cbq_io.sh` for SLAM dump versions 1–3,
+direct and merged output, buffered and streamed VB weights, record limits,
+format checksums and failing destinations. It compares the CBQ CLI and writer
+byte for byte and decodes ordered single-end, paired and gzip input.
 The `yremove-tools` job checks incomplete FASTQs and output collisions.
 The Launchpad job includes cancellation during startup and with a child
 holding a pipe open.
 
-The same job builds `make -C core/legacy/source mex-integrity-harness` and
+The host job builds `make -C core/legacy/source mex-integrity-harness` and
 `make -C flex/tools/flexfilter` after STAR. It runs
 `python3 tests/test_output_integrity.py core` to verify that standalone Flex
 preserves the input directory, matrix readers reject inconsistent counts
@@ -117,6 +120,13 @@ and both COO and CSR writers reject invalid coordinates. The job also builds
 `ocm-multi-unit-tests` and runs `python3 tests/test_ocm_mex.py`. The tiny OCM
 fixture checks pooled and sample counts, existing filtered matrices,
 Velocyto layers, gzip, forced spill and malformed input.
+
+The host job also checks archive members, source links and both include
+orders with `tests/test_module_ownership.py`. The historical
+`scripts/test_cr_multi.sh` now tests the production PfMulti parser using
+synthetic configurations. The EmptyDrops suite checks the shared stages.
+The tag-aware fixture compares calls and full candidate ledgers between
+the in-process Flex caller and `scrna_simpleed` for one and two tags.
 
 The `feature-barcodes-tools` job runs `python3 tests/test_output_integrity.py caller`
 and `python3 tests/test_feature_mex.py` on a common set of valid and damaged
@@ -128,6 +138,10 @@ on invalid input. Protein and hash outputs also have end-to-end checks.
 The job runs the native feature programs, the saved
 feature baseline, packing and decoding checks, both counters' UMI and
 offset-aware rescue tests, and the guide publication rollback test.
+The UMI test includes a component wide enough to force two FIFO expansions.
+`tests/test_feature_helpers.py` checks FIFO order, pool expansion and
+both heatmap formats. `tests/test_feature_sweep.py` checks executable
+selection, saved arguments, raw and filtered totals and supplied MEX counts.
 `tests/test_feature_build_contract.py`
 checks the three workflow path lists, incremental builds, the compatibility
 alias and propagation of a deliberately failed test. The image build runs

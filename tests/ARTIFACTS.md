@@ -4,6 +4,16 @@ This file tracks where **test outputs and artifacts** should live and what is
 expected to be **untracked** in git. If you add a new smoke/regression test,
 update this file with its output location.
 
+## Rounds B and C
+
+Local control builds, exported source trees, compiler logs, sanitizer traces
+and synthetic byte comparisons live under `/tmp/round-bc.*/`. The SLAM/CBQ,
+PfMulti parser, helper and sweep tests use disposable directories under
+`$TMPDIR` or `/tmp`. The Flex caller comparison uses a fresh `tag-aware/`
+directory there with generated matrices, call lists and candidate ledgers.
+The EmptyDrops programs build under `tests/emptydrops/` and the standalone
+caller under `core/features/libscrna/bin/`. Keep these outputs untracked.
+
 ## v1.13.4 reliability checks
 
 The feature rescue, guide publication, FASTQ split and SLAM/CBQ checks
