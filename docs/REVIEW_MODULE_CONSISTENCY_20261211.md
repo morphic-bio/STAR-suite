@@ -4,13 +4,23 @@ Reviewed 2026-12-11 at `abcf0a05a684742c686411fda16e5eba144d4503` on master.
 
 ## Repair status
 
-The working tree addresses findings 1–3 below. The [mandatory workflow](../.github/workflows/ci-partial-builds.yml) runs [BAM destination checks](../tests/test_bam_finalization.py) and [Flex and matrix checks](../tests/test_output_integrity.py) on fresh source exports. Local builds of the host API and standalone feature tools passed. Sections 1–6 describe the baseline. Findings 4–6 and the remaining consolidation proposals are follow-up work. The original review used synthetic fixtures and build dependency checks. It does not estimate the frequency of these failures in production.
+Version 1.13.4 addresses findings 1–6 below. They describe the baseline.
+The [required builds](../.github/workflows/ci-partial-builds.yml) exercise
+[BAM destination checks](../tests/test_bam_finalization.py), [Flex and matrix
+checks](../tests/test_output_integrity.py), CBQ and SLAM output, FASTQ splitting,
+feature rescue and build dependencies. The guide wrappers use one
+[output writer](../scripts/guide_outputs.py). The broader consolidation proposals
+remain separate work. Synthetic fixtures cannot establish the frequency of
+these failures in production.
 
-### Additional finding during BAM validation
+### Transcriptome records in the genomic noY output
 
-**Open.** With `--outSAMtype BAM Unsorted --quantMode TranscriptomeSAM --emitNoYBAM yes --keepBAM yes`, a synthetic two-chromosome run put 3,150 records into the noY output. There were 1,050 genomic non-Y alignments. All 2,100 extra records matched the transcriptome alignments in the 11 mandatory SAM fields after mapping reference names by index. The baseline and the repaired build gave the same result. Both produced 1,050 noY records with coordinate sorting on this fixture.
-
-The [transcriptome writer](../core/legacy/source/ReadAlignChunk.cpp#L271) skips the global tag buffer, but the [direct writer](../core/legacy/source/BAMoutput.cpp#L361) also inherits the genomic split handles. [Transcriptome records](../core/legacy/source/ReadAlign_quantTranscriptome.cpp#L75) use the [default false Y flag](../core/legacy/source/BAMoutput.h#L47). The [buffer flush](../core/legacy/source/BAMoutput.cpp#L743) therefore routes them to noY. The finalization repair preserves existing assignment behavior. Review isolation of transcriptome output from genomic routing separately. Check both values of `--keepBAM` and verify that the genomic split outputs contain exactly the expected genomic alignments.
+Before the routing repair, `--outSAMtype BAM Unsorted --quantMode TranscriptomeSAM
+--emitNoYBAM yes --keepBAM yes` placed 3,150 records in the noY output.
+Only 1,050 were genomic non-Y alignments. The other 2,100 were transcriptome
+records. The [direct writer](../core/legacy/source/BAMoutput.cpp) now separates
+transcriptome output from genomic routing at construction. The test checks
+each read name in the genomic partitions and in the transcriptome file.
 
 ## 1. Standalone Flex can delete input files
 
@@ -86,14 +96,14 @@ The scan considered tracked C, C++, header and Python files in core, flex, slam,
 
 The eighth identical pair is the Simple Good–Turing header in [core](../core/legacy/source/SimpleGoodTuring/sgt.h) and [libscrna](../core/features/libscrna/include/SimpleGoodTuring/sgt.h). Establish their upstream ownership and packaging requirements before deduplicating them. The repository's shared [multi-gene UMI resolver](../core/legacy/source/MultiGeneUmiCr.cpp) and [adapter tests](../docker/Dockerfile#L76) provide a useful model for consolidating a primitive while preserving call-site policy.
 
-## Suggested order of work
+## Original suggested order of work
 
 1. **Protect inputs and completion status.** Land standalone Flex input preservation first. Follow with separate final BAM and CBQ failure checks. Pair each repair with its synthetic regression.
 2. **Make incomplete results fail consistently.** Add the common matrix cases and harden one reader at a time. Add guide output collision checks and publication tests. Keep scientific output comparisons on valid inputs.
 3. **Make the build enforce the tests.** Enable the 14 self-contained programs, add the API fixture, fix path selection and dependency tracking, and remove the duplicate submake. These are independent of the reader work.
 4. **Consolidate incrementally.** Start with the Flex writer header, packed UMI helper and guide I/O. Follow with the CBQ writer and shared matrix validation. Defer wholesale feature-counter replacement and historical source removal until there is a consumer inventory and parity coverage.
 
-Effort labels describe scope. Small changes affect a helper or build target. Medium changes span callers or formats and need compatibility tests. This review does not resolve the earlier deferred barcode-rescue, SLAM file integrity, guide tie, optional FASTQ splitting or workflow cancellation items.
+Effort labels describe scope. Small changes affect a helper or build target. Medium changes span callers or formats and need compatibility tests. See the [v1.13.4 notes](RELEASE_NOTES_v1.13.4.md) for repairs from the earlier module review.
 
 ## Evidence and limits
 

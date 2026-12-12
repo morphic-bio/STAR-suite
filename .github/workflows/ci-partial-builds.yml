@@ -56,10 +56,12 @@ jobs:
           make -C core/legacy/source -j4 test_SamtoolsSorter
           bash tests/run_bamsort_samtools_byte_parity.sh
           python3 tests/test_bamsort_dual_output.py
-      - name: Require final BAM write failures to reach the STAR exit status
+      - name: Check genomic BAM routing and final BAM, SLAM and CBQ writes
         if: matrix.target == 'host-api'
         working-directory: ${{ runner.temp }}/partial-build/host-api/source
-        run: python3 tests/test_bam_finalization.py
+        run: |
+          python3 tests/test_bam_finalization.py
+          bash tests/test_slam_cbq_io.sh
       - name: Check Flex input preservation and MEX readers and writers
         if: matrix.target == 'host-api'
         working-directory: ${{ runner.temp }}/partial-build/host-api/source
@@ -67,10 +69,20 @@ jobs:
           make -C core/legacy/source -j4 mex-integrity-harness
           make -C flex/tools/flexfilter -j4
           python3 tests/test_output_integrity.py core
-      - name: Check feature calling on valid and incomplete MEX files
+      - name: Check feature counts, build dependencies and guide output recovery
         if: matrix.target == 'feature-barcodes-tools'
         working-directory: ${{ runner.temp }}/partial-build/feature-barcodes-tools/source
-        run: python3 tests/test_output_integrity.py caller
+        run: |
+          python3 tests/test_output_integrity.py caller
+          make -C core/features/process_features -j4 test
+          make -C core/features/feature_barcodes -j4 test-umi-neighbors
+          python3 core/features/process_features/tests/test_barcode_rescue.py core/features/feature_barcodes/assignBarcodes
+          python3 tests/test_feature_build_contract.py
+          python3 tests/test_guide_outputs.py
+      - name: Verify FASTQ splits and reject incomplete or colliding lanes
+        if: matrix.target == 'yremove-tools'
+        working-directory: ${{ runner.temp }}/partial-build/yremove-tools/source
+        run: python3 tests/test_remove_y_reads.py
       - name: Preserve build logs
         if: always()
         uses: actions/upload-artifact@v4

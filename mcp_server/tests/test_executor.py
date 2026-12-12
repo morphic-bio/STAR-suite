@@ -350,7 +350,7 @@ def test_cancel_process_group(setup_executor_config, temp_dir):
     queue = ExecutorQueue(max_concurrent=1)
     first, _ = queue.submit(RunConfig(script="success"))
     try:
-        wait_until(pidfile.exists)
+        wait_until(lambda: pidfile.exists() and pidfile.read_text().strip())
         child = int(pidfile.read_text())
         state = queue.get_state(first)
         parent = state.process.pid

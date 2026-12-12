@@ -206,3 +206,7 @@ AGENTS_local.md
 
 # Feature FASTQ discovery test executable
 /core/features/process_features/tests/test_fastq_discovery
+
+# Native feature tool compiler dependency files
+/core/features/feature_barcodes/*.d
+/core/features/process_features/*.d

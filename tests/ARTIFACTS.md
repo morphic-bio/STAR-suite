@@ -4,6 +4,17 @@ This file tracks where **test outputs and artifacts** should live and what is
 expected to be **untracked** in git. If you add a new smoke/regression test,
 update this file with its output location.
 
+## v1.13.4 reliability checks
+
+The feature rescue, guide publication, FASTQ split and SLAM/CBQ checks
+use temporary directories under `$TMPDIR` or `/tmp`. The feature build
+contract creates a temporary failing executable under the exported
+`core/features/process_features/tests/` and removes it. Executor tests use
+the pytest temporary root. The saved feature regression writes to
+`core/features/process_features/tests/fixtures/assignbarcodes_baseline/actual/`.
+Local build exports, sanitizer results and test logs are under
+`/tmp/star-consistency.*/`. Keep all of these outputs untracked.
+
 ## BAM sorter integrity checks
 
 `make -C core/legacy/source test_SamtoolsSorter` builds the ignored
