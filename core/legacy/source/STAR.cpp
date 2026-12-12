@@ -3199,8 +3199,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                             }
                             if (!writer->path().empty()) {
                                 partPaths.push_back(writer->path());
-                            }
-                            if (writer->written() > 0) {
+                                // Validate the zero-record workers before removing their files too.
                                 SlamDumpPartInfo info;
                                 info.path = writer->path();
                                 info.nReads = writer->written();

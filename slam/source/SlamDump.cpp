@@ -1,4 +1,5 @@
 #include "SlamDump.h"
+#include "../../core/legacy/source/CheckedOutput.h"
 #include <fstream>
 #include <cstring>
 #include <unordered_map>
@@ -308,6 +309,12 @@ bool readDumpHeader(std::ifstream& in, SlamDumpMetadata* meta, std::streampos* r
     return true;
 }
 
+bool atEnd(std::ifstream& in, const std::string& path, std::string* err) {
+    if (in.peek() == std::char_traits<char>::eof() && in.eof() && !in.bad()) return true;
+    if (err) *err = "Trailing data or read failure in " + path;
+    return false;
+}
+
 bool readDumpRead(std::ifstream& in, SlamBufferedRead* r, bool includePositions, std::string* err) {
     if (r == nullptr) {
         if (err) *err = "Null read pointer";
@@ -541,7 +548,7 @@ bool readSlamDump(const std::string& path,
         if (!readDumpRead(in, &r, true, err)) return false;
         reads->push_back(std::move(r));
     }
-    return true;
+    return atEnd(in, path, err);
 }
 
 bool buildVbGeneWeights(const std::vector<const SlamReadBuffer*>& buffers,
@@ -644,7 +651,7 @@ bool readSlamWeights(const std::string& path,
         }
         records->push_back(rec);
     }
-    return true;
+    return atEnd(in, path, err);
 }
 
 bool mergeSlamDumpParts(const std::string& path,
@@ -652,32 +659,47 @@ bool mergeSlamDumpParts(const std::string& path,
                         const std::vector<SlamDumpPartInfo>& parts,
                         std::string* err) {
     if (!supportedDumpVersion(meta.version, err)) return false;
-    std::ofstream out(path.c_str(), std::ios::binary);
-    if (!out.good()) {
+    uint64_t nReads = 0;
+    std::vector<std::string> sources;
+    for (const auto& part : parts) {
+        sources.push_back(part.path);
+        if (part.nReads > UINT64_MAX - nReads) {
+            if (err) *err = "SLAM part counts overflow";
+            return false;
+        }
+        nReads += part.nReads;
+    }
+    star::CheckedOutput output;
+    if (!output.prepare(path, sources, err)) return false;
+    std::ofstream out(output.path().c_str(), std::ios::binary);
+    if (!out) {
         if (err) *err = "Failed to open dump file for writing: " + path;
         return false;
     }
-
-    uint64_t nReads = 0;
-    for (const auto& part : parts) {
-        nReads += part.nReads;
-    }
     writeDumpHeader(out, meta, nReads);
 
+    // The header describes individual records, not just the concatenated
+    // byte count. Enforce each worker boundary, including empty workers.
+    SlamBufferedRead read{};
     for (const auto& part : parts) {
-        if (part.nReads == 0) continue;
         std::ifstream in(part.path.c_str(), std::ios::binary);
-        if (!in.good()) {
+        if (!in) {
             if (err) *err = "Failed to open dump part: " + part.path;
             return false;
         }
-        out << in.rdbuf();
-        if (!out.good()) {
-            if (err) *err = "Failed to append dump part: " + part.path;
-            return false;
+        for (uint64_t i = 0; i < part.nReads; ++i) {
+            if (!readDumpRead(in, &read, true, err)) {
+                if (err) *err += " in dump part " + part.path;
+                return false;
+            }
+            if (!writeDumpReadRecord(out, read)) {
+                if (err) *err = "Failed to append dump part: " + part.path;
+                return false;
+            }
         }
+        if (!atEnd(in, part.path, err)) return false;
     }
-    return finishOutput(out, path, err);
+    return finishOutput(out, path, err) && output.publish(err);
 }
 
 bool writeSlamWeightsFromDump(const std::string& dumpPath,
@@ -712,7 +734,9 @@ bool writeSlamWeightsFromDump(const std::string& dumpPath,
 
     in.clear();
     in.seekg(readsPos);
-    std::ofstream out(weightPath.c_str(), std::ios::binary);
+    star::CheckedOutput output;
+    if (!output.prepare(weightPath, {dumpPath}, err)) return false;
+    std::ofstream out(output.path().c_str(), std::ios::binary);
     if (!out.good()) {
         if (err) *err = "Failed to open weight file for writing: " + weightPath;
         return false;
@@ -728,5 +752,5 @@ bool writeSlamWeightsFromDump(const std::string& dumpPath,
             ? weights.normalize(r, VbGeneWeights::score(r, *vbGenePosterior)) : r.weight;
         writeWeightRecord(out, r, weight);
     }
-    return finishOutput(out, weightPath, err);
+    return atEnd(in, dumpPath, err) && finishOutput(out, weightPath, err) && output.publish(err);
 }

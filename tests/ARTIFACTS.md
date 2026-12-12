@@ -4,6 +4,16 @@ This file tracks where **test outputs and artifacts** should live and what is
 expected to be **untracked** in git. If you add a new smoke/regression test,
 update this file with its output location.
 
+## Hardening follow-up
+
+`tests/test_hardening_inputs.py` uses generated FASTQ and MEX fixtures,
+temporary links, sample lists and CLI outputs under `$TMPDIR/star-hardening-*`.
+The harness also compiles the temporary rollback test from
+`tests/test_output_batch.c` there. It removes the fixtures and binary on exit. Local clean build exports and review logs
+are in `/tmp/star-recheck.*/`. Local review receipts are under
+`tests/consistency_review_output_20261211/followup_20261212/repairs/`.
+Keep those artifacts untracked.
+
 ## Rounds B and C
 
 Local control builds, exported source trees, compiler logs, sanitizer traces

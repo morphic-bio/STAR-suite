@@ -1,4 +1,5 @@
 #include "CbqWriter.h"
+#include "../CheckedOutput.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -98,14 +99,19 @@ public:
         return true;
     }
 
-    void close() {
-        if (gz_ != NULL) {
-            gzclose(gz_);
-            gz_ = NULL;
+    bool close(std::string* error = nullptr) {
+        bool ok = true;
+        if (gz_) {
+            ok = gzclose(gz_) == Z_OK;
+            gz_ = nullptr;
         }
         if (stream_.is_open()) {
+            stream_.clear();
             stream_.close();
+            ok = !stream_.fail();
         }
+        if (!ok && error) *error = "failed closing FASTQ: " + path_;
+        return ok;
     }
 
     bool read_record(CbqWriterSegment* record, bool* got_record, std::string* error) {
@@ -160,7 +166,7 @@ private:
         }
 
         if (!std::getline(stream_, *line)) {
-            if (stream_.eof()) {
+            if (stream_.eof() && !stream_.bad()) {
                 error->clear();
                 return false;
             }
@@ -178,20 +184,16 @@ private:
         char buffer[65536];
         while (true) {
             char* result = gzgets(gz_, buffer, static_cast<int>(sizeof(buffer)));
-            if (result == NULL) {
-                if (!line->empty() && gzeof(gz_)) {
-                    ++line_number_;
-                    if (!line->empty() && (*line)[line->size() - 1] == '\r') {
-                        line->resize(line->size() - 1);
-                    }
-                    return true;
-                }
-                if (gzeof(gz_)) {
-                    error->clear();
-                    return false;
-                }
+            if (!result) {
                 int zerr = Z_OK;
                 const char* zmsg = gzerror(gz_, &zerr);
+                if (gzeof(gz_) && (zerr == Z_OK || zerr == Z_STREAM_END)) {
+                    error->clear();
+                    if (line->empty()) return false;
+                    ++line_number_;
+                    if (line->back() == '\r') line->pop_back();
+                    return true;
+                }
                 std::ostringstream msg;
                 msg << "failed while reading gzip FASTQ " << path_;
                 if (zmsg != NULL) {
@@ -209,13 +211,6 @@ private:
                     line->resize(line->size() - 1);
                 }
                 ++line_number_;
-                return true;
-            }
-            if (len + 1 < sizeof(buffer) && gzeof(gz_)) {
-                ++line_number_;
-                if (!line->empty() && (*line)[line->size() - 1] == '\r') {
-                    line->resize(line->size() - 1);
-                }
                 return true;
             }
         }
@@ -351,8 +346,10 @@ bool encode_fastq_to_cbq(const Options& opts, std::string* error) {
         return false;
     }
 
+    star::CheckedOutput output;
+    if (!output.prepare(opts.output, opts.read_files, error)) return false;
     star::input::CbqWriter writer;
-    if (!writer.open(opts.output, paired ? 2 : 1, opts.compression_level, opts.block_size, error)) {
+    if (!writer.open(output.path(), paired ? 2 : 1, opts.compression_level, opts.block_size, error)) {
         return false;
     }
 
@@ -400,7 +397,7 @@ bool encode_fastq_to_cbq(const Options& opts, std::string* error) {
         }
     }
 
-    if (!writer.finish(error)) {
+    if (!r1.close(error) || !r2.close(error) || !writer.finish(error) || !output.publish(error)) {
         return false;
     }
     std::cerr << "encoded " << records << " records to " << opts.output << "\n";

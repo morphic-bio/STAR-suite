@@ -443,8 +443,7 @@ Config parseConfig(const string& configPath) {
                 istringstream headerStream(line);
                 string headerField;
                 while (getline(headerStream, headerField, ',')) {
-                    headerField.erase(0, headerField.find_first_not_of(" \t"));
-                    headerField.erase(headerField.find_last_not_of(" \t") + 1);
+                    trimInPlace(headerField);
                     std::transform(headerField.begin(), headerField.end(), headerField.begin(), ::tolower);
                     librariesHeader.push_back(headerField);
                 }

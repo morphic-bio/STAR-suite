@@ -756,6 +756,8 @@ CbBucketStore.o: CbBucketStore.cpp CbBucketStore.h
 CbqStarAdapter.o: input/CbqStarAdapter.cpp input/CbqStarAdapter.h input/CbqInputModule.h input/InputContract.h
 	$(CXX) -c $(CPPFLAGS) $(CXXFLAGS) $(CXXFLAGS_common) $< -o $@
 
+SlamDump.o: $(SLAM_SRC_DIR)/SlamDump.cpp $(SLAM_SRC_DIR)/SlamDump.h $(SLAM_SRC_DIR)/SlamReadBuffer.h CheckedOutput.h
+
 CbqWriter.o: input/CbqWriter.cpp input/CbqWriter.h
 	$(CXX) -c $(CPPFLAGS) $(CXXFLAGS) $(CXXFLAGS_common) $< -o $@
 

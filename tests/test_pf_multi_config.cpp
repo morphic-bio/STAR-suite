@@ -41,6 +41,15 @@ int main() {
         assert(config.samples.size() == 1 && config.samples[0].description == "two, tags");
         assert(config.samples[0].resolvedOcmIds() == std::vector<std::string>({"OB1", "OB2"}));
     }
+    for (const std::string nl : {"\n", "\r\n"}) {
+        const auto cfg = parse("[libraries]" + nl +
+            "fastqs,sample,feature_types,star_feature_caller,star_feature_call_min_umi" + nl +
+            "guides,S1,CRISPR Guide Capture,dominant,17" + nl);
+        assert(cfg.libraries.at(0).starFeatureCallMinUmi == 17);
+        const auto ids = parse("[libraries]" + nl + "fastqs,sample,feature_types,star_library_id" + nl +
+                               "guides,S1,CRISPR Guide Capture,guides" + nl + samples);
+        assert(ids.libraries.at(0).starLibraryId == "guides");
+    }
     for (const auto& suffix : {std::string(), feature}) {
         rejects(header + "x,S1,GEX,GEX,one,bad,\n" + suffix, "Invalid star_chemistry");
         rejects(libs + "x,S1,GEX,GEX,gex,,\n" + suffix, "Duplicate star_library_id");

@@ -486,7 +486,7 @@ static int mex_write_barcodes_matrix(
         }
         
         /* Check if barcode has deduped counts */
-        uint32_t bcode_key = *(uint32_t*)entry->sequence_code;
+        uint32_t bcode_key = feature_barcode_key(entry->sequence_code, barcode_code_length);
         khint_t kdedup = kh_get(u32ptr, counts->barcode_to_deduped_hash, bcode_key);
         if (kdedup != kh_end(counts->barcode_to_deduped_hash)) {
             khash_t(u32u32) *deduped_hash = (khash_t(u32u32)*)kh_val(counts->barcode_to_deduped_hash, kdedup);

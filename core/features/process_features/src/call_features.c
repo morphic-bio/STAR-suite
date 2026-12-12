@@ -4,6 +4,8 @@
  */
 
 #include "../include/call_features.h"
+#include "../../feature_io.h"
+#include "../../../legacy/source/OutputBatch.h"
 #include "../include/pf_mex_input.h"
 #include <limits.h>
 #include <stdio.h>
@@ -19,73 +21,16 @@
 
 #define MAX_LINE_LENGTH 4096
 
-typedef struct {
-    int is_gz;
-    FILE *fp;
-    gzFile gz;
-} cf_file;
-
-static int file_exists(const char *path) {
+/* Preserve the caller-specific preference for TXT or TSV while using the
+ * common plain/gzip lookup for each file. A suffix on a parent directory
+ * must never affect compression detection. */
+static int cf_axis_path(char *path, size_t size, const char *dir,
+                        const char *preferred, const char *fallback) {
     struct stat st;
-    return (stat(path, &st) == 0);
-}
-
-static int file_exists_with_gz(const char *path) {
-    if (file_exists(path)) return 1;
-    char gz_path[MAX_LINE_LENGTH];
-    snprintf(gz_path, sizeof(gz_path), "%s.gz", path);
-    return file_exists(gz_path);
-}
-
-static int open_text_file(const char *path, cf_file *out) {
-    if (!out) return -1;
-    memset(out, 0, sizeof(*out));
-
-    FILE *fp = fopen(path, "r");
-    if (fp) {
-        out->fp = fp;
-        out->is_gz = 0;
-        return 0;
-    }
-
-    gzFile gz = gzopen(path, "rb");
-    if (gz) {
-        out->gz = gz;
-        out->is_gz = 1;
-        return 0;
-    }
-
-    if (!strstr(path, ".gz")) {
-        char gz_path[MAX_LINE_LENGTH];
-        snprintf(gz_path, sizeof(gz_path), "%s.gz", path);
-        gz = gzopen(gz_path, "rb");
-        if (gz) {
-            out->gz = gz;
-            out->is_gz = 1;
-            return 0;
-        }
-    }
-
-    return -1;
-}
-
-static char *cf_gets(cf_file *fh, char *buf, int size) {
-    if (fh->is_gz) {
-        return gzgets(fh->gz, buf, size);
-    }
-    return fgets(buf, size, fh->fp);
-}
-
-static int close_text_file(cf_file *fh) {
-    if (!fh) return 0;
-    if (fh->is_gz && fh->gz) {
-        int status;
-        gzerror(fh->gz, &status);
-        return gzclose(fh->gz) != Z_OK || (status != Z_OK && status != Z_STREAM_END);
-    }
-    if (!fh->fp) return 0;
-    int failed = ferror(fh->fp);
-    return fclose(fh->fp) != 0 || failed;
+    if (pf_mex_path(path, size, dir, preferred)) return -1;
+    if (!stat(path, &st)) return 0;
+    if (errno != ENOENT) return -1;
+    return pf_mex_path(path, size, dir, fallback);
 }
 
 /* ============================================================================
@@ -115,18 +60,42 @@ void cf_config_destroy(cf_config *config) {
  * MEX Matrix Reader Implementation
  * ============================================================================ */
 
-/* Helper: count lines in a file */
-static int count_lines(const char *path) {
-    cf_file fh;
-    if (open_text_file(path, &fh) != 0) return -1;
-    
-    int count = 0;
-    char line[MAX_LINE_LENGTH];
-    while (cf_gets(&fh, line, sizeof(line))) {
-        count++;
+/* The feature writer emits one deduplicated total per (feature, cell).
+ * Validate this contract before dispatching to any caller. Group offsets by
+ * column without reordering the entries used for calling. All indices here
+ * are one-based so zero can represent an empty list or an unseen feature. */
+static int cf_unique_totals(const cf_sparse_matrix *matrix, const char *path) {
+    if (matrix->num_entries < 2) return 1;
+    int *head = calloc(matrix->num_cols, sizeof(int));
+    int *seen = calloc(matrix->num_rows, sizeof(int));
+    int *next = malloc((size_t)matrix->num_entries * sizeof(int));
+    int ok = head && seen && next;
+    if (!ok) {
+        fprintf(stderr, "Cannot validate feature totals in %s\n", path);
+        goto done;
     }
-    close_text_file(&fh);
-    return count;
+    for (int i = 0; i < matrix->num_entries; ++i) {
+        uint32_t col = matrix->entries[i].col;
+        next[i] = head[col];
+        head[col] = i + 1;
+    }
+    for (int col = 0; col < matrix->num_cols; ++col) {
+        for (int j = head[col]; j; j = next[j - 1]) {
+            uint32_t row = matrix->entries[j - 1].row;
+            if (seen[row] == col + 1) {
+                fprintf(stderr, "Invalid MEX %s: duplicate feature total at row %u, column %d (%s, %s)\n",
+                        path, row + 1, col + 1, matrix->row_names[row], matrix->col_names[col]);
+                ok = 0;
+                goto done;
+            }
+            seen[row] = col + 1;
+        }
+    }
+done:
+    free(head);
+    free(seen);
+    free(next);
+    return ok;
 }
 
 cf_sparse_matrix* cf_load_mex(const char *mex_dir) {
@@ -138,12 +107,8 @@ cf_sparse_matrix* cf_load_mex(const char *mex_dir) {
     char features_path[MAX_LINE_LENGTH];
     
     if (pf_mex_path(matrix_path, sizeof(matrix_path), mex_dir, "matrix.mtx") ||
-        pf_mex_path(barcodes_path, sizeof(barcodes_path), mex_dir, "barcodes.txt") ||
-        pf_mex_path(features_path, sizeof(features_path), mex_dir, "features.txt")) return NULL;
-    if (!file_exists(barcodes_path) &&
-        pf_mex_path(barcodes_path, sizeof(barcodes_path), mex_dir, "barcodes.tsv")) return NULL;
-    if (!file_exists(features_path) &&
-        pf_mex_path(features_path, sizeof(features_path), mex_dir, "features.tsv")) return NULL;
+        cf_axis_path(barcodes_path, sizeof(barcodes_path), mex_dir, "barcodes.txt", "barcodes.tsv") ||
+        cf_axis_path(features_path, sizeof(features_path), mex_dir, "features.txt", "features.tsv")) return NULL;
 
     /* Allocate matrix */
     cf_sparse_matrix *matrix = calloc(1, sizeof(cf_sparse_matrix));
@@ -185,6 +150,10 @@ cf_sparse_matrix* cf_load_mex(const char *mex_dir) {
         cf_free_matrix(matrix);
         return NULL;
     }
+    if (!cf_unique_totals(matrix, matrix_path)) {
+        cf_free_matrix(matrix);
+        return NULL;
+    }
     return matrix;
 }
 
@@ -198,7 +167,7 @@ void cf_free_matrix(cf_sparse_matrix *matrix) {
     free(matrix);
 }
 
-static void cf_gmm_rstrip_line(char *line) {
+static void cf_rstrip_line(char *line) {
     if (!line) return;
     size_t len = strlen(line);
     while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
@@ -290,25 +259,17 @@ static cf_sparse_matrix *cf_filter_matrix_to_crispr_guides(const char *mex_dir,
     if (!mex_dir || !matrix) return NULL;
 
     char features_path[MAX_LINE_LENGTH];
-    snprintf(features_path, sizeof(features_path), "%s/features.tsv", mex_dir);
-    if (!file_exists_with_gz(features_path)) {
-        snprintf(features_path, sizeof(features_path), "%s/features.txt", mex_dir);
-    }
-    if (!file_exists_with_gz(features_path)) {
-        return matrix;
-    }
-
-    cf_file fh;
-    if (open_text_file(features_path, &fh) != 0) {
-        return matrix;
-    }
+    if (cf_axis_path(features_path, sizeof(features_path), mex_dir, "features.tsv", "features.txt"))
+        return NULL;
+    gzFile fh = gzopen(features_path, "rb");
+    if (!fh) return NULL;
 
     int *row_map = malloc(matrix->num_rows * sizeof(int));
     int *selected_rows = malloc(matrix->num_rows * sizeof(int));
     if (!row_map || !selected_rows) {
         free(row_map);
         free(selected_rows);
-        close_text_file(&fh);
+        gzclose(fh);
         return NULL;
     }
     for (int i = 0; i < matrix->num_rows; i++) row_map[i] = -1;
@@ -316,8 +277,17 @@ static cf_sparse_matrix *cf_filter_matrix_to_crispr_guides(const char *mex_dir,
     char line[MAX_LINE_LENGTH];
     int row = 0;
     int n_guides = 0;
-    while (row < matrix->num_rows && cf_gets(&fh, line, sizeof(line))) {
-        cf_gmm_rstrip_line(line);
+    /* assignBarcodes writes names to features.txt. MEX uses IDs in
+     * column one and names in column two. Require one complete axis to
+     * agree before taking the feature type by row position. */
+    int match_ids = 1, match_names = 1;
+    while (gzgets(fh, line, sizeof(line))) {
+        if (row == matrix->num_rows || (strlen(line) == sizeof(line) - 1 &&
+                                         line[sizeof(line) - 2] != '\n')) {
+            match_ids = match_names = 0;
+            break;
+        }
+        cf_rstrip_line(line);
         char *name = NULL;
         char *type = NULL;
         char *tab1 = strchr(line, '\t');
@@ -330,6 +300,8 @@ static cf_sparse_matrix *cf_filter_matrix_to_crispr_guides(const char *mex_dir,
                 type = tab2 + 1;
             }
         }
+        match_ids &= !strcmp(matrix->row_names[row], line);
+        match_names &= name && !strcmp(matrix->row_names[row], name);
         if (type && strcmp(type, "CRISPR Guide Capture") == 0) {
             row_map[row] = n_guides;
             selected_rows[n_guides] = row;
@@ -337,7 +309,12 @@ static cf_sparse_matrix *cf_filter_matrix_to_crispr_guides(const char *mex_dir,
         }
         row++;
     }
-    close_text_file(&fh);
+    if (pf_close_mex_input(fh) || row != matrix->num_rows || (!match_ids && !match_names)) {
+        fprintf(stderr, "Invalid MEX: inconsistent feature rows in %s\n", features_path);
+        free(row_map);
+        free(selected_rows);
+        return NULL;
+    }
 
     if (n_guides == 0 || n_guides == matrix->num_rows) {
         free(row_map);
@@ -365,8 +342,33 @@ static int compare_by_col(const void *a, const void *b) {
     return (int)ea->row - (int)eb->row;
 }
 
+/* The public sparse reader accepts uint32_t. The callers below store
+ * signed cell totals, and the dense callers also store signed row totals.
+ * Validate before narrowing, including callers supplied directly via C. */
+static int cf_counts_fit(const cf_sparse_matrix *matrix, int check_rows) {
+    if (!matrix || matrix->num_rows < 0 || matrix->num_cols < 0) return 0;
+    if (!matrix->num_entries) return 1;
+    uint32_t *cols = calloc(matrix->num_cols, sizeof(*cols));
+    uint32_t *rows = check_rows ? calloc(matrix->num_rows, sizeof(*rows)) : NULL;
+    int ok = cols && (!check_rows || rows);
+    for (int i = 0; ok && i < matrix->num_entries; ++i) {
+        const cf_matrix_entry e = matrix->entries[i];
+        if (e.col >= (uint32_t)matrix->num_cols || e.row >= (uint32_t)matrix->num_rows ||
+            e.value > INT_MAX - cols[e.col] || (rows && e.value > INT_MAX - rows[e.row])) {
+            fprintf(stderr, "Invalid MEX: feature caller coordinate or total out of range at entry %d\n", i+1);
+            ok = 0;
+            break;
+        }
+        cols[e.col] += e.value;
+        if (rows) rows[e.row] += e.value;
+    }
+    free(cols);
+    free(rows);
+    return ok;
+}
+
 cf_call_results* cf_call_features(const cf_sparse_matrix *matrix, const cf_config *config) {
-    if (!matrix) return NULL;
+    if (!cf_counts_fit(matrix, 0)) return NULL;
     
     /* Use default config if none provided */
     cf_config default_config;
@@ -393,7 +395,7 @@ cf_call_results* cf_call_features(const cf_sparse_matrix *matrix, const cf_confi
         free(results);
         return NULL;
     }
-    memcpy(sorted_entries, matrix->entries, matrix->num_entries * sizeof(cf_matrix_entry));
+    if (matrix->num_entries) memcpy(sorted_entries, matrix->entries, matrix->num_entries * sizeof(cf_matrix_entry));
     qsort(sorted_entries, matrix->num_entries, sizeof(cf_matrix_entry), compare_by_col);
     
     /* Allocate per-barcode feature counts */
@@ -585,8 +587,7 @@ int cf_write_calls_csv(const cf_call_results *results, const char *output_path) 
                 call->umi_count);
     }
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
 int cf_write_call_details_csv(const cf_call_results *results, const char *output_path) {
@@ -623,11 +624,7 @@ int cf_write_call_details_csv(const cf_call_results *results, const char *output
                 ratio);
     }
 
-    if (fclose(fp) != 0) {
-        fprintf(stderr, "Failed to write output file: %s\n", output_path);
-        return -1;
-    }
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
 int cf_write_summary(const cf_call_results *results, const char *output_path) {
@@ -677,25 +674,15 @@ int cf_write_summary(const cf_call_results *results, const char *output_path) {
         }
     }
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
 /* ============================================================================
  * Convenience Function
  * ============================================================================ */
 
-int cf_process_mex_dir(const char *mex_dir, const char *output_dir, const cf_config *config) {
+static int cf_stage_mex_dir(const char *mex_dir, const char *output_dir, const cf_config *config) {
     if (!mex_dir || !output_dir) return -1;
-    
-    /* Create output directory if needed */
-    struct stat st = {0};
-    if (stat(output_dir, &st) == -1) {
-        if (mkdir(output_dir, 0755) != 0) {
-            fprintf(stderr, "Failed to create output directory: %s\n", output_dir);
-            return -1;
-        }
-    }
     
     /* Load matrix */
     printf("Loading MEX from: %s\n", mex_dir);
@@ -778,6 +765,7 @@ void cf_gmm_config_destroy(cf_gmm_config *config) {
 
 /* Build per-feature count vectors from sparse matrix */
 static int** build_per_feature_counts(const cf_sparse_matrix *matrix, int *num_features, int *num_cells) {
+    if (!cf_counts_fit(matrix, 1)) return NULL;
     *num_features = matrix->num_rows;
     *num_cells = matrix->num_cols;
     
@@ -814,6 +802,37 @@ static void free_per_feature_counts(int **counts, int num_features) {
         }
         free(counts);
     }
+}
+
+/* Preserve the caller's feature order and empty fields. The in-memory
+ * API permits an absent name table. Every separator still needs space. */
+static char *cf_format_features(char *const *names, const int *features, int count) {
+    if (count == 1) {
+        const char *name = names ? names[features[0]] : NULL;
+        return strdup(name ? name : "Unknown");
+    }
+    size_t bytes = (size_t)count; /* count - 1 separators and the NUL */
+    for (int i = 0; i < count; ++i) {
+        const char *name = names ? names[features[i]] : NULL;
+        if (!name) continue;
+        size_t n = strlen(name);
+        if (n > SIZE_MAX - bytes) return strdup("Multiple");
+        bytes += n;
+    }
+    char *label = malloc(bytes);
+    if (!label) return strdup("Multiple");
+    char *out = label;
+    for (int i = 0; i < count; ++i) {
+        const char *name = names ? names[features[i]] : NULL;
+        if (i) *out++ = '|';
+        if (name) {
+            size_t n = strlen(name);
+            memcpy(out, name, n);
+            out += n;
+        }
+    }
+    *out = '\0';
+    return label;
 }
 
 cf_gmm_results* cf_call_features_gmm(const cf_sparse_matrix *matrix, const cf_gmm_config *config) {
@@ -954,32 +973,10 @@ cf_gmm_results* cf_call_features_gmm(const cf_sparse_matrix *matrix, const cf_gm
             results->feature_calls[c] = strdup("None");
         } else if (n_pos == 1) {
             results->cells_1_feature++;
-            int f = cell_positive_features[c][0];
-            results->feature_calls[c] = strdup(matrix->row_names ? matrix->row_names[f] : "Unknown");
+            results->feature_calls[c] = cf_format_features(matrix->row_names, cell_positive_features[c], 1);
         } else {
             results->cells_multi_feature++;
-            /* Build pipe-joined string of feature names */
-            size_t total_len = 0;
-            for (int i = 0; i < n_pos; i++) {
-                int f = cell_positive_features[c][i];
-                if (matrix->row_names && matrix->row_names[f]) {
-                    total_len += strlen(matrix->row_names[f]) + 1;
-                }
-            }
-            char *call_str = malloc(total_len + 1);
-            if (call_str) {
-                call_str[0] = '\0';
-                for (int i = 0; i < n_pos; i++) {
-                    int f = cell_positive_features[c][i];
-                    if (i > 0) strcat(call_str, "|");
-                    if (matrix->row_names && matrix->row_names[f]) {
-                        strcat(call_str, matrix->row_names[f]);
-                    }
-                }
-                results->feature_calls[c] = call_str;
-            } else {
-                results->feature_calls[c] = strdup("Multiple");
-            }
+            results->feature_calls[c] = cf_format_features(matrix->row_names, cell_positive_features[c], n_pos);
         }
     }
     
@@ -1027,8 +1024,7 @@ int cf_write_protospacer_calls_per_cell(const cf_gmm_results *results, const cha
                 results->num_umis[i]);
     }
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
 int cf_write_protospacer_calls_summary(const cf_gmm_results *results, const char *output_path) {
@@ -1052,8 +1048,7 @@ int cf_write_protospacer_calls_summary(const cf_gmm_results *results, const char
         fprintf(fp, "%s,Cells,%" PRId64 "\n", name, (int64_t)results->feature_results[f].num_positive);
     }
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
 int cf_write_protospacer_umi_thresholds(const cf_gmm_results *results, const char *output_path) {
@@ -1075,8 +1070,7 @@ int cf_write_protospacer_umi_thresholds(const cf_gmm_results *results, const cha
                 results->feature_results[f].umi_threshold);
     }
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
 int cf_write_protospacer_umi_thresholds_json(const cf_gmm_results *results, const char *output_path) {
@@ -1100,21 +1094,11 @@ int cf_write_protospacer_umi_thresholds_json(const cf_gmm_results *results, cons
     if (!first) fprintf(fp, "\n");
     fprintf(fp, "}\n");
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
-int cf_process_mex_dir_gmm(const char *mex_dir, const char *output_dir, const cf_gmm_config *config) {
+static int cf_stage_mex_dir_gmm(const char *mex_dir, const char *output_dir, const cf_gmm_config *config) {
     if (!mex_dir || !output_dir) return -1;
-    
-    /* Create output directory if needed */
-    struct stat st = {0};
-    if (stat(output_dir, &st) == -1) {
-        if (mkdir(output_dir, 0755) != 0) {
-            fprintf(stderr, "Failed to create output directory: %s\n", output_dir);
-            return -1;
-        }
-    }
     
     /* Load matrix */
     printf("Loading MEX from: %s\n", mex_dir);
@@ -1156,19 +1140,19 @@ int cf_process_mex_dir_gmm(const char *mex_dir, const char *output_dir, const cf
     
     snprintf(path, sizeof(path), "%s/protospacer_calls_per_cell.csv", output_dir);
     printf("Writing: %s\n", path);
-    cf_write_protospacer_calls_per_cell(results, path);
+    if (cf_write_protospacer_calls_per_cell(results, path)) goto output_error;
     
     snprintf(path, sizeof(path), "%s/protospacer_calls_summary.csv", output_dir);
     printf("Writing: %s\n", path);
-    cf_write_protospacer_calls_summary(results, path);
+    if (cf_write_protospacer_calls_summary(results, path)) goto output_error;
     
     snprintf(path, sizeof(path), "%s/protospacer_umi_thresholds.csv", output_dir);
     printf("Writing: %s\n", path);
-    cf_write_protospacer_umi_thresholds(results, path);
+    if (cf_write_protospacer_umi_thresholds(results, path)) goto output_error;
     
     snprintf(path, sizeof(path), "%s/protospacer_umi_thresholds.json", output_dir);
     printf("Writing: %s\n", path);
-    cf_write_protospacer_umi_thresholds_json(results, path);
+    if (cf_write_protospacer_umi_thresholds_json(results, path)) goto output_error;
     
     printf("\n=== GMM Calling Summary ===\n");
     printf("Total cells:              %d\n", results->num_cells);
@@ -1180,6 +1164,11 @@ int cf_process_mex_dir_gmm(const char *mex_dir, const char *output_dir, const cf
     cf_free_gmm_results(results);
     cf_free_matrix(matrix);
     return 0;
+output_error:
+    fprintf(stderr, "Failed to write guide output: %s\n", path);
+    cf_free_gmm_results(results);
+    cf_free_matrix(matrix);
+    return -1;
 }
 
 /* ============================================================================
@@ -1239,14 +1228,6 @@ static char *cf_strdup_safe(const char *s) {
     return strdup(s ? s : "");
 }
 
-static void cf_rstrip_line(char *line) {
-    if (!line) return;
-    size_t len = strlen(line);
-    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
-        line[--len] = '\0';
-    }
-}
-
 static void cf_json_write_string(FILE *fp, const char *s) {
     fputc('"', fp);
     if (s) {
@@ -1272,26 +1253,20 @@ static void cf_json_write_string(FILE *fp, const char *s) {
     fputc('"', fp);
 }
 
-static int cf_resolve_features_path(const char *mex_dir, char *path, size_t path_size) {
-    snprintf(path, path_size, "%s/features.txt", mex_dir);
-    if (file_exists_with_gz(path)) return 0;
-    snprintf(path, path_size, "%s/features.tsv", mex_dir);
-    if (file_exists_with_gz(path)) return 0;
-    return -1;
-}
+static void cf_free_feature_table(cf_feature_table *table);
 
 static int cf_load_feature_table(const char *mex_dir, cf_feature_table *table) {
     if (!mex_dir || !table) return -1;
     memset(table, 0, sizeof(*table));
 
     char path[MAX_LINE_LENGTH];
-    if (cf_resolve_features_path(mex_dir, path, sizeof(path)) != 0) {
+    if (cf_axis_path(path, sizeof(path), mex_dir, "features.txt", "features.tsv") != 0) {
         fprintf(stderr, "Failed to find features.tsv/features.txt in %s\n", mex_dir);
         return -1;
     }
 
-    cf_file fh;
-    if (open_text_file(path, &fh) != 0) {
+    gzFile fh = gzopen(path, "rb");
+    if (!fh) {
         fprintf(stderr, "Failed to open features file %s\n", path);
         return -1;
     }
@@ -1299,13 +1274,13 @@ static int cf_load_feature_table(const char *mex_dir, cf_feature_table *table) {
     int capacity = 128;
     cf_feature_meta *features = calloc(capacity, sizeof(cf_feature_meta));
     if (!features) {
-        close_text_file(&fh);
+        gzclose(fh);
         return -1;
     }
 
     char line[MAX_LINE_LENGTH];
     int count = 0;
-    while (cf_gets(&fh, line, sizeof(line))) {
+    while (gzgets(fh, line, sizeof(line))) {
         cf_rstrip_line(line);
         if (line[0] == '\0') continue;
 
@@ -1330,7 +1305,7 @@ static int cf_load_feature_table(const char *mex_dir, cf_feature_table *table) {
             capacity *= 2;
             cf_feature_meta *grown = realloc(features, capacity * sizeof(cf_feature_meta));
             if (!grown) {
-                close_text_file(&fh);
+                gzclose(fh);
                 for (int i = 0; i < count; i++) {
                     free(features[i].id);
                     free(features[i].name);
@@ -1347,7 +1322,7 @@ static int cf_load_feature_table(const char *mex_dir, cf_feature_table *table) {
         features[count].name = cf_strdup_safe(name);
         features[count].type = cf_strdup_safe(type);
         if (!features[count].id || !features[count].name || !features[count].type) {
-            close_text_file(&fh);
+            gzclose(fh);
             for (int i = 0; i <= count; i++) {
                 free(features[i].id);
                 free(features[i].name);
@@ -1359,9 +1334,13 @@ static int cf_load_feature_table(const char *mex_dir, cf_feature_table *table) {
         count++;
     }
 
-    close_text_file(&fh);
     table->features = features;
     table->count = count;
+    if (pf_close_mex_input(fh)) {
+        fprintf(stderr, "Failed to read features file %s\n", path);
+        cf_free_feature_table(table);
+        return -1;
+    }
     return 0;
 }
 
@@ -1715,13 +1694,11 @@ static int cf_write_ambient_threshold_sweep(const char *output_dir,
         }
     }
 
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, path);
 }
 
 static int cf_write_ambient_skip_summary(const char *output_dir, const char *status,
                                          const char *message) {
-    if (cf_mkdir_p(output_dir) != 0) return -1;
 
     char path[MAX_LINE_LENGTH];
     snprintf(path, sizeof(path), "%s/guide_fdr_summary.json", output_dir);
@@ -1734,8 +1711,7 @@ static int cf_write_ambient_skip_summary(const char *output_dir, const char *sta
     fprintf(fp, ",\n  \"message\": ");
     cf_json_write_string(fp, message);
     fprintf(fp, "\n}\n");
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, path);
 }
 
 static int cf_write_ambient_rates(const char *output_dir,
@@ -1757,8 +1733,7 @@ static int cf_write_ambient_rates(const char *output_dir,
                 ambient_counts[g],
                 ambient_rates[g]);
     }
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, path);
 }
 
 static int cf_write_ambient_qvalues(const char *output_dir,
@@ -1782,7 +1757,7 @@ static int cf_write_ambient_qvalues(const char *output_dir,
                 entries[i].guide + 1,
                 entries[i].qvalue);
     }
-    fclose(mtx);
+    if (close_count_file(mtx, path)) return -1;
 
     snprintf(path, sizeof(path), "%s/guide_qvalues_barcodes.tsv", output_dir);
     FILE *bc = fopen(path, "w");
@@ -1790,7 +1765,7 @@ static int cf_write_ambient_qvalues(const char *output_dir,
     for (int c = 0; c < filtered_matrix->num_cols; c++) {
         fprintf(bc, "%s\n", filtered_matrix->col_names[c]);
     }
-    fclose(bc);
+    if (close_count_file(bc, path)) return -1;
 
     snprintf(path, sizeof(path), "%s/guide_qvalues_features.tsv", output_dir);
     FILE *feat = fopen(path, "w");
@@ -1800,7 +1775,7 @@ static int cf_write_ambient_qvalues(const char *output_dir,
                 guide_ids[g] ? guide_ids[g] : "",
                 guide_names[g] ? guide_names[g] : "", feature_type ? feature_type : "CRISPR Guide Capture");
     }
-    fclose(feat);
+    if (close_count_file(feat, path)) return -1;
 
     return 0;
 }
@@ -1839,8 +1814,7 @@ static int cf_write_ambient_calls(const char *output_dir,
                 fdr_threshold);
     }
 
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, path);
 }
 
 static int cf_write_ambient_summary(const char *output_dir,
@@ -1901,11 +1875,12 @@ static int cf_write_ambient_summary(const char *output_dir,
     }
     fprintf(fp, "  ]\n");
     fprintf(fp, "}\n");
-    fclose(fp);
+    if (close_count_file(fp, path)) return -1;
 
     snprintf(path, sizeof(path), "%s/guide_fdr_qc.json", output_dir);
     FILE *qc = fopen(path, "w");
-    if (qc) {
+    if (!qc) return -1;
+    {
         fprintf(qc, "{\n");
         fprintf(qc, "  \"caller\": \"ambient-fdr\",\n");
         fprintf(qc, "  \"status\": \"ok\",\n");
@@ -1918,7 +1893,7 @@ static int cf_write_ambient_summary(const char *output_dir,
         fprintf(qc, "  \"ambient_barcodes\": %d,\n", ambient_barcodes);
         fprintf(qc, "  \"ambient_total_umis\": %" PRIu64 "\n", ambient_total);
         fprintf(qc, "}\n");
-        fclose(qc);
+        if (close_count_file(qc, path)) return -1;
     }
 
     if (cf_write_ambient_threshold_sweep(output_dir, entries, n_entries, n_cells,
@@ -1941,7 +1916,7 @@ void cf_ambient_fdr_config_destroy(cf_ambient_fdr_config *config) {
     if (config) free(config);
 }
 
-int cf_process_mex_dir_ambient_fdr(const char *raw_mex_dir,
+static int cf_stage_mex_dir_ambient_fdr(const char *raw_mex_dir,
                                    const char *filtered_mex_dir,
                                    const char *output_dir,
                                    const cf_ambient_fdr_config *config) {
@@ -1961,11 +1936,6 @@ int cf_process_mex_dir_ambient_fdr(const char *raw_mex_dir,
         return -1;
     }
     int min_umi = config->min_umi > 0 ? config->min_umi : 1;
-
-    if (cf_mkdir_p(output_dir) != 0) {
-        fprintf(stderr, "Failed to create output directory: %s\n", output_dir);
-        return -1;
-    }
 
     printf("Loading raw MEX from: %s\n", raw_mex_dir);
     cf_sparse_matrix *raw_matrix = cf_load_mex(raw_mex_dir);
@@ -2107,7 +2077,7 @@ int cf_process_mex_dir_ambient_fdr(const char *raw_mex_dir,
     }
 
     if (ambient_barcodes == 0 || ambient_total == 0) {
-        cf_write_ambient_skip_summary(output_dir, "skipped_no_ambient",
+        const int status = cf_write_ambient_skip_summary(output_dir, "skipped_no_ambient",
                                       "No non-cell raw guide UMIs were available to estimate ambient rates.");
         free(filtered_barcodes_sorted); free(raw_barcodes_sorted); free(raw_is_filtered_cell);
         free(guide_ids); free(guide_names); free(filtered_row_to_guide); free(raw_row_to_guide);
@@ -2116,7 +2086,7 @@ int cf_process_mex_dir_ambient_fdr(const char *raw_mex_dir,
         cf_free_feature_table(&filtered_features);
         cf_free_matrix(raw_matrix);
         cf_free_matrix(filtered_matrix);
-        return 0;
+        return status;
     }
 
     for (int g = 0; g < n_guides; g++) {
@@ -2621,9 +2591,8 @@ static cf_nbem_results* cf_call_features_nbem_with_output(const cf_sparse_matrix
         }
     }
     
-    if (posteriors_fp) {
-        fclose(posteriors_fp);
-    }
+    const int posterior_error = posteriors_temp_path &&
+        (!posteriors_fp || close_count_file(posteriors_fp, posteriors_temp_path));
     if (debug_fp) {
         fclose(debug_fp);
     }
@@ -2685,36 +2654,14 @@ static cf_nbem_results* cf_call_features_nbem_with_output(const cf_sparse_matrix
             if (best_f < 0) best_f = cell_positive_features[c][0];  /* Safety fallback */
             
             results->cells_1_feature++;
-            results->feature_calls[c] = strdup(matrix->row_names ? matrix->row_names[best_f] : "Unknown");
+            results->feature_calls[c] = cf_format_features(matrix->row_names, &best_f, 1);
             results->num_features[c] = 1;
             results->num_umis[c] = feature_counts[best_f][c];
         } else {
             /* Multiple assignments (HIGH MOI) */
             results->cells_multi_feature++;
             
-            /* Build pipe-joined string */
-            size_t total_len = 0;
-            for (int i = 0; i < n_pos; i++) {
-                int f = cell_positive_features[c][i];
-                if (matrix->row_names && matrix->row_names[f]) {
-                    total_len += strlen(matrix->row_names[f]) + 1;
-                }
-            }
-            
-            char *call_str = malloc(total_len + 1);
-            if (call_str) {
-                call_str[0] = '\0';
-                for (int i = 0; i < n_pos; i++) {
-                    int f = cell_positive_features[c][i];
-                    if (i > 0) strcat(call_str, "|");
-                    if (matrix->row_names && matrix->row_names[f]) {
-                        strcat(call_str, matrix->row_names[f]);
-                    }
-                }
-                results->feature_calls[c] = call_str;
-            } else {
-                results->feature_calls[c] = strdup("Multiple");
-            }
+            results->feature_calls[c] = cf_format_features(matrix->row_names, cell_positive_features[c], n_pos);
             
             results->num_features[c] = n_pos;
             results->num_umis[c] = 0;
@@ -2732,7 +2679,10 @@ static cf_nbem_results* cf_call_features_nbem_with_output(const cf_sparse_matrix
     free(cell_num_positive);
     free(cell_positive_cap);
     free_per_feature_counts(feature_counts, num_features);
-    
+    if (posterior_error) {
+        cf_free_nbem_results(results);
+        return NULL;
+    }
     return results;
 }
 
@@ -2775,8 +2725,7 @@ int cf_write_nbem_calls_per_cell(const cf_nbem_results *results, const char *out
                 results->num_umis[i]);
     }
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
 int cf_write_nbem_calls_summary(const cf_nbem_results *results, const char *output_path) {
@@ -2799,8 +2748,7 @@ int cf_write_nbem_calls_summary(const cf_nbem_results *results, const char *outp
         fprintf(fp, "%s,Cells,%" PRId64 "\n", name, (int64_t)results->feature_results[f].num_positive);
     }
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
 int cf_write_nbem_feature_params(const cf_nbem_results *results, const char *output_path) {
@@ -2828,8 +2776,7 @@ int cf_write_nbem_feature_params(const cf_nbem_results *results, const char *out
                 fr->total_umis);
     }
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
 int cf_finalize_nbem_posteriors_mtx(const char *temp_path, const char *output_path,
@@ -2857,11 +2804,12 @@ int cf_finalize_nbem_posteriors_mtx(const char *temp_path, const char *output_pa
         fputs(line, out_fp);
     }
     
-    fclose(temp_fp);
-    fclose(out_fp);
+    int read_failed = ferror(temp_fp);
+    if (fclose(temp_fp)) read_failed = 1;
+    if (close_count_file(out_fp, output_path) || read_failed) return -1;
     
     /* Remove temp file */
-    remove(temp_path);
+    if (remove(temp_path)) return -1;
     
     return 0;
 }
@@ -2921,21 +2869,11 @@ int cf_write_nbem_summary_json(const cf_nbem_results *results, const cf_nbem_con
     
     fprintf(fp, "}\n");
     
-    fclose(fp);
-    return 0;
+    return close_count_file(fp, output_path);
 }
 
-int cf_process_mex_dir_nbem(const char *mex_dir, const char *output_dir, const cf_nbem_config *config) {
+static int cf_stage_mex_dir_nbem(const char *mex_dir, const char *output_dir, const cf_nbem_config *config) {
     if (!mex_dir || !output_dir) return -1;
-    
-    /* Create output directory if needed */
-    struct stat st = {0};
-    if (stat(output_dir, &st) == -1) {
-        if (mkdir(output_dir, 0755) != 0) {
-            fprintf(stderr, "Failed to create output directory: %s\n", output_dir);
-            return -1;
-        }
-    }
     
     /* Load matrix */
     printf("Loading MEX from: %s\n", mex_dir);
@@ -2957,11 +2895,11 @@ int cf_process_mex_dir_nbem(const char *mex_dir, const char *output_dir, const c
     
     /* Call features with NB-EM (with streaming posteriors) */
     printf("Calling features with NB-EM (SCEPTRE-style)...\n");
+    char debug_path[MAX_LINE_LENGTH];
     cf_nbem_config local_cfg;
     const cf_nbem_config *cfg_ptr = config;
     if (config && config->debug && !config->debug_csv) {
         local_cfg = *config;
-        static char debug_path[MAX_LINE_LENGTH];
         snprintf(debug_path, sizeof(debug_path), "%s/nbem_debug.csv", output_dir);
         local_cfg.debug_csv = debug_path;
         cfg_ptr = &local_cfg;
@@ -2980,32 +2918,31 @@ int cf_process_mex_dir_nbem(const char *mex_dir, const char *output_dir, const c
     /* Standard outputs (same as GMM) */
     snprintf(path, sizeof(path), "%s/protospacer_calls_per_cell.csv", output_dir);
     printf("Writing: %s\n", path);
-    cf_write_nbem_calls_per_cell(results, path);
+    if (cf_write_nbem_calls_per_cell(results, path)) goto output_error;
     
     snprintf(path, sizeof(path), "%s/protospacer_calls_summary.csv", output_dir);
     printf("Writing: %s\n", path);
-    cf_write_nbem_calls_summary(results, path);
+    if (cf_write_nbem_calls_summary(results, path)) goto output_error;
     
     /* NB-EM specific outputs */
     snprintf(path, sizeof(path), "%s/nbem_feature_params.csv", output_dir);
     printf("Writing: %s\n", path);
-    cf_write_nbem_feature_params(results, path);
+    if (cf_write_nbem_feature_params(results, path)) goto output_error;
     
     /* Finalize posteriors MTX (add header to temp file) */
-    if (file_exists(temp_path)) {
-        printf("Writing: %s\n", output_path);
-        if (cf_finalize_nbem_posteriors_mtx(temp_path, output_path,
-                                             results->num_features_total, results->num_cells,
-                                             results->posteriors_nnz) != 0) {
-            fprintf(stderr, "Warning: failed to finalize posteriors MTX: %s\n", output_path);
-        }
-    } else {
-        fprintf(stderr, "Warning: missing posteriors temp file; skipping MTX output\n");
+    printf("Writing: %s\n", output_path);
+    if (cf_finalize_nbem_posteriors_mtx(temp_path, output_path,
+                                         results->num_features_total, results->num_cells,
+                                         results->posteriors_nnz) != 0) {
+        fprintf(stderr, "Failed to write posteriors MTX: %s\n", output_path);
+        cf_free_nbem_results(results);
+        cf_free_matrix(matrix);
+        return -1;
     }
-    
+
     snprintf(path, sizeof(path), "%s/nbem_summary.json", output_dir);
     printf("Writing: %s\n", path);
-    cf_write_nbem_summary_json(results, config, path);
+    if (cf_write_nbem_summary_json(results, cfg_ptr, path)) goto output_error;
     
     printf("\n=== NB-EM Calling Summary ===\n");
     printf("Total cells:              %d\n", results->num_cells);
@@ -3022,4 +2959,66 @@ int cf_process_mex_dir_nbem(const char *mex_dir, const char *output_dir, const c
     cf_free_nbem_results(results);
     cf_free_matrix(matrix);
     return 0;
+output_error:
+    fprintf(stderr, "Failed to write guide output: %s\n", path);
+    cf_free_nbem_results(results);
+    cf_free_matrix(matrix);
+    return -1;
+}
+
+/* Keep the public entry points on the same publication path. In combined
+ * mode the GMM files are still private while the ambient caller runs. */
+static const char *cf_stage_output(star_output_batch *batch, const char *dir, int parents) {
+    /* Reserve room for the staging suffix and the longest output basename. */
+    if (!dir || !*dir || strlen(dir) > MAX_LINE_LENGTH - 80) {
+        fprintf(stderr, "Invalid guide output directory or path too long\n");
+        return NULL;
+    }
+    if (parents ? cf_mkdir_p(dir) != 0 : (mkdir(dir, 0755) && errno != EEXIST)) {
+        fprintf(stderr, "Failed to create output directory: %s\n", dir);
+        return NULL;
+    }
+    return star_output_stage(batch, dir);
+}
+
+static int cf_publish(star_output_batch *batch, int result) {
+    int status = star_output_finish(batch, result);
+    if (!result && status) fprintf(stderr, "Failed to write guide output\n");
+    return status;
+}
+
+int cf_process_mex_dir(const char *mex_dir, const char *dir, const cf_config *config) {
+    star_output_batch batch = {0};
+    const char *stage = cf_stage_output(&batch, dir, 0);
+    return cf_publish(&batch, stage ? cf_stage_mex_dir(mex_dir, stage, config) : -1);
+}
+
+int cf_process_mex_dir_gmm(const char *mex_dir, const char *dir, const cf_gmm_config *config) {
+    star_output_batch batch = {0};
+    const char *stage = cf_stage_output(&batch, dir, 0);
+    return cf_publish(&batch, stage ? cf_stage_mex_dir_gmm(mex_dir, stage, config) : -1);
+}
+
+int cf_process_mex_dir_nbem(const char *mex_dir, const char *dir, const cf_nbem_config *config) {
+    star_output_batch batch = {0};
+    const char *stage = cf_stage_output(&batch, dir, 0);
+    return cf_publish(&batch, stage ? cf_stage_mex_dir_nbem(mex_dir, stage, config) : -1);
+}
+
+int cf_process_mex_dir_ambient_fdr(const char *raw, const char *filtered, const char *dir,
+                                   const cf_ambient_fdr_config *config) {
+    star_output_batch batch = {0};
+    const char *stage = cf_stage_output(&batch, dir, 1);
+    return cf_publish(&batch, stage ? cf_stage_mex_dir_ambient_fdr(raw, filtered, stage, config) : -1);
+}
+
+int cf_process_mex_dir_both(const char *raw, const char *filtered, const char *dir,
+                            const cf_gmm_config *gmm, const cf_ambient_fdr_config *ambient) {
+    star_output_batch batch = {0};
+    const char *stage = cf_stage_output(&batch, dir, 0);
+    if (!stage || cf_stage_mex_dir_gmm(filtered, stage, gmm)) return cf_publish(&batch, -1);
+    char *ambient_dir = star_output_path(dir, "ambient_fdr");
+    stage = cf_stage_output(&batch, ambient_dir, 1);
+    free(ambient_dir);
+    return cf_publish(&batch, stage ? cf_stage_mex_dir_ambient_fdr(raw, filtered, stage, ambient) : -1);
 }

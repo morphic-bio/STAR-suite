@@ -47,6 +47,8 @@ all: $(TARGET)
 $(TARGET): libflex_rebuild libscrna_rebuild $(OBJ) $(HTSLIB)
 	$(CXX) $(CXXFLAGS) -o $(TARGET) $(OBJ) $(LDFLAGS)
 
+$(OBJ): $(LEGACY_SRC_DIR)/OutputBatch.h $(LIBFLEX_DIR)/FlexFilterIO.h
+
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 

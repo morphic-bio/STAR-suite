@@ -1,4 +1,5 @@
 #include "../include/utils.h"
+#include "../include/globals.h"
 
 guint hash_int64(gconstpointer v) {
     guint64 k = *(const guint64*)v;
@@ -16,14 +17,14 @@ gboolean equal_int64(gconstpointer v1, gconstpointer v2) {
 
 // Helper functions for GHashTable, moved from assignBarcodes.c
 guint hash_int32(gconstpointer v) {
-    guint32 k = *(const guint32*) v;
+    guint32 k = feature_barcode_key(v, barcode_code_length);
     k ^= k >> 16;
     k *= 0x85ebca6b;
     k ^= k >> 13;
     return k;
 }
 gboolean equal_int32(gconstpointer v1, gconstpointer v2) {
-     return *((const gint*)v1) == *((const gint*)v2);
+    return feature_barcode_key(v1, barcode_code_length) == feature_barcode_key(v2, barcode_code_length);
 }
 void free_fastq_files_collection(fastq_files_collection *fastq_files){
     //TODO make memory management consistent between organize by directory and type

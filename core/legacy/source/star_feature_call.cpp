@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 #include <sys/stat.h>
@@ -343,17 +344,16 @@ static int run_calling_on_mex(const std::string &mex_dir, const std::string &cal
     mkdir_p(call_output_dir.c_str());
     
     int ret = 0;
+    const bool ambient = guide_runs_ambient_fdr(cfg, !raw_mex_dir.empty());
+    std::unique_ptr<cf_gmm_config, decltype(&cf_gmm_config_destroy)> gmm(
+        guide_runs_gmm(cfg) ? cf_gmm_config_create() : nullptr, cf_gmm_config_destroy);
     if (guide_runs_gmm(cfg)) {
-        cf_gmm_config *gmm_cfg = cf_gmm_config_create();
-        if (!gmm_cfg) {
+        if (!gmm) {
             fprintf(stderr, "Error: Failed to create GMM config\n");
             return -1;
         }
-        gmm_cfg->min_umi_threshold = cfg.min_umi;
-        
-        ret = cf_process_mex_dir_gmm(mex_dir.c_str(), call_output_dir.c_str(), gmm_cfg);
-        cf_gmm_config_destroy(gmm_cfg);
-        if (ret != 0) return ret;
+        gmm->min_umi_threshold = cfg.min_umi;
+        if (!ambient) return cf_process_mex_dir_gmm(mex_dir.c_str(), call_output_dir.c_str(), gmm.get());
     }
 
     if (guide_runs_dominant(cfg)) {
@@ -371,7 +371,7 @@ static int run_calling_on_mex(const std::string &mex_dir, const std::string &cal
         if (ret != 0) return ret;
     }
 
-    if (guide_runs_ambient_fdr(cfg, !raw_mex_dir.empty())) {
+    if (ambient) {
         if (raw_mex_dir.empty()) {
             fprintf(stderr, "Error: raw MEX directory is required for ambient-FDR guide calling\n");
             return -1;
@@ -391,8 +391,13 @@ static int run_calling_on_mex(const std::string &mex_dir, const std::string &cal
         }
         fprintf(stderr, "  Raw MEX directory: %s\n", raw_mex_dir.c_str());
         fprintf(stderr, "  Ambient-FDR output: %s\n", ambient_output_dir.c_str());
-        ret = cf_process_mex_dir_ambient_fdr(raw_mex_dir.c_str(), mex_dir.c_str(),
-                                             ambient_output_dir.c_str(), ambient_cfg);
+        if (gmm) {
+            ret = cf_process_mex_dir_both(raw_mex_dir.c_str(), mex_dir.c_str(), call_output_dir.c_str(),
+                                          gmm.get(), ambient_cfg);
+        } else {
+            ret = cf_process_mex_dir_ambient_fdr(raw_mex_dir.c_str(), mex_dir.c_str(),
+                                                 ambient_output_dir.c_str(), ambient_cfg);
+        }
         cf_ambient_fdr_config_destroy(ambient_cfg);
     }
     

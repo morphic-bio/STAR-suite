@@ -691,15 +691,15 @@ int FlexFilter::runInternal(
         debugOut("  After tag filtering: " + to_string(rawTagMatrix.nCells) + " cells\n");
         logTiming("filterMatrixToTag");
         
-        if (rawTagMatrix.nCells == 0) {
-            debugOut("  SKIP: No cells for this tag\n");
-            return;  // Exit processTag lambda (was continue in original loop)
-        }
-        
-        Outputs::TagResults tagResult;
+        Outputs::TagResults tagResult{};
         tagResult.tag = tag;
         tagResult.sampleLabel = sampleLabel;
-        tagResult.expectedCells = (allocations.find(tag) != allocations.end()) ? allocations[tag] : 0;
+        tagResult.expectedCells = (allocations.find(tag) != allocations.end()) ? allocations.at(tag) : 0;
+        if (rawTagMatrix.nCells == 0) {
+            debugOut("  SKIP: No cells for this tag\n");
+            outputs->tagResults[i] = std::move(tagResult);
+            return;
+        }
         tagResult.tagBarcodes = rawTagMatrix.barcodes;  // Store full barcode list for index mapping
         
         // EmptyDrops pipeline: retain window -> ED -> occupancy post-filter

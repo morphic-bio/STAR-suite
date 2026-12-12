@@ -166,6 +166,29 @@ int main() {
     std::vector<SlamDumpPartInfo> parts{{part.path(), part.written()}};
     assert(mergeSlamDumpParts("merged", meta, parts, &error));
     assert(readSlamDump("merged", &output, &reads, &error) && reads.size() == 1);
+    const auto good = bytes("merged");
+    const auto record = bytes("part");
+    auto rejectPart = [&](const std::string& data, uint64_t claimed) {
+        std::ofstream("fault", std::ios::binary) << data;
+        assert(!mergeSlamDumpParts("merged", meta, {{"fault", claimed}}, &error));
+        assert(bytes("merged") == good && bytes("fault") == data);
+    };
+    rejectPart(record.substr(0, record.size() - 1), 1);
+    rejectPart(record, 2);
+    rejectPart(record + record, 1);
+    rejectPart(record, 0);
+    assert(!mergeSlamDumpParts("merged", meta, {{"missing", 1}}, &error));
+    assert(bytes("merged") == good);
+    std::ofstream("unused-worker", std::ios::binary).close();
+    assert(mergeSlamDumpParts("merged", meta, {{"unused-worker", 0}, parts.front()}, &error));
+    assert(bytes("merged") == good);
+    assert(!mergeSlamDumpParts("part", meta, parts, &error) && bytes("part") == record);
+    assert(!writeSlamWeightsFromDump("merged", "merged", nullptr, &error));
+    assert(bytes("merged") == good);
+    std::ofstream("extra", std::ios::binary) << good << record;
+    assert(!readSlamDump("extra", &output, &reads, &error));
+    assert(!writeSlamWeightsFromDump("extra", "merged", nullptr, &error));
+    assert(bytes("merged") == good);
     assert(writeSlamWeights("weights", meta, source, 0, nullptr, &error));
     assert(writeSlamWeightsFromDump("dump", "replayed", nullptr, &error));
     SlamWeightMetadata weights;
@@ -174,6 +197,8 @@ int main() {
         assert(readSlamWeights(path, &weights, &records, &error));
         assert(records.size() == 1 && records.front().weight == 1.0);
     }
+    std::ofstream("extra-weight", std::ios::binary) << bytes("weights") << "x";
+    assert(!readSlamWeights("extra-weight", &weights, &records, &error));
     assert(!writeSlamDump("/dev/full", meta, source, 0, &error));
     assert(!writeSlamWeights("/dev/full", meta, source, 0, nullptr, &error));
     assert(!writeSlamWeightsFromDump("dump", "/dev/full", nullptr, &error));

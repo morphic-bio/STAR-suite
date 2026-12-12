@@ -42,7 +42,7 @@ def cases(length):
     yield "wide component", cube, {"guideA": 1}
 
 
-def run(binary, root, length):
+def run(binary, root, length, cb_length=16):
     inputs = root / "reads"
     inputs.mkdir(parents=True)
     output = root / "output"
@@ -57,7 +57,7 @@ def run(binary, root, length):
         inputs / "test_R2_001.fastq.gz", "wt"
     ) as r2:
         for name, reads, counts in cases(length):
-            barcode = "".join(rng.choices("ACGT", k=16))
+            barcode = "".join(rng.choices("ACGT", k=cb_length))
             assert barcode not in expected
             expected[barcode] = (name, counts)
             for guide, umi in reads:
@@ -67,7 +67,7 @@ def run(binary, root, length):
     whitelist = root / "whitelist.txt"
     whitelist.write_text("\n".join(expected) + "\n")
     command = [binary, "-w", whitelist, "-f", panel, "-d", output, "-u", str(length),
-               "-m", "0", "-o", "0", inputs]
+               "-b", str(cb_length), "-m", "0", "-o", "0", inputs]
     proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     mex = output / "reads"
     if proc.returncode or not (mex / "matrix.mtx").exists():
@@ -84,7 +84,7 @@ def run(binary, root, length):
     observed = {cell: {} for cell in expected}
     for row, col, count in rows[1:]:
         observed[barcodes[int(col) - 1]][guides[int(row) - 1]] = float(count)
-    return [f"{length} bp, {name}: expected {counts}, got {observed[cell]}"
+    return [f"{cb_length} bp cell barcode, {length} bp UMI, {name}: expected {counts}, got {observed[cell]}"
             for cell, (name, counts) in expected.items() if observed[cell] != counts]
 
 
@@ -94,6 +94,8 @@ if __name__ == "__main__":
         errors = []
         for length in range(9, 17):
             errors.extend(run(binary, Path(tmp) / str(length), length))
+        # The first UMI byte follows three barcode bytes in the combined key.
+        errors.extend(run(binary, Path(tmp) / "short-barcode", 10, 12))
     if errors:
         sys.exit("\n".join(errors))
     print("PASS: all single substitutions and component controls at 9 through 16 bases")

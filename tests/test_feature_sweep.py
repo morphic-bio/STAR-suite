@@ -67,6 +67,29 @@ def check(tmp):
             assert args[0] == str(binary) and args[-1] == str(reads), args
             assert args[args.index("--min_posterior") + 1] == "0.95"
             assert ("--filtered_barcodes" in args) == subset
+    # Conflicting representations, incomplete axes and invalid reference
+    # counts must stop the comparison without publishing a data row.
+    matrix = gzip.decompress((supplied / "matrix.mtx.gz").read_bytes())
+    for case, name, data in (
+        ("extra", "barcodes.tsv", b"one\ntwo\n"),
+        ("short", "features.tsv", b"gex\tgene\tGene Expression\n"),
+        ("mixed", "matrix.mtx", matrix.replace(b"2 1 7", b"2 1 99")),
+        ("negative", "matrix.mtx.gz", gzip.compress(matrix.replace(b"1 1 10", b"1 1 -10"))),
+        ("banner", "matrix.mtx.gz", gzip.compress(matrix.replace(b"general", b"symmetric"))),
+    ):
+        path = supplied / name
+        old = path.read_bytes() if path.exists() else None
+        path.write_bytes(data)
+        out = tmp / ("invalid-" + case)
+        result = subprocess.run(["bash", SCRIPT], env=dict(common, OUT_ROOT=str(out)),
+                                cwd=tmp, capture_output=True, text=True)
+        assert result.returncode and "Invalid MEX" in result.stderr, result
+        assert len((out / "summary.tsv").read_text().splitlines()) == 1
+        if old is None:
+            path.unlink()
+        else:
+            path.write_bytes(old)
+
     # A missing requested matrix must never cause a fallback to its sibling.
     fake = tmp / "one-matrix"
     fake.write_text("""#!/usr/bin/env bash

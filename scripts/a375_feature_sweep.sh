@@ -125,48 +125,89 @@ tagify_limit_search() {
 matrix_stats() {
     python3 - "$@" <<'PY'
 import gzip
+import math
+from pathlib import Path
 import sys
 
 
 def open_text(path):
-    return gzip.open(path, "rt") if path.endswith(".gz") else open(path)
+    return gzip.open(path, "rt") if path.suffix == ".gz" else path.open()
 
 
-matrix_path = sys.argv[1]
-selected = None
-if len(sys.argv) > 2:
-    features_path, barcodes_path, feature_type = sys.argv[2:]
-    with open_text(barcodes_path) as stream:
-        n_barcodes = sum(1 for line in stream if line.strip())
+def reference_file(directory, name):
+    plain = directory / name
+    compressed = directory / (name + ".gz")
+    if not plain.is_file():
+        if not compressed.is_file():
+            raise ValueError(f"missing reference file {plain} or {compressed}")
+        return compressed
+    if compressed.is_file():
+        with plain.open("rb") as a, gzip.open(compressed, "rb") as b:
+            while True:
+                block = a.read(1 << 20)
+                if block != b.read(1 << 20):
+                    raise ValueError(f"conflicting reference files {plain} and {compressed}")
+                if not block:
+                    break
+    return plain
+
+
+def axis(path):
+    with open_text(path) as stream:
+        for index, line in enumerate(stream, 1):
+            if not line.strip() or line.startswith("\t"):
+                raise ValueError(f"{path}: empty entry at row {index}")
+            yield line.rstrip("\r\n")
+
+
+def matrix_stats():
+    supplied = len(sys.argv) == 3
+    if supplied:
+        directory = Path(sys.argv[1])
+        matrix, features, barcodes = (reference_file(directory, name) for name in
+                                      ("matrix.mtx", "features.tsv", "barcodes.tsv"))
+    else:
+        matrix, features, barcodes = map(Path, sys.argv[1:])
+    n_barcodes = sum(1 for _ in axis(barcodes))
     selected = set()
-    with open_text(features_path) as stream:
-        for idx, line in enumerate(stream, 1):
-            fields = line.strip().split("\t")
-            if len(fields) < 3:
-                fields = line.strip().split(",")
-            if len(fields) >= 3 and fields[2] == feature_type:
-                selected.add(idx)
+    n_features = 0
+    for n_features, line in enumerate(axis(features), 1):
+        if supplied:
+            fields = line.split("\t") if "\t" in line else line.split(",")
+            if len(fields) < 3 or not fields[2].strip():
+                raise ValueError(f"{features}: missing feature type at row {n_features}")
+            if fields[2].strip() == sys.argv[2]:
+                selected.add(n_features)
 
-with open_text(matrix_path) as stream:
-    lines = (line.split() for line in stream if line.strip() and not line.lstrip().startswith("%"))
-    n_rows, n_cols, nnz = map(int, next(lines))
-    count = total = 0
-    for row, col, value in lines:
-        row, col = int(row), int(col)
-        if not (1 <= row <= n_rows and 1 <= col <= n_cols):
-            raise ValueError(f"{matrix_path}: coordinate outside matrix")
-        count += 1
-        if selected is None:
-            total += float(value)
-        elif row in selected:
-            total += int(value)
-    if count != nnz:
-        raise ValueError(f"{matrix_path}: expected {nnz} entries, read {count}")
+    with open_text(matrix) as stream:
+        header = stream.readline().lower().split()
+        if header not in (["%%matrixmarket", "matrix", "coordinate", kind, "general"]
+                          for kind in ("integer", "real")):
+            raise ValueError(f"{matrix}: invalid Matrix Market banner")
+        lines = (line.split() for line in stream if line.strip() and not line.lstrip().startswith("%"))
+        n_rows, n_cols, nnz = map(int, next(lines, []))
+        if (n_rows, n_cols) != (n_features, n_barcodes) or nnz < 0:
+            raise ValueError(f"{matrix}: dimensions disagree with feature or barcode count")
+        count = total = 0
+        for row, col, value in lines:
+            row, col = int(row), int(col)
+            if not (1 <= row <= n_rows and 1 <= col <= n_cols):
+                raise ValueError(f"{matrix}: coordinate outside matrix")
+            number = int(value) if supplied else float(value)
+            if number < 0 or not math.isfinite(number):
+                raise ValueError(f"{matrix}: invalid count {value}")
+            count += 1
+            if not supplied or row in selected:
+                total += number
+        if count != nnz:
+            raise ValueError(f"{matrix}: expected {nnz} entries, read {count}")
+    return n_barcodes, len(selected) if supplied else n_features, total if supplied else f"{total:.0f}"
 
-if selected is None:
-    print(f"{total:.0f}")
-else:
-    print(f"{n_barcodes}\t{len(selected)}\t{total}")
+
+try:
+    print(*matrix_stats(), sep="\t")
+except (ValueError, EOFError, OSError, OverflowError) as exc:
+    sys.exit(f"Invalid MEX: {exc}")
 PY
 }
 
@@ -174,29 +215,8 @@ CR_BARCODES="NA"
 CR_FEATURES="NA"
 CR_TOTAL_COUNTS="NA"
 if [[ -n "${CR_MATRIX_DIR}" ]]; then
-    cr_matrix=""
-    cr_features=""
-    cr_barcodes=""
-    if [[ -f "${CR_MATRIX_DIR}/matrix.mtx.gz" ]]; then
-        cr_matrix="${CR_MATRIX_DIR}/matrix.mtx.gz"
-    elif [[ -f "${CR_MATRIX_DIR}/matrix.mtx" ]]; then
-        cr_matrix="${CR_MATRIX_DIR}/matrix.mtx"
-    fi
-    if [[ -f "${CR_MATRIX_DIR}/features.tsv.gz" ]]; then
-        cr_features="${CR_MATRIX_DIR}/features.tsv.gz"
-    elif [[ -f "${CR_MATRIX_DIR}/features.tsv" ]]; then
-        cr_features="${CR_MATRIX_DIR}/features.tsv"
-    fi
-    if [[ -f "${CR_MATRIX_DIR}/barcodes.tsv.gz" ]]; then
-        cr_barcodes="${CR_MATRIX_DIR}/barcodes.tsv.gz"
-    elif [[ -f "${CR_MATRIX_DIR}/barcodes.tsv" ]]; then
-        cr_barcodes="${CR_MATRIX_DIR}/barcodes.tsv"
-    fi
-    if [[ -n "${cr_matrix}" && -n "${cr_features}" && -n "${cr_barcodes}" ]]; then
-        read -r CR_BARCODES CR_FEATURES CR_TOTAL_COUNTS < <(matrix_stats "${cr_matrix}" "${cr_features}" "${cr_barcodes}" "${CR_FEATURE_TYPE}")
-    else
-        echo "WARNING: CR matrix files not found under ${CR_MATRIX_DIR}; skipping CR comparison." >&2
-    fi
+    reference_stats="$(matrix_stats "$CR_MATRIX_DIR" "$CR_FEATURE_TYPE")"
+    read -r CR_BARCODES CR_FEATURES CR_TOTAL_COUNTS <<< "$reference_stats"
 fi
 
 for max_hamming in ${MAX_HAMMING_LIST}; do
@@ -279,14 +299,8 @@ for max_hamming in ${MAX_HAMMING_LIST}; do
                             features_path="${matrix_dir}/features.txt"
                         fi
 
-                        barcodes_count="NA"
-                        features_count="NA"
-                        if [[ -f "${barcodes_path}" ]]; then
-                            barcodes_count="$(wc -l < "${barcodes_path}" | tr -d ' ')"
-                        fi
-                        if [[ -f "${features_path}" ]]; then
-                            features_count="$(wc -l < "${features_path}" | tr -d ' ')"
-                        fi
+                        counts="$(matrix_stats "$matrix_path" "$features_path" "$barcodes_path")"
+                        read -r barcodes_count features_count total_counts <<< "$counts"
 
                         stats_path="$assign_out/stats.txt"
                         whitelisted_barcodes="NA"
@@ -298,7 +312,6 @@ for max_hamming in ${MAX_HAMMING_LIST}; do
                             percent_assigned="$(awk '/^Percentage reads assigned to barcode/ {print $6}' "${stats_path}")"
                         fi
 
-                        total_counts="$(matrix_stats "${matrix_path}")"
                         counts_delta="NA"
                         counts_ratio="NA"
                         if [[ "${CR_TOTAL_COUNTS}" != "NA" ]]; then
