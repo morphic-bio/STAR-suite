@@ -820,7 +820,14 @@ public:
         if (!flush(error)) {
             return false;
         }
-        return write_index(error);
+        if (!write_index(error)) return false;
+        out_.flush();
+        out_.close();
+        if (!out_) {
+            if (error) *error = "failed to finalize CBQ output: " + path_;
+            return false;
+        }
+        return true;
     }
 
 private:

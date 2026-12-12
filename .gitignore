@@ -55,6 +55,7 @@ Depend.list
 /core/legacy/source/compat_unit_tests
 /core/legacy/source/trim_qc_fastq
 /core/legacy/source/fastx_input_harness
+/core/legacy/source/mex_integrity_harness
 /core/legacy/source/fastx_mate_reader_harness
 /core/legacy/source/binseq_probe_harness
 /core/legacy/source/cbq_reader_harness
@@ -205,3 +206,7 @@ AGENTS_local.md
 
 # Feature FASTQ discovery test executable
 /core/features/process_features/tests/test_fastq_discovery
+
+# Native feature tool compiler dependency files
+/core/features/feature_barcodes/*.d
+/core/features/process_features/*.d

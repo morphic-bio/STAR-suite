@@ -3504,8 +3504,9 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
             if (retcode != 0) {
                 unmatched_barcodes_features current_entry;
                 read_unmatched_barcodes_features_block(current_entry_block, &current_entry);
-                char umi[umi_length + 1];
+                char umi[4 * umi_code_length + 1];
                 code2string(current_entry.umi, umi, umi_code_length);
+                umi[umi_length] = '\0';
                 update_feature_counts_from_code(retcode, umi, current_entry.feature_index, hashes, pools);
             }
             current_entry_block = current_entry_block->next;
@@ -3536,16 +3537,18 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
                     for (size_t i = 0; i < selections_n; i++) {
                         unmatched_barcodes_features selected_entry;
                         read_unmatched_barcodes_features_block(selections[i].entry_block, &selected_entry);
-                        char selected_umi[umi_length + 1];
+                        char selected_umi[4 * umi_code_length + 1];
                         code2string(selected_entry.umi, selected_umi, umi_code_length);
+                        selected_umi[umi_length] = '\0';
                         update_feature_counts_from_code(selections[i].barcode_code, selected_umi, selected_entry.feature_index, hashes, pools);
                     }
                     free(selections);
 
                     unmatched_barcodes_features current_entry;
                     read_unmatched_barcodes_features_block(current_entry_block, &current_entry);
-                    char umi[umi_length + 1];
+                    char umi[4 * umi_code_length + 1];
                     code2string(current_entry.umi, umi, umi_code_length);
+                    umi[umi_length] = '\0';
                     update_feature_counts_from_code(retcode, umi, current_entry.feature_index, hashes, pools);
 
                     current_entry_block = current_entry_block->next;
@@ -3555,8 +3558,9 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
                         if (legacy_retcode != 0) {
                             unmatched_barcodes_features legacy_entry;
                             read_unmatched_barcodes_features_block(current_entry_block, &legacy_entry);
-                            char legacy_umi[umi_length + 1];
+                            char legacy_umi[4 * umi_code_length + 1];
                             code2string(legacy_entry.umi, legacy_umi, umi_code_length);
+                            legacy_umi[umi_length] = '\0';
                             update_feature_counts_from_code(legacy_retcode, legacy_umi, legacy_entry.feature_index, hashes, pools);
                         }
                         current_entry_block = current_entry_block->next;
@@ -3576,8 +3580,9 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
     for (size_t i = 0; i < selections_n; i++) {
         unmatched_barcodes_features current_entry;
         read_unmatched_barcodes_features_block(selections[i].entry_block, &current_entry);
-        char umi[umi_length + 1];
+        char umi[4 * umi_code_length + 1];
         code2string(current_entry.umi, umi, umi_code_length);
+        umi[umi_length] = '\0';
         update_feature_counts_from_code(selections[i].barcode_code, umi, current_entry.feature_index, hashes, pools);
     }
     free(selections);
@@ -4167,12 +4172,12 @@ size_t barcode_code2number(unsigned char *code){
     return (key-whitelist)/barcode_code_length+1;
 }
 int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint16_t match_position, data_structures *hashes, memory_pool_collection *pools, statistics *stats, int barcode_constant_offset){
-    char *sequence=lines[0]+barcode_constant_offset;
-    //DEBUG_PRINT( "Checking barcode %s\n", lines[1]);
-    if (strlen(sequence) < barcode_length + umi_length){
+    if (barcode_constant_offset < 0 ||
+        strlen(lines[0]) < (size_t)barcode_constant_offset + barcode_length + umi_length) {
         fprintf(stderr, "Error: Incomplete barcode %s\n", lines[0]);
         return 0;
     }
+    char *sequence = lines[0] + barcode_constant_offset;
     if (!check_sequence(sequence + barcode_length, umi_length)){
         stats->nMismatches++;
         return 0;
@@ -4284,7 +4289,7 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
             if (nMatches > 1){
                 unsigned char qscores[max_barcode_mismatches+1];
                 for (int i=0; i<nMatches; i++){
-                    qscores[i]=lines[1][indices[i]];
+                    qscores[i] = lines[1][barcode_constant_offset + indices[i]];
                 }
                 if (trace_namespace) {
                     fprintf(pf_trace_namespace_fp,
@@ -4365,6 +4370,7 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
     phase_clock = pf_phase_report("umi_dedup", directory, phase_clock);
     if (!counts_result) {
         fprintf(stderr, "Error: failed to build deduped counts\n");
+        if (error_out) *error_out = 1;
         return;
     }
     
@@ -4429,6 +4435,7 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
     // Write unfiltered results
     if (mex_write_all(&config, counts_result) != 0) {
         fprintf(stderr, "Error: mex_write_all failed for unfiltered output\n");
+        if (error_out) *error_out = 1;
         if (filter_is_owned) pf_filter_free(active_filter);
         pf_counts_result_free(counts_result);
         return;
@@ -4493,6 +4500,7 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
         config.filtered_barcodes_hash = active_filter;
         if (mex_write_all(&config, counts_result) != 0) {
             fprintf(stderr, "Error: mex_write_all failed for filtered output\n");
+            if (error_out) *error_out = 1;
             if (filter_is_owned) pf_filter_free(active_filter);
             pf_counts_result_free(counts_result);
             return;

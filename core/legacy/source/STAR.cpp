@@ -2550,30 +2550,13 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
 
     finalizeSpatialPipeline();
 
-    // close some BAM files
-    if (P.inOut->outBAMfileUnsorted != NULL)
-    {
-        bgzf_flush(P.inOut->outBAMfileUnsorted);
-        bgzf_close(P.inOut->outBAMfileUnsorted);
-        P.inOut->outBAMfileUnsorted = nullptr;
-        if (P.emitNoYBAMyes) {
-            if (P.inOut->outBAMfileY != NULL) {
-                bgzf_close(P.inOut->outBAMfileY);
-                P.inOut->outBAMfileY = nullptr;
-            }
-            if (P.inOut->outBAMfileNoY != NULL) {
-                bgzf_close(P.inOut->outBAMfileNoY);
-                P.inOut->outBAMfileNoY = nullptr;
-            }
-        }
-    };
-    if (P.inOut->outQuantBAMfile != NULL)
-    {
-        bgzf_flush(P.inOut->outQuantBAMfile);
-        bgzf_close(P.inOut->outQuantBAMfile);
-        P.inOut->outQuantBAMfile = nullptr;
-    };
-
+    // Direct writers are finished. Close all of them before testing the status.
+    P.inOut->bamStatus.close(P.inOut->outBAMfileUnsorted, P.outBAMfileUnsortedName);
+    P.inOut->bamStatus.close(P.inOut->outBAMfileY, P.outBAMfileYName);
+    P.inOut->bamStatus.close(P.inOut->outBAMfileNoY, P.outBAMfileNoYName);
+    P.inOut->bamStatus.close(P.inOut->outQuantBAMfile, P.outQuantBAMfileName);
+    closeDirectOcmBamRouter(P);
+    P.inOut->bamStatus.check(P);
 
     time(&g_statsAll.timeFinishMap);
     *P.inOut->logStdOut << timeMonthDayTime(g_statsAll.timeFinishMap) << " ..... finished mapping\n"
@@ -2723,7 +2706,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
     
     // Finalize unsorted BAM with CB/UB tag injection (if buffered mode was used)
     bamUnsortedWithTags(P, *genomeMain.genomeOut.g, soloMain);
-    closeDirectOcmBamRouter(P);
+    P.inOut->bamStatus.check(P);
     
     // Transcript quantification (TranscriptVB mode)
     // TODO: Debug - check if transcriptomeMain is valid
@@ -3266,6 +3249,10 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                         RAchunk[ichunk]->slamQuant->closeDumpWriter();
                         const SlamDumpPartWriter* writer = RAchunk[ichunk]->slamQuant->dumpWriter();
                         if (writer != nullptr) {
+                            if (!writer->ok()) {
+                                exitWithError("Failed to write SLAM dump part: " + writer->path(),
+                                              cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
+                            }
                             if (!writer->path().empty()) {
                                 partPaths.push_back(writer->path());
                             }
@@ -3287,7 +3274,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                             P.inOut->logMain << "SLAM dump written to: " << dumpPath << "\n";
                         }
                     } else {
-                        P.inOut->logMain << "WARNING: failed to write SLAM dump: " << dumpErr << "\n";
+                        exitWithError("Failed to write SLAM dump: " + dumpErr, cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     }
                 }
 
@@ -3305,7 +3292,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                     if (writeSlamWeightsFromDump(dumpPath, P.quant.slam.dumpWeights, vbPtr, &wErr)) {
                         P.inOut->logMain << "SLAM weights written to: " << P.quant.slam.dumpWeights << "\n";
                     } else {
-                        P.inOut->logMain << "WARNING: failed to write SLAM weights: " << wErr << "\n";
+                        exitWithError("Failed to write SLAM weights: " + wErr, cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     }
                 }
 
@@ -3333,7 +3320,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                     if (writeSlamDump(P.quant.slam.dumpBinary, meta, buffers, P.quant.slam.dumpMaxReads, &dumpErr)) {
                         P.inOut->logMain << "SLAM dump written to: " << P.quant.slam.dumpBinary << "\n";
                     } else {
-                        P.inOut->logMain << "WARNING: failed to write SLAM dump: " << dumpErr << "\n";
+                        exitWithError("Failed to write SLAM dump: " + dumpErr, cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     }
                 }
                 if (wantWeights) {
@@ -3365,7 +3352,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                                          overridePtr, &wErr)) {
                         P.inOut->logMain << "SLAM weights written to: " << P.quant.slam.dumpWeights << "\n";
                     } else {
-                        P.inOut->logMain << "WARNING: failed to write SLAM weights: " << wErr << "\n";
+                        exitWithError("Failed to write SLAM weights: " + wErr, cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     }
                 }
             }

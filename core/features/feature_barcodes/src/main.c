@@ -1,9 +1,11 @@
+#include "../../feature_io.h"
 #include "../include/common.h"
 #include "../include/globals.h"
 #include "../include/prototypes.h"
 #include "../include/utils.h"
 #include "../include/io.h"
 #include <stdio.h>
+#include <errno.h>
 
 static void print_usage(const char *prog){
     fprintf(stderr, "\nUsage: %s [options] <FASTQ directories or files>\n\n", prog);
@@ -436,6 +438,7 @@ int main(int argc, char *argv[])
     } 
     fprintf(stderr, "Using %d consumer threads and %d search threads per consumer. Max concurrent processes %d\n", consumer_threads_per_set, search_threads_per_consumer, max_concurrent_processes);
     int concurrent_processes=0;
+    int failed = 0;
     atomic_int *thread_counter=mmap(NULL, sizeof(atomic_int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (thread_counter == MAP_FAILED){
         perror("Failed to allocate memory for thread counter");
@@ -448,7 +451,7 @@ int main(int argc, char *argv[])
         const int i=fastq_files.sorted_index[index];
     
         if (concurrent_processes >= max_concurrent_processes){
-            wait(NULL);
+            failed |= wait_for_sample();
             concurrent_processes--;
         }
         pid_t pid=fork();
@@ -522,7 +525,7 @@ int main(int argc, char *argv[])
 
     }
     while (concurrent_processes > 0) {
-        wait(NULL);
+        failed |= wait_for_sample();
         concurrent_processes--;
     }
     g_hash_table_destroy(whitelist_hash);
@@ -534,5 +537,5 @@ int main(int argc, char *argv[])
     if (filtered_barcodes_hash) g_hash_table_destroy(filtered_barcodes_hash);
     free_feature_arrays(features);
     free_fastq_files_collection(&fastq_files);
-    return 0;
+    return failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }

@@ -78,9 +78,9 @@ unsigned mismatches(const string& read, size_t pos, const string& motif, unsigne
 
 enum Outcome { NoTarget, NoGuide, Ambiguous, Assigned };
 
-// Guides that share a target and a displacement. A spacer matches a guide
-// exactly or, failing that, the one guide one substitution away (N counts as
-// a substitution); a sequence one substitution from two guides matches none.
+// Guides sharing a target and displacement. A -1 neighbor represents at
+// least two distinct guides one substitution away. Retain its score when
+// comparing placements so a tied group cannot leave a spurious winner.
 struct Group {
     string target; // empty: the read start ("5p")
     long position = 0;
@@ -142,7 +142,7 @@ public:
     std::pair<Outcome, int> assign(const string& read) const {
         unsigned best = UINT_MAX;
         int guide = -1;
-        bool tie = false, targetFound = false, ambiguousSpacer = false;
+        bool tie = false, targetFound = false;
         for (const Group& g : groups) {
             auto consider = [&](long start, unsigned targetMismatches) {
                 targetFound = true;
@@ -156,13 +156,17 @@ public:
                 else {
                     auto n = g.neighbors.find(spacer);
                     if (n == g.neighbors.end()) return;
-                    if (n->second < 0) { ambiguousSpacer = true; return; }
                     found = n->second;
                     d = 1;
                 }
                 const unsigned score = targetMismatches + d;
-                if (score < best) { best = score; guide = found; tie = false; }
-                else if (score == best && found != guide) tie = true;
+                if (score < best) {
+                    best = score;
+                    guide = found;
+                    tie = found < 0;
+                } else if (score == best && found != guide) {
+                    tie = true;
+                }
             };
             if (g.target.empty()) consider(0, 0);
             else for (size_t p = 0; p + g.target.size() <= read.size(); ++p) {
@@ -171,7 +175,7 @@ public:
             }
         }
         if (guide >= 0 && !tie) return {Assigned, guide};
-        if (guide >= 0 || ambiguousSpacer) return {Ambiguous, -1};
+        if (tie) return {Ambiguous, -1};
         return {targetFound ? NoGuide : NoTarget, -1};
     }
 };

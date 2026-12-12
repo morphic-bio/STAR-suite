@@ -4,6 +4,17 @@ This file tracks where **test outputs and artifacts** should live and what is
 expected to be **untracked** in git. If you add a new smoke/regression test,
 update this file with its output location.
 
+## v1.13.4 reliability checks
+
+The feature rescue, guide publication, FASTQ split and SLAM/CBQ checks
+use temporary directories under `$TMPDIR` or `/tmp`. The feature build
+contract creates a temporary failing executable under the exported
+`core/features/process_features/tests/` and removes it. Executor tests use
+the pytest temporary root. The saved feature regression writes to
+`core/features/process_features/tests/fixtures/assignbarcodes_baseline/actual/`.
+Local build exports, sanitizer results and test logs are under
+`/tmp/star-consistency.*/`. Keep all of these outputs untracked.
+
 ## BAM sorter integrity checks
 
 `make -C core/legacy/source test_SamtoolsSorter` builds the ignored
@@ -15,6 +26,22 @@ and logs under `host-api/bam-parity/` in the `partial-build-host-api` artifact.
 
 Local review fixtures and validation receipts for the BAM and TranscriptVB
 repairs live in the ignored `tests/module_review_output_20261211/` directory.
+
+## Module consistency review (2026-12-11)
+
+The [review and refactor plan](../docs/REVIEW_MODULE_CONSISTENCY_20261211.md)
+uses synthetic fixtures. Probe sources, build observations, logs and checksums
+are in the ignored `tests/consistency_review_output_20261211/` directory on
+Pikachu. The `repairs/` subdirectory holds the local CI summaries and the
+supplemental Y/noY routing diagnostics. The isolated build and disposable inputs used `/tmp/star-consistency.*/`.
+
+## Output integrity regressions
+
+`tests/test_bam_finalization.py` and `tests/test_output_integrity.py` use
+`$TMPDIR/star-bam-final-*/` and `$TMPDIR/star-output-integrity-*/` respectively.
+Both remove their synthetic inputs and outputs on exit. The Make target
+`mex-integrity-harness` builds the ignored
+`core/legacy/source/mex_integrity_harness` executable.
 
 ## Feature UMI neighbor regression
 

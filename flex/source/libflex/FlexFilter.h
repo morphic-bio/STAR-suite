@@ -127,6 +127,9 @@ public:
     // File-based entry point
     // Returns 0 on success, non-zero on error
     int runFromFiles(const FileInputs& inputs, Outputs* outputs, const Config& config);
+    // Retain the validated matrix when the caller also exports per-sample MEX.
+    int runFromFiles(const FileInputs& inputs, Outputs* outputs, const Config& config,
+                     SampleMatrixData& matrixData);
     
     // In-memory entry point
     // Returns 0 on success, non-zero on error

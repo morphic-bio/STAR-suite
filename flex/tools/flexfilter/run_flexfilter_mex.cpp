@@ -30,14 +30,6 @@
 #include <iomanip>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <unistd.h>  // For symlink/unlink
-
-// Forward declarations for POSIX functions
-extern "C" {
-    int symlink(const char *target, const char *linkpath);
-    int unlink(const char *pathname);
-}
-
 // Command-line arguments
 struct Arguments {
     std::string mexDir;
@@ -337,11 +329,6 @@ int main(int argc, char** argv) {
     // Load per-tag cell counts (optional)
     std::map<std::string, uint32_t> tagExpectedCells = loadCellsPerTagJson(args.cellsPerTagJson);
     
-    // Load MEX files first (needed for output writing)
-    std::vector<std::string> barcodes;
-    std::vector<std::string> features;
-    SampleMatrixData matrixData;
-    
     // Build FlexFilter inputs
     FlexFilter::FileInputs inputs;
     inputs.matrixDir = args.mexDir;
@@ -366,91 +353,8 @@ int main(int argc, char** argv) {
         args.config.debugOutputDir = args.outputPrefix + "/debug";
     }
     
-    // Verify MEX files exist
-    std::string matrixPath = args.mexDir + "/matrix.mtx";
-    std::string barcodesPath = args.mexDir + "/barcodes.tsv";
-    std::string featuresPath = args.mexDir + "/features.tsv";
-    
-    // Also check for InlineHashDedup_ prefix
-    bool hasPrefix = false;
-    std::ifstream testMatrix(matrixPath);
-    if (!testMatrix.is_open()) {
-        matrixPath = args.mexDir + "/InlineHashDedup_matrix.mtx";
-        barcodesPath = args.mexDir + "/InlineHashDedup_barcodes.tsv";
-        featuresPath = args.mexDir + "/InlineHashDedup_features.tsv";
-        hasPrefix = true;
-    }
-    testMatrix.close();
-    
-    // Verify all files exist
-    std::ifstream checkMatrix(matrixPath);
-    std::ifstream checkBarcodes(barcodesPath);
-    std::ifstream checkFeatures(featuresPath);
-    
-    if (!checkMatrix.is_open()) {
-        std::cerr << "ERROR: Cannot open matrix file: " << matrixPath << "\n";
-        std::cerr << "Expected files in " << args.mexDir << ":\n";
-        std::cerr << "  - matrix.mtx (or InlineHashDedup_matrix.mtx)\n";
-        std::cerr << "  - barcodes.tsv (or InlineHashDedup_barcodes.tsv)\n";
-        std::cerr << "  - features.tsv (or InlineHashDedup_features.tsv)\n";
-        return 1;
-    }
-    if (!checkBarcodes.is_open()) {
-        std::cerr << "ERROR: Cannot open barcodes file: " << barcodesPath << "\n";
-        return 1;
-    }
-    if (!checkFeatures.is_open()) {
-        std::cerr << "ERROR: Cannot open features file: " << featuresPath << "\n";
-        return 1;
-    }
-    
-    checkMatrix.close();
-    checkBarcodes.close();
-    checkFeatures.close();
-    
-    std::cout << "Found MEX files:\n";
-    std::cout << "  Matrix: " << matrixPath << "\n";
-    std::cout << "  Barcodes: " << barcodesPath << "\n";
-    std::cout << "  Features: " << featuresPath << "\n";
-    
-    // If files have prefix, create symlinks without prefix for FlexFilter
-    if (hasPrefix) {
-        std::cout << "Creating temporary symlinks for FlexFilter...\n";
-        std::string symlinkMatrix = args.mexDir + "/matrix.mtx";
-        std::string symlinkBarcodes = args.mexDir + "/barcodes.tsv";
-        std::string symlinkFeatures = args.mexDir + "/features.tsv";
-        
-        // Remove old symlinks if they exist
-        unlink(symlinkMatrix.c_str());
-        unlink(symlinkBarcodes.c_str());
-        unlink(symlinkFeatures.c_str());
-        
-        // Create new symlinks
-        if (symlink("InlineHashDedup_matrix.mtx", symlinkMatrix.c_str()) != 0) {
-            std::cerr << "WARNING: Could not create symlink for matrix.mtx\n";
-        }
-        if (symlink("InlineHashDedup_barcodes.tsv", symlinkBarcodes.c_str()) != 0) {
-            std::cerr << "WARNING: Could not create symlink for barcodes.tsv\n";
-        }
-        if (symlink("InlineHashDedup_features.tsv", symlinkFeatures.c_str()) != 0) {
-            std::cerr << "WARNING: Could not create symlink for features.tsv\n";
-        }
-    }
-    
-    std::cout << "Running FlexFilter pipeline...\n";
-    
-    int result = filter.runFromFiles(inputs, &outputs, args.config);
-    
-    // Clean up symlinks
-    if (hasPrefix) {
-        std::string symlinkMatrix = args.mexDir + "/matrix.mtx";
-        std::string symlinkBarcodes = args.mexDir + "/barcodes.tsv";
-        std::string symlinkFeatures = args.mexDir + "/features.tsv";
-        unlink(symlinkMatrix.c_str());
-        unlink(symlinkBarcodes.c_str());
-        unlink(symlinkFeatures.c_str());
-    }
-    
+    SampleMatrixData matrixData;
+    int result = filter.runFromFiles(inputs, &outputs, args.config, matrixData);
     if (result != 0) {
         std::cerr << "ERROR: FlexFilter pipeline failed with code: " << result << "\n";
         std::cerr << "Check that MEX files are valid and composite barcodes are 24 characters.\n";
@@ -460,107 +364,9 @@ int main(int argc, char** argv) {
     std::cout << "FlexFilter completed successfully\n";
     std::cout << "  Processed " << outputs.tagResults.size() << " tags\n";
     
-    // Note: runFromFiles internally loads MEX; load again for output writing after freeing its memory
-    std::cout << "Loading MEX for output generation...\n";
-    
-    // Load full MEX including matrix (needed for output filtering)
-    {
-        std::string barcodesPath = args.mexDir + "/barcodes.tsv";
-        std::string featuresPath = args.mexDir + "/features.tsv";
-        std::string matrixPath = args.mexDir + "/matrix.mtx";
-        
-        // Check for InlineHashDedup prefix
-        std::ifstream testBc(barcodesPath);
-        if (!testBc.is_open()) {
-            barcodesPath = args.mexDir + "/InlineHashDedup_barcodes.tsv";
-            featuresPath = args.mexDir + "/InlineHashDedup_features.tsv";
-            matrixPath = args.mexDir + "/InlineHashDedup_matrix.mtx";
-        }
-        testBc.close();
-        
-        // Load barcodes
-        std::ifstream bcFile(barcodesPath);
-        std::string line;
-        while (std::getline(bcFile, line)) {
-            line.erase(0, line.find_first_not_of(" \t\r\n"));
-            line.erase(line.find_last_not_of(" \t\r\n") + 1);
-            if (!line.empty()) barcodes.push_back(line);
-        }
-        bcFile.close();
-        
-        // Load features (gene IDs only)
-        std::ifstream ftFile(featuresPath);
-        while (std::getline(ftFile, line)) {
-            line.erase(0, line.find_first_not_of(" \t\r\n"));
-            line.erase(line.find_last_not_of(" \t\r\n") + 1);
-            if (!line.empty()) {
-                size_t tabPos = line.find('\t');
-                std::string geneId = (tabPos != std::string::npos) ? line.substr(0, tabPos) : line;
-                features.push_back(geneId);
-            }
-        }
-        ftFile.close();
-        
-        // Load matrix
-        std::ifstream mtxFile(matrixPath);
-        if (!mtxFile.is_open()) {
-            std::cerr << "ERROR: Cannot open matrix file: " << matrixPath << "\n";
-            return 1;
-        }
-        
-        // Skip header
-        while (std::getline(mtxFile, line)) {
-            if (line.empty() || line[0] != '%') break;
-        }
-        
-        // Parse dimensions
-        uint32_t numGenes, numCells, numNonzero;
-        std::stringstream dimStream(line);
-        dimStream >> numGenes >> numCells >> numNonzero;
-        
-        // Initialize matrix
-        matrixData.nCells = numCells;
-        matrixData.nGenes = numGenes;
-        matrixData.countMatStride = 3;
-        matrixData.nUMIperCB.resize(numCells, 0);
-        matrixData.nGenePerCB.resize(numCells, 0);
-        matrixData.countCellGeneUMIindex.resize(numCells + 1, 0);
-        
-        // Load all triplets into temp storage
-        std::vector<std::vector<std::pair<uint32_t, uint32_t>>> cellGeneMap(numCells);
-        
-        uint32_t geneRow, cellCol, count;
-        while (mtxFile >> geneRow >> cellCol >> count) {
-            uint32_t geneIdx = geneRow - 1;  // Convert to 0-based
-            uint32_t cellIdx = cellCol - 1;
-            
-            if (cellIdx < numCells && geneIdx < numGenes) {
-                cellGeneMap[cellIdx].push_back({geneIdx, count});
-                matrixData.nUMIperCB[cellIdx] += count;
-            }
-        }
-        mtxFile.close();
-        
-        // Build sparse matrix
-        uint32_t offset = 0;
-        for (uint32_t cellIdx = 0; cellIdx < numCells; cellIdx++) {
-            matrixData.countCellGeneUMIindex[cellIdx] = offset;
-            matrixData.nGenePerCB[cellIdx] = cellGeneMap[cellIdx].size();
-            
-            for (const auto& gc : cellGeneMap[cellIdx]) {
-                matrixData.countCellGeneUMI.push_back(gc.first);   // geneIdx
-                matrixData.countCellGeneUMI.push_back(gc.second);  // count
-                matrixData.countCellGeneUMI.push_back(0);          // reserved
-                offset += 3;
-            }
-        }
-        matrixData.countCellGeneUMIindex[numCells] = offset;
-        
-        std::cout << "  Loaded " << barcodes.size() << " barcodes, " 
-                  << features.size() << " features, " 
-                  << numNonzero << " entries\n";
-    }
-    
+    const auto& barcodes = matrixData.barcodes;
+    const auto& features = matrixData.features;
+
     // Write outputs using our own MEX writer
     std::cout << "Writing per-sample MEX outputs...\n";
     
@@ -572,8 +378,8 @@ int main(int argc, char** argv) {
         // Create directory structure (mkdir -p equivalent)
         std::string mkdirCmd = "mkdir -p \"" + sampleDir + "\"";
         if (system(mkdirCmd.c_str()) != 0) {
-            std::cerr << "WARNING: Failed to create directory: " << sampleDir << "\n";
-            continue;
+            std::cerr << "ERROR: Failed to create directory: " << sampleDir << "\n";
+            return 1;
         }
         
         // Filter matrix to passing barcodes
@@ -662,16 +468,11 @@ int main(int argc, char** argv) {
                       << " (barcodes=" << filteredBarcodes.size()
                       << ", features=" << featureList.size()
                       << ", entries=" << filteredTriplets.size() << ")\n";
-            continue;
+            return 1;
         }
-        
-        if (writeResult == 0) {
-            std::cout << "  " << tagResult.sampleLabel << " (" << tagResult.tag << "): "
-                     << filteredBarcodes.size() << " cells, "
-                     << filteredTriplets.size() << " entries\n";
-        } else {
-            std::cerr << "  ERROR: Failed to write MEX for " << tagResult.sampleLabel << "\n";
-        }
+        std::cout << "  " << tagResult.sampleLabel << " (" << tagResult.tag << "): "
+                  << filteredBarcodes.size() << " cells, "
+                  << filteredTriplets.size() << " entries\n";
     }
     
     std::cout << "Done! Outputs written to: " << args.outputPrefix << "\n";

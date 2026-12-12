@@ -28,6 +28,20 @@ struct Fnv64 {
     }
 };
 
+bool supportedDumpVersion(uint32_t version, std::string* err) {
+    if (version >= 1 && version <= 3) return true;
+    if (err) *err = "Unsupported SLAM dump version " + std::to_string(version);
+    return false;
+}
+
+bool finishOutput(std::ofstream& out, const std::string& path, std::string* err) {
+    out.flush();
+    out.close();
+    if (out.good()) return true;
+    if (err) *err = "Failed to finalize SLAM output: " + path;
+    return false;
+}
+
 void writeString(std::ofstream& out, const std::string& s) {
     uint32_t len = static_cast<uint32_t>(s.size());
     out.write(reinterpret_cast<const char*>(&len), sizeof(len));
@@ -103,6 +117,7 @@ bool readDumpHeader(std::ifstream& in, SlamDumpMetadata* meta, std::streampos* r
         if (err) *err = "Failed to read dump header";
         return false;
     }
+    if (!supportedDumpVersion(version, err)) return false;
     meta->phi = 0;
     meta->priorAlpha = meta->priorBeta = 1;
     if (version >= 3 && (!in.read(reinterpret_cast<char*>(&meta->phi), sizeof(double)) ||
@@ -267,7 +282,7 @@ bool SlamDumpPartWriter::limitReached() const {
 }
 
 bool SlamDumpPartWriter::writeRead(const SlamBufferedRead& read, std::string* err) {
-    if (!ok_) {
+    if (!ok_ || !out_.is_open()) {
         if (err) *err = "Dump part not open: " + path_;
         return false;
     }
@@ -287,6 +302,7 @@ bool SlamDumpPartWriter::writeRead(const SlamBufferedRead& read, std::string* er
         }
     }
     if (!writeDumpReadRecord(out_, read)) {
+        ok_ = false;
         if (err) *err = "Failed to write dump record";
         return false;
     }
@@ -296,8 +312,7 @@ bool SlamDumpPartWriter::writeRead(const SlamBufferedRead& read, std::string* er
 
 void SlamDumpPartWriter::close() {
     if (out_.is_open()) {
-        out_.flush();
-        out_.close();
+        ok_ = finishOutput(out_, path_, nullptr) && ok_;
     }
 }
 
@@ -360,6 +375,7 @@ bool writeSlamDump(const std::string& path,
                    const std::vector<const SlamReadBuffer*>& buffers,
                    uint64_t maxReads,
                    std::string* err) {
+    if (!supportedDumpVersion(meta.version, err)) return false;
     std::ofstream out(path.c_str(), std::ios::binary);
     if (!out.good()) {
         if (err) *err = "Failed to open dump file for writing: " + path;
@@ -432,8 +448,7 @@ bool writeSlamDump(const std::string& path,
     // finalize nReads
     out.seekp(nReadsPos);
     out.write(reinterpret_cast<const char*>(&written), sizeof(written));
-    out.close();
-    return true;
+    return finishOutput(out, path, err);
 }
 
 bool readSlamDump(const std::string& path,
@@ -502,8 +517,7 @@ bool writeSlamWeights(const std::string& path,
     }
     out.seekp(nReadsPos);
     out.write(reinterpret_cast<const char*>(&written), sizeof(written));
-    out.close();
-    return true;
+    return finishOutput(out, path, err);
 }
 
 bool readSlamWeights(const std::string& path,
@@ -535,6 +549,10 @@ bool readSlamWeights(const std::string& path,
         if (err) *err = "Failed to read weight header";
         return false;
     }
+    if (version != 1) {
+        if (err) *err = "Unsupported SLAM weight version " + std::to_string(version);
+        return false;
+    }
     meta->version = version;
     meta->flags = flags;
     meta->nReads = nReads;
@@ -559,6 +577,7 @@ bool mergeSlamDumpParts(const std::string& path,
                         const SlamDumpMetadata& meta,
                         const std::vector<SlamDumpPartInfo>& parts,
                         std::string* err) {
+    if (!supportedDumpVersion(meta.version, err)) return false;
     std::ofstream out(path.c_str(), std::ios::binary);
     if (!out.good()) {
         if (err) *err = "Failed to open dump file for writing: " + path;
@@ -626,8 +645,7 @@ bool mergeSlamDumpParts(const std::string& path,
             return false;
         }
     }
-    out.close();
-    return true;
+    return finishOutput(out, path, err);
 }
 
 bool writeSlamWeightsFromDump(const std::string& dumpPath,
@@ -713,6 +731,5 @@ bool writeSlamWeightsFromDump(const std::string& dumpPath,
         out.write(reinterpret_cast<const char*>(&key.h2), sizeof(key.h2));
         out.write(reinterpret_cast<const char*>(&weightOut), sizeof(weightOut));
     }
-    out.close();
-    return true;
+    return finishOutput(out, weightPath, err);
 }

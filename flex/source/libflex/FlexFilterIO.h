@@ -15,11 +15,22 @@
 #include "FlexFilter.h"
 #include "../MexWriter.h"
 #include <string>
+#include <fstream>
 #include <vector>
 #include <cstdint>
 #include <sys/stat.h>
 
 namespace FlexFilterIO {
+
+// Choose one complete layout. Never create, replace or unlink input files.
+inline bool resolveMexPrefix(const std::string& dir, std::string& base) {
+    for (const char *prefix : {"", "InlineHashDedup_"}) {
+        base = dir + "/" + prefix;
+        if (std::ifstream(base + "matrix.mtx") && std::ifstream(base + "features.tsv") &&
+            std::ifstream(base + "barcodes.tsv")) return true;
+    }
+    return false;
+}
 
 //-----------------------------------------------------------------------------
 // Data Structures

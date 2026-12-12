@@ -54,6 +54,8 @@ class RunState:
     error_message: Optional[str] = None
     # Track actual output paths for collect_outputs
     output_roots: list[str] = field(default_factory=list)
+    cancel_requested: bool = False
+    wake_monitor: threading.Event = field(default_factory=threading.Event, repr=False)
 
 
 class ExecutorQueue:
@@ -192,22 +194,13 @@ class ExecutorQueue:
                     del self._queue[i]
                     return True
 
-            # Check running - terminate process
-            if run_id in self._running:
-                state = self._running[run_id]
-                if state.process:
-                    state.process.terminate()
-                    try:
-                        state.process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        state.process.kill()
-                state.status = RunStatus.CANCELLED
-                state.completed_at = datetime.now(timezone.utc)
-                self._completed[run_id] = state
-                del self._running[run_id]
-                return True
-
-            return False
+            # The worker owns the slot until the entire process group stops.
+            state = self._running.get(run_id)
+            if state is None or state.status != RunStatus.RUNNING:
+                return False
+            state.cancel_requested = True
+            state.wake_monitor.set()
+            return True
 
     def _dispatch_queue(self):
         """Background thread that dispatches jobs from queue to thread pool.
@@ -249,20 +242,48 @@ class ExecutorQueue:
         """Resume the dispatcher (for testing)."""
         self._pause_event.clear()
 
+    @staticmethod
+    def _stop_group(pid: int):
+        # start_new_session makes the original PID the group ID. The leader
+        # may have exited while a child still holds a pipe open.
+        try:
+            os.killpg(pid, signal.SIGTERM)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                os.killpg(pid, 0)
+                time.sleep(0.05)
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
     def _execute_run(self, state: RunState):
-        """Execute a single run."""
+        try:
+            status = self._run_process(state)
+        except Exception as error:
+            status = RunStatus.FAILED
+            state.error_message = str(error)
+            state.exit_code = -1
+
+        with self._lock:
+            if state.cancel_requested:
+                status = RunStatus.CANCELLED
+                state.error_message = None
+            state.status = status
+            state.completed_at = datetime.now(timezone.utc)
+            state.process = None
+        try:
+            if state.log_dir is not None:
+                self._write_summary(state)
+        finally:
+            with self._lock:
+                self._running.pop(state.run_id, None)
+                self._completed[state.run_id] = state
+
+    def _run_process(self, state: RunState) -> RunStatus:
         config = get_config()
         script_config = config.get_script(state.run_config.script)
-
         if not script_config:
-            state.status = RunStatus.FAILED
-            state.error_message = f"Script not found: {state.run_config.script}"
-            state.completed_at = datetime.now(timezone.utc)
-            with self._lock:
-                if state.run_id in self._running:
-                    del self._running[state.run_id]
-                self._completed[state.run_id] = state
-            return
+            raise ValueError(f"Script not found: {state.run_config.script}")
 
         # Create log directory
         log_dir = ensure_run_log_dir(state.run_id)
@@ -331,77 +352,61 @@ class ExecutorQueue:
         stderr_path = log_dir / "stderr.log"
         combined_path = log_dir / "combined.log"
 
-        try:
-            with (
-                open(stdout_path, "w") as stdout_file,
-                open(stderr_path, "w") as stderr_file,
-                open(combined_path, "w") as combined_file,
-            ):
-                # Start process in a new process group so we can kill all children
-                process = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    cwd=working_dir,
-                    env=env,
-                    text=True,
-                    start_new_session=True,  # Creates new process group
-                )
-                state.process = process
+        with (
+            open(stdout_path, "w") as stdout_file,
+            open(stderr_path, "w") as stderr_file,
+            open(combined_path, "w") as combined_file,
+        ):
+            if state.cancel_requested:
+                return RunStatus.CANCELLED
+            process = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                cwd=working_dir, env=env, text=True, start_new_session=True,
+            )
+            state.process = process
+            timed_out = False
+            done = threading.Event()
 
-                # Read output with timeout
-                try:
-                    stdout, stderr = process.communicate(timeout=timeout)
+            def monitor():
+                nonlocal timed_out
+                notified = state.wake_monitor.wait(timeout)
+                if not done.is_set() or state.cancel_requested:
+                    timed_out = not notified
+                    self._stop_group(process.pid)
 
-                    # Write to log files
-                    stdout_file.write(stdout)
-                    stderr_file.write(stderr)
-                    combined_file.write(stdout)
-                    if stderr:
-                        combined_file.write("\n--- STDERR ---\n")
-                        combined_file.write(stderr)
+            # The monitor handles both the deadline and cancellation, including
+            # a request that arrived while Popen was still starting the child.
+            watcher = threading.Thread(target=monitor)
+            watcher.start()
+            try:
+                stdout, stderr = process.communicate()
+            except Exception:
+                self._stop_group(process.pid)
+                process.wait()
+                raise
+            finally:
+                done.set()
+                state.wake_monitor.set()
+                watcher.join()
 
-                    state.exit_code = process.returncode
-                    if process.returncode == 0:
-                        state.status = RunStatus.COMPLETED
-                    else:
-                        state.status = RunStatus.FAILED
-                        state.error_message = f"Exit code: {process.returncode}"
+            stdout_file.write(stdout)
+            stderr_file.write(stderr)
+            combined_file.write(stdout)
+            if stderr:
+                combined_file.write("\n--- STDERR ---\n")
+                combined_file.write(stderr)
+            if timed_out:
+                state.error_message = f"Timeout after {timeout} seconds"
+                state.exit_code = -1
+                return RunStatus.TIMEOUT
+            state.exit_code = process.returncode
+            if process.returncode:
+                state.error_message = f"Exit code: {process.returncode}"
+                return RunStatus.FAILED
+            return RunStatus.COMPLETED
 
-                except subprocess.TimeoutExpired:
-                    # Kill the entire process group (script + all children)
-                    try:
-                        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-                        # Give processes a moment to terminate gracefully
-                        try:
-                            process.wait(timeout=2)
-                        except subprocess.TimeoutExpired:
-                            # Force kill if SIGTERM didn't work
-                            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-                    except (ProcessLookupError, OSError):
-                        # Process already dead
-                        pass
-
-                    stdout, stderr = process.communicate()
-                    stdout_file.write(stdout)
-                    stderr_file.write(stderr)
-                    combined_file.write(stdout)
-                    if stderr:
-                        combined_file.write("\n--- STDERR ---\n")
-                        combined_file.write(stderr)
-
-                    state.status = RunStatus.TIMEOUT
-                    state.error_message = f"Timeout after {timeout} seconds"
-                    state.exit_code = -1
-
-        except Exception as e:
-            state.status = RunStatus.FAILED
-            state.error_message = str(e)
-            state.exit_code = -1
-
-        state.completed_at = datetime.now(timezone.utc)
-        state.process = None
-
+    @staticmethod
+    def _write_summary(state: RunState):
         # Write summary.json
         summary = {
             "run_id": state.run_id,
@@ -417,14 +422,8 @@ class ExecutorQueue:
             "error_message": state.error_message,
             "outputs": state.outputs,
         }
-        with open(log_dir / "summary.json", "w") as f:
+        with open(state.log_dir / "summary.json", "w") as f:
             json.dump(summary, f, indent=2)
-
-        # Move from running to completed
-        with self._lock:
-            if state.run_id in self._running:
-                del self._running[state.run_id]
-            self._completed[state.run_id] = state
 
 
 # Global executor instance

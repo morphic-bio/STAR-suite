@@ -1,3 +1,4 @@
+#include "../../feature_io.h"
 #include "../include/common.h"
 #include "../include/barcode_match.h"
 #include "../include/globals.h"
@@ -1721,8 +1722,9 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
     // --- Step 4: Final Cleanup ---
     // The barcode_to_deduped_hash is managed by the caller (finalize_processing)
     
-    fclose(barcodesfp);
-    fclose(matrixfp);
+    int barcode_status = close_count_file(barcodesfp, barcodes_file);
+    int matrix_status = close_count_file(matrixfp, matrix_file);
+    if (barcode_status || matrix_status) exit(EXIT_FAILURE);
     fprintf(stderr,"closing matrix file\n");
     fprintf(stderr,"writing stats file\n");
     FILE *statsfp = fopen(stats_file, "w");
@@ -1742,7 +1744,7 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
     fprintf (statsfp, "Total whitelisted barcodes %d\n", g_hash_table_size(hashes->filtered_hash));
     fprintf (statsfp,"Total_unmatched_reads %ld\n", stats->total_unmatched_features);
     fprintf (statsfp, "Percentage reads assigned to barcode %.4f\n", 100.0*(total_raw_counts/(double) (total_raw_counts+stats->total_unmatched_features)));
-    fclose(statsfp);
+    if (close_count_file(statsfp, stats_file)) exit(EXIT_FAILURE);
 
     if (feature_richness_hist) {
         plot_simple_histogram(output_directory, "feature_richness_histogram.html", "Feature Richness per Barcode", "Number of Distinct Features", "Frequency (Barcodes)", feature_richness_hist);
@@ -1911,7 +1913,7 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
     if(!featuresfp){fprintf(stderr,"Error opening features file %s\n",features_file);exit(1);}
     for(int idx=0;idx<features->number_of_features;idx++)
         fprintf(featuresfp,"%s\n",features->feature_names[idx]);
-    fclose(featuresfp);
+    if (close_count_file(featuresfp, features_file)) exit(EXIT_FAILURE);
 
     /* --- NEW: open the feature-per-cell CSV --- */
     char fpc_file[LINE_LENGTH];
@@ -1975,7 +1977,7 @@ void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barc
     }
 
     /* --- NEW: close CSV --- */
-    fclose(fpcfp);
+    if (close_count_file(fpcfp, fpc_file)) exit(EXIT_FAILURE);
 }
 
 int find_closest_barcodes(unsigned char* code,unsigned char *corrected_codes, unsigned char *indices){
@@ -2024,8 +2026,9 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
         if (retcode != 0){
             unmatched_barcodes_features current_entry;
             read_unmatched_barcodes_features_block(current_entry_block, &current_entry);
-            char umi[umi_length+1];
+            char umi[4 * umi_code_length + 1];
             code2string(current_entry.umi,umi, umi_code_length);
+            umi[umi_length] = '\0';
             update_feature_counts_from_code(retcode, umi, current_entry.feature_index, hashes,pools);
         }
         current_entry_block=current_entry_block->next;
@@ -2199,12 +2202,12 @@ size_t barcode_code2number(unsigned char *code){
     return (key-whitelist)/barcode_code_length+1;
 }
 int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint16_t match_position, data_structures *hashes, memory_pool_collection *pools, statistics *stats, int barcode_constant_offset){
-    char *sequence=lines[0]+barcode_constant_offset;
-    //DEBUG_PRINT( "Checking barcode %s\n", lines[1]);
-    if (strlen(sequence) < barcode_length + umi_length){
+    if (barcode_constant_offset < 0 ||
+        strlen(lines[0]) < (size_t)barcode_constant_offset + barcode_length + umi_length) {
         fprintf(stderr, "Error: Incomplete barcode %s\n", lines[0]);
         return 0;
     }
+    char *sequence = lines[0] + barcode_constant_offset;
     if (!check_sequence(sequence + barcode_length, umi_length)){
         stats->nMismatches++;
         return 0;
@@ -2256,7 +2259,7 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
             if (nMatches > 1){
                 unsigned char qscores[max_barcode_mismatches+1];
                 for (int i=0; i<nMatches; i++){
-                    qscores[i]=lines[1][indices[i]];
+                    qscores[i] = lines[1][barcode_constant_offset + indices[i]];
                 }
                 add_unmatched_barcode_store_feature(code, corrected_codes, sequence+barcode_length, qscores,feature_index,nMatches, match_position, pools,stats);
                 stats->pending++;

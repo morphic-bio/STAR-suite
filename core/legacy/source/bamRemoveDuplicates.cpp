@@ -131,7 +131,9 @@ void bamRemoveDuplicates(const string bamFileName, const string bamFileNameOut, 
 
     BGZF *bgzfOut;
     bgzfOut=bgzf_open(bamFileNameOut.c_str(),("w"+to_string((long long) P.outBAMcompression)).c_str());
-    bam_hdr_write(bgzfOut, bamHeader);
+    if (!bgzfOut || bam_hdr_write(bgzfOut, bamHeader) != 0)
+        exitWithError("EXITING because of fatal BAM output error: cannot write header " + bamFileNameOut + "\n",
+                      std::cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
 
     uint bamLengthMax=P.limitBAMsortRAM; //max length to load
     if (bamLengthMax==0) bamLengthMax=16000000000;
@@ -158,7 +160,7 @@ void bamRemoveDuplicates(const string bamFileName, const string bamFileNameOut, 
                 };
 
                 //write out processed block
-                bgzf_write(bgzfOut,bamRaw,bamS);
+                P.inOut->bamStatus.write(bgzfOut,bamRaw,bamS);
 
                 bamLength-=bamS;
                 memmove(bamRaw, bamRaw+bamS,bamLength); //move the non-processed part of the block to the beginning of bamRaw
@@ -269,7 +271,7 @@ void bamRemoveDuplicates(const string bamFileName, const string bamFileNameOut, 
 
     };
 
-    bgzf_write(bgzfOut,bamRaw,bamLength);
-    bgzf_flush(bgzfOut);
-    bgzf_close(bgzfOut);
+    P.inOut->bamStatus.write(bgzfOut,bamRaw,bamLength);
+    P.inOut->bamStatus.close(bgzfOut, bamFileNameOut);
+    P.inOut->bamStatus.check(P);
 };

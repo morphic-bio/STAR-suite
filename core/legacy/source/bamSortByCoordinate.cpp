@@ -66,6 +66,7 @@ static string resolveOcmProjectRoot(const string& outPrefix) {
 
 struct OcmBamSampleHandle {
     string sampleId;
+    std::string directory;
     BGZF* bam = nullptr;
     uint64_t records = 0;
 };
@@ -74,21 +75,20 @@ struct OcmBamRouter {
     bool enabled = false;
     vector<OcmBamSampleHandle> samples;
     map<string, vector<size_t>> tagToSampleIndices;
+    std::string unassignedPath;
     BGZF* unassigned = nullptr;
     uint64_t unassignedRecords = 0;
     uint64_t assignedRecords = 0;
 };
 
-static void closeOcmBamRouter(OcmBamRouter& router) {
+static void closeOcmBamRouter(Parameters& P, OcmBamRouter& router) {
     for (auto& sample : router.samples) {
         if (sample.bam != nullptr) {
-            bgzf_close(sample.bam);
-            sample.bam = nullptr;
+            P.inOut->bamStatus.close(sample.bam, sample.directory + "sample_alignments.bam");
         }
     }
     if (router.unassigned != nullptr) {
-        bgzf_close(router.unassigned);
-        router.unassigned = nullptr;
+        P.inOut->bamStatus.close(router.unassigned, router.unassignedPath);
     }
 }
 
@@ -144,16 +144,18 @@ static void initializeOcmBamRouter(Parameters& P, Genome& genome, OcmBamRouter& 
     const string projectRoot = resolveOcmProjectRoot(P.outFileNamePrefix);
     const string multiCountDir = projectRoot + "outs/multi/count/";
     createDirectory(multiCountDir, P.runDirPerm, "OCM multi BAM output", P);
-    router.unassigned = openOcmBamFile(multiCountDir + "unassigned_alignments.bam", P);
-    outBAMwriteHeader(router.unassigned, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
+    router.unassignedPath = multiCountDir + "unassigned_alignments.bam";
+    router.unassigned = openOcmBamFile(router.unassignedPath, P);
+    outBAMwriteHeader(P, router.unassigned, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
 
     for (const auto& sample : config.samples) {
         const string sampleCountDir = projectRoot + "outs/per_sample_outs/" + sample.sample_id + "/count/";
         createDirectory(sampleCountDir, P.runDirPerm, "OCM per-sample BAM output", P);
         OcmBamSampleHandle handle;
         handle.sampleId = sample.sample_id;
+        handle.directory = sampleCountDir;
         handle.bam = openOcmBamFile(sampleCountDir + "sample_alignments.bam", P);
-        outBAMwriteHeader(handle.bam, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
+        outBAMwriteHeader(P, handle.bam, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
         const size_t index = router.samples.size();
         router.samples.push_back(handle);
         for (const auto& ocmId : sample.resolvedOcmIds()) {
@@ -166,7 +168,7 @@ static void initializeOcmBamRouter(Parameters& P, Genome& genome, OcmBamRouter& 
                      << router.samples.size() << " samples, projectRoot=" << projectRoot << "\n";
 }
 
-static void routeOcmBamRecord(OcmBamRouter& router, const char* bamData, uint32_t bamSize) {
+static void routeOcmBamRecord(Parameters& P, OcmBamRouter& router, const char* bamData, uint32_t bamSize) {
     if (!router.enabled) {
         return;
     }
@@ -175,7 +177,7 @@ static void routeOcmBamRecord(OcmBamRouter& router, const char* bamData, uint32_
     auto it = router.tagToSampleIndices.find(ocmId);
     if (it == router.tagToSampleIndices.end() || it->second.empty()) {
         if (router.unassigned != nullptr) {
-            bgzf_write(router.unassigned, bamData, bamSize);
+            P.inOut->bamStatus.write(router.unassigned, bamData, bamSize);
             ++router.unassignedRecords;
         }
         return;
@@ -184,7 +186,7 @@ static void routeOcmBamRecord(OcmBamRouter& router, const char* bamData, uint32_
         if (sampleIndex >= router.samples.size() || router.samples[sampleIndex].bam == nullptr) {
             continue;
         }
-        bgzf_write(router.samples[sampleIndex].bam, bamData, bamSize);
+        P.inOut->bamStatus.write(router.samples[sampleIndex].bam, bamData, bamSize);
         ++router.samples[sampleIndex].records;
     }
     ++router.assignedRecords;
@@ -245,7 +247,7 @@ static void bamSortSamtoolsFinalize(Parameters& P, Genome& genome, Solo& solo) {
             errOut << "SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
             exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         }
-        outBAMwriteHeader(bgzfPrimary, P.samHeaderSortedCoord, 
+        outBAMwriteHeader(P, bgzfPrimary, P.samHeaderSortedCoord,
                           genome.chrNameAll, genome.chrLengthAll);
     }
     
@@ -258,7 +260,7 @@ static void bamSortSamtoolsFinalize(Parameters& P, Genome& genome, Solo& solo) {
             errOut << "SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
             exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         }
-        outBAMwriteHeader(bgzfY, P.samHeaderSortedCoord, 
+        outBAMwriteHeader(P, bgzfY, P.samHeaderSortedCoord,
                           genome.chrNameAll, genome.chrLengthAll);
         
         bgzfNoY = bgzf_open(P.outBAMfileNoYName.c_str(), 
@@ -269,7 +271,7 @@ static void bamSortSamtoolsFinalize(Parameters& P, Genome& genome, Solo& solo) {
             errOut << "SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
             exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         }
-        outBAMwriteHeader(bgzfNoY, P.samHeaderSortedCoord, 
+        outBAMwriteHeader(P, bgzfNoY, P.samHeaderSortedCoord,
                           genome.chrNameAll, genome.chrLengthAll);
     }
     
@@ -299,19 +301,20 @@ static void bamSortSamtoolsFinalize(Parameters& P, Genome& genome, Solo& solo) {
         
         // Use bam0/size0 for bgzf_write (may point to bam1 after tag injection)
         if (bgzfPrimary) {
-            bgzf_write(bgzfPrimary, bam0, size0);
+            P.inOut->bamStatus.write(bgzfPrimary, bam0, size0);
         }
         if (P.emitNoYBAMyes) {
-            bgzf_write(isYChrom ? bgzfY : bgzfNoY, bam0, size0);
+            P.inOut->bamStatus.write(isYChrom ? bgzfY : bgzfNoY, bam0, size0);
         }
         recordCount++;
     }
     
     // Close handles
-    if (bgzfPrimary) bgzf_close(bgzfPrimary);
-    if (bgzfY) bgzf_close(bgzfY);
-    if (bgzfNoY) bgzf_close(bgzfNoY);
+    P.inOut->bamStatus.close(bgzfPrimary, P.outBAMfileCoordName);
+    P.inOut->bamStatus.close(bgzfY, P.outBAMfileYName);
+    P.inOut->bamStatus.close(bgzfNoY, P.outBAMfileNoYName);
     
+    P.inOut->bamStatus.check(P);
     P.inOut->logMain << "samtools sorting completed: " << recordCount << " records sorted\n";
     
     // Cleanup
@@ -363,8 +366,8 @@ void bamSortByCoordinate (Parameters &P, ReadAlignChunk **RAchunk, Genome &genom
                     errOut <<"SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
                     exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
                 };
-                outBAMwriteHeader(bgzfOut_Y,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
-                bgzf_close(bgzfOut_Y);
+                outBAMwriteHeader(P, bgzfOut_Y,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
+                P.inOut->bamStatus.close(bgzfOut_Y, P.outBAMfileYName);
                 
                 BGZF *bgzfOut_noY = bgzf_open(P.outBAMfileNoYName.c_str(),("w"+to_string((long long) P.outBAMcompression)).c_str());
                 if (bgzfOut_noY==NULL) {
@@ -373,8 +376,8 @@ void bamSortByCoordinate (Parameters &P, ReadAlignChunk **RAchunk, Genome &genom
                     errOut <<"SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
                     exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
                 };
-                outBAMwriteHeader(bgzfOut_noY,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
-                bgzf_close(bgzfOut_noY);
+                outBAMwriteHeader(P, bgzfOut_noY,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
+                P.inOut->bamStatus.close(bgzfOut_noY, P.outBAMfileNoYName);
                 
                 // Create primary BAM if keepBAM is enabled
                 if (P.keepBAMyes) {
@@ -386,8 +389,8 @@ void bamSortByCoordinate (Parameters &P, ReadAlignChunk **RAchunk, Genome &genom
                         errOut <<"SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
                         exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
                     };
-                    outBAMwriteHeader(bgzfOut,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
-                    bgzf_close(bgzfOut);
+                    outBAMwriteHeader(P, bgzfOut,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
+                    P.inOut->bamStatus.close(bgzfOut, P.outBAMfileCoordName);
                 }
             } else {
                 // Normal mode: create primary BAM
@@ -399,8 +402,8 @@ void bamSortByCoordinate (Parameters &P, ReadAlignChunk **RAchunk, Genome &genom
                     errOut <<"SOLUTION: check that the disk is not full, increase the max number of open files with Linux command ulimit -n before running STAR";
                     exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
                 };
-                outBAMwriteHeader(bgzfOut,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
-                bgzf_close(bgzfOut);
+                outBAMwriteHeader(P, bgzfOut,P.samHeaderSortedCoord,genome.chrNameAll,genome.chrLengthAll);
+                P.inOut->bamStatus.close(bgzfOut, P.outBAMfileCoordName);
             }
         } else {//sort
             uint totalMem=0;
@@ -436,6 +439,7 @@ void bamSortByCoordinate (Parameters &P, ReadAlignChunk **RAchunk, Genome &genom
                 };
             };
 
+            P.inOut->bamStatus.check(P);
             //concatenate all BAM files, using bam_cat
             if (P.emitNoYBAMyes) {
                 // Concatenate Y and noY bin files separately
@@ -457,7 +461,9 @@ void bamSortByCoordinate (Parameters &P, ReadAlignChunk **RAchunk, Genome &genom
                     for (uint32 ibin=0; ibin<bamBinNamesV_Y.size(); ibin++) {
                         bamBinNames_Y[ibin] = (char*) bamBinNamesV_Y.at(ibin).c_str();
                     };
-                    bam_cat(bamBinNamesV_Y.size(), bamBinNames_Y, 0, P.outBAMfileYName.c_str());
+                    if (bam_cat(bamBinNamesV_Y.size(), bamBinNames_Y, 0, P.outBAMfileYName.c_str()) != 0)
+                        exitWithError("EXITING because of fatal BAM output error: failed to concatenate " + P.outBAMfileYName + "\n",
+                                      std::cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     delete [] bamBinNames_Y;
                 }
                 
@@ -466,7 +472,9 @@ void bamSortByCoordinate (Parameters &P, ReadAlignChunk **RAchunk, Genome &genom
                     for (uint32 ibin=0; ibin<bamBinNamesV_noY.size(); ibin++) {
                         bamBinNames_noY[ibin] = (char*) bamBinNamesV_noY.at(ibin).c_str();
                     };
-                    bam_cat(bamBinNamesV_noY.size(), bamBinNames_noY, 0, P.outBAMfileNoYName.c_str());
+                    if (bam_cat(bamBinNamesV_noY.size(), bamBinNames_noY, 0, P.outBAMfileNoYName.c_str()) != 0)
+                        exitWithError("EXITING because of fatal BAM output error: failed to concatenate " + P.outBAMfileNoYName + "\n",
+                                      std::cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     delete [] bamBinNames_noY;
                 }
                 
@@ -484,7 +492,9 @@ void bamSortByCoordinate (Parameters &P, ReadAlignChunk **RAchunk, Genome &genom
                     for (uint32 ibin=0; ibin<bamBinNamesV.size(); ibin++) {
                         bamBinNames[ibin] = (char*) bamBinNamesV.at(ibin).c_str();
                     };
-                    bam_cat(bamBinNamesV.size(), bamBinNames, 0, P.outBAMfileCoordName.c_str());
+                    if (bam_cat(bamBinNamesV.size(), bamBinNames, 0, P.outBAMfileCoordName.c_str()) != 0)
+                        exitWithError("EXITING because of fatal BAM output error: failed to concatenate " + P.outBAMfileCoordName + "\n",
+                                      std::cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                     delete [] bamBinNames;
                 }
             } else {
@@ -501,7 +511,9 @@ void bamSortByCoordinate (Parameters &P, ReadAlignChunk **RAchunk, Genome &genom
                 for (uint32 ibin=0; ibin<bamBinNamesV.size(); ibin++) {
                     bamBinNames[ibin] = (char*) bamBinNamesV.at(ibin).c_str();
                 };
-                bam_cat(bamBinNamesV.size(), bamBinNames, 0, P.outBAMfileCoordName.c_str());
+                if (bam_cat(bamBinNamesV.size(), bamBinNames, 0, P.outBAMfileCoordName.c_str()) != 0)
+                    exitWithError("EXITING because of fatal BAM output error: failed to concatenate " + P.outBAMfileCoordName + "\n",
+                                  std::cerr, P.inOut->logMain, EXIT_CODE_FILE_WRITE, P);
                 delete [] bamBinNames;
             }
         };
@@ -532,7 +544,7 @@ void bamUnsortedWithTags(Parameters &P, Genome &genome, Solo &solo) {
     }
     
     // Write BAM header
-    outBAMwriteHeader(bgzfOut, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
+    outBAMwriteHeader(P, bgzfOut, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
     
     // Optional Y/noY split files
     BGZF* bgzfY = nullptr;
@@ -545,7 +557,7 @@ void bamUnsortedWithTags(Parameters &P, Genome &genome, Solo &solo) {
             errOut << "EXITING because of fatal ERROR: could not open Y bam file\n";
             exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         }
-        outBAMwriteHeader(bgzfY, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
+        outBAMwriteHeader(P, bgzfY, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
         
         bgzfNoY = bgzf_open(P.outBAMfileNoYName.c_str(),
                             ("w" + to_string((long long)P.outBAMcompression)).c_str());
@@ -554,7 +566,7 @@ void bamUnsortedWithTags(Parameters &P, Genome &genome, Solo &solo) {
             errOut << "EXITING because of fatal ERROR: could not open noY bam file\n";
             exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         }
-        outBAMwriteHeader(bgzfNoY, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
+        outBAMwriteHeader(P, bgzfNoY, P.samHeader, genome.chrNameAll, genome.chrLengthAll);
     }
 
     OcmBamRouter ocmRouter;
@@ -581,25 +593,26 @@ void bamUnsortedWithTags(Parameters &P, Genome &genome, Solo &solo) {
         }
         
         // Write to output (bam0/size0 may point to bam1 after tag injection)
-        bgzf_write(bgzfOut, bam0, size0);
-        routeOcmBamRecord(ocmRouter, bam0, size0);
+        P.inOut->bamStatus.write(bgzfOut, bam0, size0);
+        routeOcmBamRecord(P, ocmRouter, bam0, size0);
         
         // Y/noY split
         if (P.emitNoYBAMyes) {
             // Check if this alignment is Y-chromosome
             bool isYChrom = hasY || isYChromosome(bam0, genome);
-            bgzf_write(isYChrom ? bgzfY : bgzfNoY, bam0, size0);
+            P.inOut->bamStatus.write(isYChrom ? bgzfY : bgzfNoY, bam0, size0);
         }
         
         recordCount++;
     }
     
     // Close output files
-    bgzf_close(bgzfOut);
-    if (bgzfY) bgzf_close(bgzfY);
-    if (bgzfNoY) bgzf_close(bgzfNoY);
-    closeOcmBamRouter(ocmRouter);
+    P.inOut->bamStatus.close(bgzfOut, P.outBAMfileUnsortedName);
+    P.inOut->bamStatus.close(bgzfY, P.outBAMfileYName);
+    P.inOut->bamStatus.close(bgzfNoY, P.outBAMfileNoYName);
+    closeOcmBamRouter(P, ocmRouter);
     
+    P.inOut->bamStatus.check(P);
     P.inOut->logMain << "Unsorted BAM with CB/UB tags completed: " << recordCount << " records\n";
     logOcmBamRouterSummary(ocmRouter, P);
     

@@ -21,7 +21,7 @@ CXXFLAGS = -O3 -std=c++11 -Wall -Wextra -fopenmp \
 # Link deps: libflex.a, libscrna.a (provides EmptyDrops/OrdMag/Occupancy), MexWriter.o, htslib
 # NOTE: libscrna.a must come after libflex.a since FlexFilter depends on libscrna symbols
 LDFLAGS = $(LIBFLEX) $(LIBSCRNA) $(LEGACY_SRC_DIR)/MexWriter.o \
-          -L$(HTSLIB_DIR) -lhts \
+          -L$(HTSLIB_DIR) -lhts -lz \
           -pthread -fopenmp
 
 TARGET = run_flexfilter_mex

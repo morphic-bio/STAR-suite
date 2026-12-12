@@ -60,7 +60,10 @@ $(DEMUX_BAM_TARGET): $(DEMUX_BAM_OBJS)
 
 # The implicit rule will now use VPATH to find the .c files in src/
 %.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+-include $(wildcard *.d)
 
 clean:
+	rm -f *.d
 	rm -f $(OBJS) $(TARGET) $(DEMUX_OBJS) $(DEMUX_TARGET) $(DEMUX_BAM_OBJS) $(DEMUX_BAM_TARGET)

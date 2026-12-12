@@ -21,7 +21,7 @@ void samHeaders(Parameters &P, Genome &genomeOut, Transcriptome *transcriptomeMa
         for (uint32 ii=0;ii<P.outSAMattrRGlineSplit.size();ii++) {//@RG lines
             samHeaderStream << "@RG\t" << P.outSAMattrRGlineSplit.at(ii) <<"\n";
         };
-        outBAMwriteHeader(P.inOut->outQuantBAMfile, samHeaderStream.str(), transcriptomeMain->trID, trlength);
+        outBAMwriteHeader(P, P.inOut->outQuantBAMfile, samHeaderStream.str(), transcriptomeMain->trID, trlength);
     };
     
     //////////////////////////////////////////////////////////////////////////////// main headers
@@ -108,12 +108,12 @@ void samHeaders(Parameters &P, Genome &genomeOut, Transcriptome *transcriptomeMa
         *P.inOut->outSAM << P.samHeader;
     };
     if (P.outBAMunsorted && P.inOut->outBAMfileUnsorted != NULL){
-        outBAMwriteHeader(P.inOut->outBAMfileUnsorted,P.samHeader,genomeOut.chrNameAll,genomeOut.chrLengthAll);
+        outBAMwriteHeader(P, P.inOut->outBAMfileUnsorted,P.samHeader,genomeOut.chrNameAll,genomeOut.chrLengthAll);
         
         // Write headers to Y/noY BAMs if Y-split is enabled
         if (P.emitNoYBAMyes && P.inOut->outBAMfileY != NULL && P.inOut->outBAMfileNoY != NULL) {
-            outBAMwriteHeader(P.inOut->outBAMfileY,P.samHeader,genomeOut.chrNameAll,genomeOut.chrLengthAll);
-            outBAMwriteHeader(P.inOut->outBAMfileNoY,P.samHeader,genomeOut.chrNameAll,genomeOut.chrLengthAll);
+            outBAMwriteHeader(P, P.inOut->outBAMfileY,P.samHeader,genomeOut.chrNameAll,genomeOut.chrLengthAll);
+            outBAMwriteHeader(P, P.inOut->outBAMfileNoY,P.samHeader,genomeOut.chrNameAll,genomeOut.chrLengthAll);
         }
     };
 };

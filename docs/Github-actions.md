@@ -57,6 +57,7 @@ Tag policy:
 - `.github/workflows/ci-master.yml`
 - `.github/workflows/release.yml`
 - `docker/**`
+- `scripts/count_pipseq_guides.py`, `scripts/count_splitseq_guides.py` and `scripts/guide_outputs.py`
 - `scripts/docker/**`
 - `scripts/release/**`
 - `core/**`
@@ -85,7 +86,7 @@ export and runs **one** target without first building `core` or `all`:
 headers; the other jobs must use the bundled copy. Logs are retained as
 workflow artifacts.
 
-The `host-api` job uses its freshly built STAR and host library for three
+The `host-api` job uses its freshly built STAR and host library for four
 mandatory BAM checks. The job installs the `samtools` command for comparison.
 
 - `make -C core/legacy/source test_SamtoolsSorter` checks sorted and FIFO
@@ -96,6 +97,31 @@ mandatory BAM checks. The job installs the `samtools` command for comparison.
   BAMs with CB/UB tags in one run. It checks each read against the input
   and compares the full records and their order with separate output runs
   and a run that fits in memory.
+- `python3 tests/test_bam_finalization.py` sends final BAM output to
+  `/dev/full` and requires an error exit without a success marker. It checks
+  direct output, both sorting backends and failures in either of two outputs.
+  It also verifies that Y and non-Y genomic splits exclude transcriptome
+  records with both values of `--keepBAM`.
+
+The host job runs `tests/test_slam_cbq_io.sh` for SLAM dump and weight
+round trips, version checks, failing destinations and CBQ byte parity.
+The `yremove-tools` job checks incomplete FASTQs and output collisions.
+The Launchpad job includes cancellation during startup and with a child
+holding a pipe open.
+
+The same job builds `make -C core/legacy/source mex-integrity-harness` and
+`make -C flex/tools/flexfilter` after STAR. It runs
+`python3 tests/test_output_integrity.py core` to verify that standalone Flex
+preserves the input directory, matrix readers reject inconsistent counts
+and both COO and CSR writers reject invalid coordinates. The
+`feature-barcodes-tools` job runs `python3 tests/test_output_integrity.py caller`
+on the independently built feature caller using the same matrix fixtures.
+It also runs the 14 self-contained feature programs, an API fixture,
+the saved feature baseline, both counters' UMI and rescue checks, and
+the guide publication rollback test. `tests/test_feature_build_contract.py`
+checks the three workflow path lists, incremental builds, the compatibility
+alias and propagation of a deliberately failed test. The image build runs
+both guide suites, including global PIP guide ties.
 
 `tests/test_htslib_build_discovery.py` also checks custom HTSlib prefixes,
 include overrides, missing dependencies, the default bundled includes, switching

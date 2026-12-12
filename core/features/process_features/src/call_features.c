@@ -4,6 +4,8 @@
  */
 
 #include "../include/call_features.h"
+#include "../../../legacy/source/MexReader.h"
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,13 +76,16 @@ static char *cf_gets(cf_file *fh, char *buf, int size) {
     return fgets(buf, size, fh->fp);
 }
 
-static void close_text_file(cf_file *fh) {
-    if (!fh) return;
-    if (fh->is_gz) {
-        if (fh->gz) gzclose(fh->gz);
-    } else {
-        if (fh->fp) fclose(fh->fp);
+static int close_text_file(cf_file *fh) {
+    if (!fh) return 0;
+    if (fh->is_gz && fh->gz) {
+        int status;
+        gzerror(fh->gz, &status);
+        return gzclose(fh->gz) != Z_OK || (status != Z_OK && status != Z_STREAM_END);
     }
+    if (!fh->fp) return 0;
+    int failed = ferror(fh->fp);
+    return fclose(fh->fp) != 0 || failed;
 }
 
 /* ============================================================================
@@ -137,12 +142,17 @@ static int load_names(const char *path, char ***names_out, char **storage_out, i
         size_t len = strlen(line);
         if (len > 0 && line[len-1] == '\n') line[--len] = '\0';
         if (len > 0 && line[len-1] == '\r') line[--len] = '\0';
+        if (!len || line[0] == '\t' || len == sizeof(line) - 1 || count == INT_MAX ||
+            total_len > SIZE_MAX - len - 1) {
+            close_text_file(&fh);
+            return -1;
+        }
         total_len += len + 1;
         count++;
     }
     
+    if (close_text_file(&fh)) return -1;
     if (count == 0) {
-        close_text_file(&fh);
         *names_out = NULL;
         *storage_out = NULL;
         *count_out = 0;
@@ -155,12 +165,10 @@ static int load_names(const char *path, char ***names_out, char **storage_out, i
     if (!storage || !names) {
         free(storage);
         free(names);
-        close_text_file(&fh);
         return -1;
     }
     
     /* Read names */
-    close_text_file(&fh);
     if (open_text_file(path, &fh) != 0) {
         free(storage);
         free(names);
@@ -168,7 +176,7 @@ static int load_names(const char *path, char ***names_out, char **storage_out, i
     }
     int i = 0;
     char *ptr = storage;
-    while (cf_gets(&fh, line, sizeof(line)) && i < count) {
+    while (cf_gets(&fh, line, sizeof(line))) {
         size_t len = strlen(line);
         if (len > 0 && line[len-1] == '\n') line[--len] = '\0';
         if (len > 0 && line[len-1] == '\r') line[--len] = '\0';
@@ -180,13 +188,23 @@ static int load_names(const char *path, char ***names_out, char **storage_out, i
         
         /* Note: Keep barcode suffixes like -1 intact for CR9 compatibility */
         
+        if (!len || i >= count || len + 1 > total_len - (size_t)(ptr - storage)) {
+            close_text_file(&fh);
+            free(storage);
+            free(names);
+            return -1;
+        }
         strcpy(ptr, line);
         names[i] = ptr;
         ptr += len + 1;
         i++;
     }
     
-    close_text_file(&fh);
+    if (close_text_file(&fh) || i != count) {
+        free(storage);
+        free(names);
+        return -1;
+    }
     *names_out = names;
     *storage_out = storage;
     *count_out = i;
@@ -231,60 +249,32 @@ cf_sparse_matrix* cf_load_mex(const char *mex_dir) {
         return NULL;
     }
     
-    /* Open matrix file */
-    cf_file fh;
-    if (open_text_file(matrix_path, &fh) != 0) {
-        fprintf(stderr, "Failed to open matrix file %s (or .gz)\n", matrix_path);
+    if (!file_exists(matrix_path))
+        snprintf(matrix_path, sizeof(matrix_path), "%s/matrix.mtx.gz", mex_dir);
+    MexReader reader;
+    mex_open(&reader, matrix_path);
+    if (!reader.error && (reader.rows != (uint64_t)matrix->num_rows ||
+                          reader.cols != (uint64_t)matrix->num_cols))
+        reader.error = "matrix dimensions disagree with feature or barcode count";
+    if (!reader.error && (reader.expected > INT_MAX ||
+                          reader.expected > SIZE_MAX / sizeof(cf_matrix_entry)))
+        reader.error = "matrix exceeds feature caller capacity";
+    if (!reader.error && reader.expected) {
+        matrix->entries = malloc(reader.expected * sizeof(cf_matrix_entry));
+        if (!matrix->entries) reader.error = "cannot allocate matrix";
+    }
+    uint32_t row, col, count;
+    while (mex_next_count(&reader, &row, &col, &count)) {
+        cf_matrix_entry *entry = &matrix->entries[matrix->num_entries++];
+        entry->row = row - 1;
+        entry->col = col - 1;
+        entry->value = count;
+    }
+    if (mex_close(&reader)) {
+        fprintf(stderr, "Invalid MEX %s: %s\n", matrix_path, reader.error);
         cf_free_matrix(matrix);
         return NULL;
     }
-    
-    /* Skip header comments */
-    char line[MAX_LINE_LENGTH];
-    while (cf_gets(&fh, line, sizeof(line))) {
-        if (line[0] != '%') break;
-    }
-    
-    /* Parse dimensions line: rows cols nnz */
-    int rows, cols, nnz;
-    if (sscanf(line, "%d %d %d", &rows, &cols, &nnz) != 3) {
-        fprintf(stderr, "Invalid matrix header: %s\n", line);
-        close_text_file(&fh);
-        cf_free_matrix(matrix);
-        return NULL;
-    }
-    
-    /* Verify dimensions match */
-    if (rows != matrix->num_rows) {
-        fprintf(stderr, "Warning: matrix rows (%d) != features count (%d)\n", rows, matrix->num_rows);
-    }
-    if (cols != matrix->num_cols) {
-        fprintf(stderr, "Warning: matrix cols (%d) != barcodes count (%d)\n", cols, matrix->num_cols);
-    }
-    
-    /* Allocate entries */
-    matrix->entries = malloc(nnz * sizeof(cf_matrix_entry));
-    if (!matrix->entries) {
-        close_text_file(&fh);
-        cf_free_matrix(matrix);
-        return NULL;
-    }
-    matrix->num_entries = 0;
-    
-    /* Read entries (1-based indices in file, convert to 0-based) */
-    int row, col, val;
-    while (cf_gets(&fh, line, sizeof(line))) {
-        if (sscanf(line, "%d %d %d", &row, &col, &val) == 3) {
-            if (matrix->num_entries < nnz) {
-                matrix->entries[matrix->num_entries].row = row - 1;  /* Convert to 0-based */
-                matrix->entries[matrix->num_entries].col = col - 1;
-                matrix->entries[matrix->num_entries].value = val;
-                matrix->num_entries++;
-            }
-        }
-    }
-    
-    close_text_file(&fh);
     return matrix;
 }
 
