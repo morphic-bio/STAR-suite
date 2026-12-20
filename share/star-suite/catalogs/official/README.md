@@ -45,7 +45,7 @@ index includes generic Lustre, PSC Bridges-2, and Temporal/Slurm policies under
 `profiles/`; project catalogs supply private accounts, roots, and delivery
 settings without copying the workflows.
 
-## Feature UMI correction in STAR Suite 1.14.0
+## Feature UMI correction in STAR Suite 1.14.1
 
 For CAT-ATAC trimodal and DOGMA-HIV four-arm smoke tests, set
 `star_suite_dir` (`--star-suite-dir`) to the **Multiomics** checkout that
@@ -59,9 +59,20 @@ Choose `feature_umi_dedup` in the catalog, pass `--feature-umi-dedup legacy`
 to the script, or export `STAR_FEATURE_UMI_DEDUP=legacy`. Omission leaves
 the executable default in place (connected components in 1.14.0).
 Use `--dry-run` to check the executable and mode. The run record stores the
-selection. Verify `umiDedup=legacy` in each read-based library's
-`assignBarcodes.api_run.txt`. Imported HIV state counts bypass UMI correction.
+selection. An explicit mode requires a matching `umiDedup` in the read-based
+`assignBarcodes.api_run.txt` receipts. The record includes each observed mode
+and rule. STAR Suite 1.14.1 breaks legacy depth ties by largest UMI sequence
+(`legacy_one_hop_max_lex_v2`). Version 1.14.0 kept the source in a tie and
+left the rule unversioned. Reprocess feature reads to apply the change. Imported HIV state counts bypass UMI correction.
 
 For a Multiomics count experiment, add `--crAssignUmiDedup,legacy` under
 `[processing-options]`. This also covers read-based ADT, HTO and CellTag
 libraries in DOGMA-plex. Gene expression and ATAC-only recipes are unaffected.
+
+STAR Suite 1.14.1 also accepts independent `--crAssignGuideAnchor,exact`,
+`--crAssignBarcodePrior,exact` and `--crAssignBarcodePseudocount,0.5`
+entries under `[processing-options]`. The guide option checks constant
+flanks only on eligible guide libraries. The CAT-ATAC free search and HIV
+protein library have no such flank requirement. The barcode options affect
+all read-based feature libraries. See the [STAR Suite mode guide](https://github.com/morphic-bio/STAR-suite/blob/v1.14.1/docs/feature_barcodes.md)
+for the complete A375 and MSK settings and their limits.

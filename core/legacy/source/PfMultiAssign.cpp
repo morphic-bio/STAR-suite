@@ -2,6 +2,7 @@
 #include "GlobalVariables.h"
 #include "input/CbqInputModule.h"
 #include "pf_api.h"
+#include "pf_umi_rule.h"
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
@@ -412,6 +413,7 @@ static void applyAssignOptions(pf_config* cfg, const AssignOptions& options) {
         throw std::runtime_error("Invalid PF BGZF reader configuration");
     }
     pf_config_set_legacy_umi_dedup(cfg, options.umiDedup == "legacy");
+    pf_config_set_exact_guide_anchor(cfg, options.guideAnchor == "exact");
     // Match assignBarcodes CLI default for min_counts.
     pf_config_set_min_counts(cfg, 0);
 
@@ -444,6 +446,9 @@ static void applyAssignOptions(pf_config* cfg, const AssignOptions& options) {
     }
     if (options.readBufferLines > 0) {
         pf_config_set_read_buffer_lines(cfg, options.readBufferLines);
+    }
+    if (pf_config_set_barcode_prior(cfg, options.barcodePrior.c_str(), options.barcodePseudocount)) {
+        throw std::runtime_error("Invalid feature barcode prior or pseudocount");
     }
     if (options.minPosterior >= 0.0) {
         pf_config_set_min_posterior(cfg, options.minPosterior);
@@ -1004,6 +1009,12 @@ static void writeApiRunSummary(const string& assignOut,
     out << "featureConstantOffset=" << options.featureConstantOffset << "\n";
     out << "limitSearch=" << options.limitSearch << "\n";
     out << "umiDedup=" << options.umiDedup << "\n";
+    out << "umiDedupRule=" << pf_umi_rule(options.umiDedup == "legacy") << "\n";
+    out << "guideAnchor=" << options.guideAnchor << "\n";
+    if (options.guideAnchor == "exact") out << "guideAnchorRule=anchor_first_hamming_v1\n";
+    out << "featureModeBootstrapReads=" << options.featureModeBootstrapReads << "\n";
+    out << "useFeatureAnchorSearch=" << options.useFeatureAnchorSearch << "\n";
+    out << "requireFeatureAnchorMatch=" << options.requireFeatureAnchorMatch << "\n";
     out << "minCounts=" << options.minCounts << "\n";
     out << "maxBarcodeMismatches=" << options.maxBarcodeMismatches << "\n";
     out << "featureN=" << options.featureN << "\n";
@@ -1011,7 +1022,11 @@ static void writeApiRunSummary(const string& assignOut,
     out << "consumerThreadsPerSet=" << options.consumerThreadsPerSet << "\n";
     out << "searchThreads=" << options.searchThreads << "\n";
     out << "readBufferLines=" << options.readBufferLines << "\n";
-    out << "minPosterior=" << options.minPosterior << "\n";
+    out << "barcodePrior=" << options.barcodePrior << "\n";
+    const auto precision = out.precision(std::numeric_limits<double>::max_digits10);
+    out << "barcodePseudocount=" << options.barcodePseudocount << "\n";
+    out << "minPosterior=" << (options.minPosterior < 0 ? 0.975 : options.minPosterior) << "\n";
+    out.precision(precision);
     out << "maxReads=" << options.maxReads << "\n";
     out << "legacyCbRescue=" << (options.legacyCbRescue ? 1 : 0) << "\n";
     out << "translateNxt=" << (options.translateNxt ? 1 : 0) << "\n";

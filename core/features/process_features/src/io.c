@@ -26,6 +26,50 @@ static void parse_feature_pattern(const char *pattern, int *offset, const char *
     if (suffix_len) *suffix_len = suffix_length;
 }
 
+static int compare_guide_layout(const void *a, const void *b) {
+    const pf_guide_layout *x = a, *y = b;
+    int cmp = strcmp(x->prefix, y->prefix);
+    if (!cmp) cmp = strcmp(x->suffix, y->suffix);
+    return cmp ? cmp : x->length - y->length;
+}
+
+int pf_enable_exact_guide_anchor(feature_arrays *features, char *message, size_t size) {
+    if (!features || features->number_of_features <= 0) {
+        snprintf(message, size, "Exact guide anchor matching requires a feature reference");
+        return 0;
+    }
+    if (features->guide_layouts) return 1;
+    const int count = features->number_of_features;
+    pf_guide_layout *rows = calloc((size_t)count, sizeof(*rows));
+    if (!rows) {
+        snprintf(message, size, "Cannot allocate guide anchor layouts");
+        return 0;
+    }
+    for (int i = 0; i < count; ++i) {
+        const char *left = features->feature_anchors ? features->feature_anchors[i] : "";
+        const char *right = features->feature_suffix_anchors ? features->feature_suffix_anchors[i] : "";
+        if (!features->feature_lengths[i] || features->feature_lengths[i] >= LINE_LENGTH ||
+            strspn(left, "ACGTNacgtn") != strlen(left) ||
+            strspn(right, "ACGTNacgtn") != strlen(right) ||
+            (!strpbrk(left, "ACGTacgt") && !strpbrk(right, "ACGTacgt"))) {
+            snprintf(message, size,
+                     "Exact guide anchor matching requires a (BC) pattern with at least one fixed "
+                     "ACGT base and optional N wildcards for feature '%s'", features->feature_names[i]);
+            free(rows);
+            return 0;
+        }
+        rows[i] = (pf_guide_layout){left, right, (int)features->feature_lengths[i], i, 0};
+    }
+    qsort(rows, (size_t)count, sizeof(*rows), compare_guide_layout);
+    for (int i = 0; i < count; i += rows[i].group_size) {
+        int end = i + 1;
+        while (end < count && !compare_guide_layout(rows+i, rows+end)) ++end;
+        rows[i].group_size = end - i;
+    }
+    features->guide_layouts = rows;
+    return 1;
+}
+
 static const char *feature_name_from_csv_line(char *line, int nameIndex, const char *filename, int line_number) {
     char *fields[LINE_LENGTH];
     line[strcspn(line, "\r\n")] = '\0';

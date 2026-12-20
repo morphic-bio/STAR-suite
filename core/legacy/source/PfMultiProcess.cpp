@@ -2462,6 +2462,8 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
             throw runtime_error("Invalid crAssignCbqMode '" + P.pfMulti.crAssignCbqMode +
                                 "'; expected auto, stream, or range");
         }
+        assignOpts.barcodePrior = P.pfMulti.crAssignBarcodePrior;
+        assignOpts.barcodePseudocount = P.pfMulti.crAssignBarcodePseudocount;
         assignOpts.minPosterior = P.pfMulti.crAssignMinPosterior;
         assignOpts.maxReads = (P.readMapNumber > 0) ? static_cast<long long>(P.readMapNumber) : -1;
         assignOpts.legacyCbRescue = (P.pfMulti.crAssignLegacyCbRescue != 0);
@@ -2627,6 +2629,9 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
             runAssignOpts.filteredBarcodesPath.clear();
 
             const bool splitReadLayout = preparedLib.useSplitReadLayout;
+            if (!tableBacked && featureRefType == "CRISPR Guide Capture") {
+                runAssignOpts.guideAnchor = P.pfMulti.crAssignGuideAnchor;
+            }
             if (splitReadLayout) {
                 runAssignOpts.useSplitReadLayout = true;
                 runAssignOpts.splitReadLayout = preparedLib.splitReadLayout;
@@ -2637,6 +2642,7 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
                         ? "free"
                         : preparedLib.starFeatureSearchMode);
                 if (searchMode == "free") {
+                    runAssignOpts.guideAnchor = "not_applicable";
                     runAssignOpts.useFeatureAnchorSearch = false;
                     runAssignOpts.requireFeatureAnchorMatch = false;
                     runAssignOpts.featureModeBootstrapReads = 0;
@@ -2645,6 +2651,12 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
                 P.inOut->logMain << "NOTICE: split-read guide layout enabled for library_id="
                                  << preparedLib.libraryId
                                  << " feature_search_mode=" << searchMode << "\n";
+            }
+
+            if (runAssignOpts.guideAnchor == "exact") {
+                runAssignOpts.featureModeBootstrapReads = 0;
+                runAssignOpts.useFeatureAnchorSearch = true;
+                runAssignOpts.requireFeatureAnchorMatch = true;
             }
 
             // --- Phase 1: Probe original whitelist to determine read namespace ---
@@ -3619,7 +3631,8 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
         P.inOut->logMain << timeMonthDayTime() << " ..... finished pf-multi feature assignment\n";
         return phase;
     } catch (const exception& e) {
-        P.inOut->logMain << "ERROR in pf-multi feature assignment: " << e.what() << "\n";
+        P.inOut->logMain << "ERROR in pf-multi feature assignment: " << e.what() << std::endl;
+        std::cerr << "ERROR in pf-multi feature assignment: " << e.what() << std::endl;
         return nullptr;
     }
 }

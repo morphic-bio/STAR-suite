@@ -30,12 +30,15 @@ struct AssignOptions {
     int limitSearch = -2; // -2 = unset; -1 is valid ("search entire read")
     int minCounts = -1;
     string umiDedup = "connected";
+    string guideAnchor = "not_applicable"; // Effective policy for this library
     int maxBarcodeMismatches = -1;
     int featureN = -1;
     int barcodeN = -1;
     int consumerThreadsPerSet = -1;
     int searchThreads = -1;
     int readBufferLines = -1;
+    string barcodePrior = "matched";
+    double barcodePseudocount = 1.0;
     double minPosterior = -1.0;
     long long maxReads = -1; // <=0 means unlimited
     bool legacyCbRescue = false;

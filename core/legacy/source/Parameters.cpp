@@ -794,6 +794,7 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignFeatureOffset", &pfMulti.crAssignFeatureOffset));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignLimitSearch", &pfMulti.crAssignLimitSearch));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignUmiDedup", &pfMulti.crAssignUmiDedup));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignGuideAnchor", &pfMulti.crAssignGuideAnchor));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignMinCounts", &pfMulti.crAssignMinCounts));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignMaxBarcodeMismatches", &pfMulti.crAssignMaxBarcodeMismatches));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignFeatureN", &pfMulti.crAssignFeatureN));
@@ -803,6 +804,8 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignReadBufferLines", &pfMulti.crAssignReadBufferLines));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignCbqMode", &pfMulti.crAssignCbqMode));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignBgzfMode", &pfMulti.crAssignBgzfMode));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignBarcodePrior", &pfMulti.crAssignBarcodePrior));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignBarcodePseudocount", &pfMulti.crAssignBarcodePseudocountInput));
     parArray.push_back(new ParameterInfoScalar<double>(-1, -1, "crAssignMinPosterior", &pfMulti.crAssignMinPosterior));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignLegacyCbRescue", &pfMulti.crAssignLegacyCbRescue));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignSkipQcOutputs", &pfMulti.crAssignSkipQcOutputs));
@@ -2223,6 +2226,28 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
 
     if (pfMulti.crAssignUmiDedup != "connected" && pfMulti.crAssignUmiDedup != "legacy") {
         exitWithError("ERROR: --crAssignUmiDedup must be connected or legacy\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+
+    if (pfMulti.crAssignBarcodePrior != "matched" && pfMulti.crAssignBarcodePrior != "exact") {
+        exitWithError("ERROR: --crAssignBarcodePrior must be matched or exact\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+    if (pfMulti.crAssignBarcodePrior == "exact" && pfMulti.crAssignLegacyCbRescue) {
+        exitWithError("ERROR: --crAssignBarcodePrior exact requires --crAssignLegacyCbRescue 0\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+    {
+        istringstream value(pfMulti.crAssignBarcodePseudocountInput);
+        if (!(value >> pfMulti.crAssignBarcodePseudocount) || !value.eof() ||
+            !isfinite(pfMulti.crAssignBarcodePseudocount) || pfMulti.crAssignBarcodePseudocount < 0) {
+            exitWithError("ERROR: --crAssignBarcodePseudocount must be finite and nonnegative\n",
+                          std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+        }
+    }
+
+    if (pfMulti.crAssignGuideAnchor != "auto" && pfMulti.crAssignGuideAnchor != "exact") {
+        exitWithError("ERROR: --crAssignGuideAnchor must be auto or exact\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
 

@@ -57,6 +57,7 @@ void free_feature_arrays(feature_arrays *features) {
     free(features->feature_suffix_anchor_lengths);
     free(features->feature_offsets);
     free(features->mismatched_feature_indices);
+    free(features->guide_layouts);
     free(features);
 }
 

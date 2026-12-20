@@ -8,6 +8,7 @@
 #include "globals.h"
 // Function prototypes for file I/O operations
 feature_arrays* read_features_file(const char* filename);
+int pf_enable_exact_guide_anchor(feature_arrays *features, char *message, size_t size);
 int get_feature_line_sizes(char *line, int nameIndex, int seqIndex, int patternIndex, int idIndex, int featureTypeIndex, int *name_size, int *seq_size, int *code_size, int *anchor_size, int *suffix_anchor_size, int *id_size, int *type_size, int *maxFeatureLength);
 void process_feature_line(char *line, int nameIndex, int seqIndex, int patternIndex, int idIndex, int featureTypeIndex, feature_arrays *myfeatures, int count);
 feature_arrays* allocate_feature_arrays(int name_size, int seq_size, int code_size, int anchor_size, int suffix_anchor_size, int id_size, int type_size, int count, int maxFeatureLength);

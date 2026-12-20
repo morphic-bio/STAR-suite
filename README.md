@@ -6,10 +6,12 @@ Its experimental RNA-only modes quantify gene expression in fixed-layout SPLiT-s
 
 The integration results in **substantial speedups** (STAR Suite 1.9.4: **1.6–4.2x for bulk RNA-seq** against an external stepwise pipeline; against Cell Ranger 9.0.1, **3.9x for scRNA-seq**, **4.8–5.8x for Perturb-seq**, and **17–23x for Flex** from the delivered FASTQ, up to **42x** from CBQ input) and a simplified toolchain that can be **installed through pre-compiled binaries** for researchers and agents. **No new external dependencies** are required; the suite is built entirely with the existing STAR toolchain and vendored components. **This is a drop-in replacement for the STAR aligner.**
 
-**STAR Suite v1.14.0** adds optional within-feature UMI correction for
-feature libraries and fixes exclusive counting at stringency 1,000 or higher.
-Connected components remain the default.
-[Release notes and reprocessing guidance](docs/RELEASE_NOTES_v1.14.0.md).
+[**STAR Suite v1.14.1**](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.14.1)
+changes the optional legacy UMI tie rule and adds independent controls for
+guide anchors and cell barcode evidence. Connected counting and automatic
+guide search remain the defaults. Reprocess legacy feature reads to adopt
+the new rule. See the [release notes](docs/RELEASE_NOTES_v1.14.1.md)
+and [reproduction settings](docs/feature_barcodes.md#cell-barcode-rescue).
 The benchmark results below retain their measured release identities.
 GitHub Releases also provides Ubuntu 22.04- and 24.04-built `.deb`
 packages from the same source revision.
@@ -503,6 +505,8 @@ Key flags:
 - `--crAssignConsumerThreads 32`: Provision PF worker pool to full host budget.
 - `--crAssignSearchThreads 1`: Per-consumer search-thread mode.
 - `--crAssignUmiDedup connected|legacy` selects feature UMI correction before calling. The default is `connected`, including with `--defaultCrCompat yes`. See [rules, recipes and verification](docs/feature_barcodes.md#feature-umi-correction).
+- `--crAssignGuideAnchor auto|exact` independently controls the [adjacent guide pattern check](docs/feature_barcodes.md#guide-anchor-matching). The default `auto` preserves the configured search.
+- `--crAssignBarcodePrior matched|exact` and `--crAssignBarcodePseudocount` control [feature-library cell barcode rescue](docs/feature_barcodes.md#cell-barcode-rescue). Defaults are `matched` and `1`.
 - `--crMinUmi`: Minimum UMI threshold for CRISPR feature calling (default `3`; `--defaultCrCompat yes` sets `10`; the A375 benchmark used `10` and the MSK LARRY library `2`).
 - `--soloStrand`: Must match the gene-expression library: `Forward` for 10x 3', `Reverse` for 10x 5' libraries sequenced from read 2 only (Cell Ranger chemistry `SC5P-R2*`, e.g. A375).
 - `--soloCrGexFeature`: Control merged GEX source (`auto`, `gene`, `genefull`).

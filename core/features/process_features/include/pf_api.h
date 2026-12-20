@@ -158,6 +158,10 @@ void pf_config_set_stringency(pf_config *config, int stringency);
 void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled);
 void pf_config_set_min_counts(pf_config *config, int min_counts);
 void pf_config_set_min_posterior(pf_config *config, double min_posterior);
+/* "matched" (default) or "exact" (all exact input cell barcodes).
+ * Returns 0 on success, -1 for an invalid source or pseudocount.
+ * Exact support is frozen and cannot use immediate-update CB rescue. */
+int pf_config_set_barcode_prior(pf_config *config, const char *source, double pseudocount);
 void pf_config_set_legacy_cb_rescue(pf_config *config, int enable);
 void pf_config_set_feature_offset(pf_config *config, int offset);
 void pf_config_set_barcode_offset(pf_config *config, int offset);
@@ -193,6 +197,9 @@ void pf_config_set_use_feature_offset_array(pf_config *config, int enable);
 void pf_config_set_strict_offset_check(pf_config *config, int enable);
 void pf_config_set_use_feature_anchor_search(pf_config *config, int enable);
 void pf_config_set_require_feature_anchor_match(pf_config *config, int enable);
+/* Scan complete patterns before Hamming matching. Exact mode disables
+ * offset learning and requires a fixed anchor base on every row. */
+void pf_config_set_exact_guide_anchor(pf_config *config, int enable);
 void pf_config_set_feature_mode_bootstrap_reads(pf_config *config, int n_reads);
 void pf_config_set_use_hot_hash(pf_config *config, int enable);
 void pf_config_set_skip_heatmaps(pf_config *config, int enable);

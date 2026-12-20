@@ -23,11 +23,136 @@ make feature-barcodes-tools
 This target is a compatibility alias and builds the same
 `core/features/process_features` tools.
 
+## Guide anchor matching
+
+The pattern in a guide reference specifies sequence beside the guide
+barcode `(BC)`. A read can match the guide exactly and differ in the
+adjacent sequence. Select how STAR handles that read independently of
+UMI correction.
+
+| STAR option | Eligible reads in CRISPR Guide Capture |
+|---|---|
+| `--crAssignGuideAnchor auto` (default) | Preserve the configured search. After learning positions STAR can accept a guide without a matching flank. |
+| `--crAssignGuideAnchor exact` | Find the reference flanks anywhere on the read, then match the enclosed or adjacent guide by Hamming distance. |
+
+With bootstrap enabled, `auto` learns offsets from anchored observations.
+After learning, the limited search checks the learned positions and
+one base on either side. It applies the guide mismatch limit without
+rechecking flanks. Fixed-length panels search the union of learned
+windows. Mixed-length panels search each guide at its learned window.
+A shifted guide with complete flanks outside the windows can still
+match in `exact` mode.
+
+With `exact`, STAR skips offset learning and scans each distinct
+combination of prefix, suffix and guide length from the first read.
+Every guide needs a pattern with at least one fixed A, C, G or T.
+Pattern N is a wildcard. For `ACNT(BC)TAGC` both flanks must match
+at the same occurrence. Truncated flanks and windows are ineligible.
+
+Only guides with that layout compete at a matching position. STAR
+scores substitutions inside the guide using the configured Hamming
+limit. For example, a limit of one allows one substitution in the guide
+and requires all fixed flank bases to match. The guide N limit applies
+only inside its window. Each permitted N can take the reference base
+without using a substitution. For example, with both limits set to one,
+`ACGGAN` matches `ACGTAC` at distance one. The fourth base differs and
+the N can take C. The smallest distance wins across occurrences.
+Different guides tied at that distance make the read ambiguous. Repeated
+best occurrences of one guide count once. This search precedes barcode
+rescue and UMI counting. It allows no insertions or deletions.
+
+For example, keep one-step UMI correction while varying the read rule.
+
+```sh
+--crAssignUmiDedup legacy --crAssignGuideAnchor auto
+--crAssignUmiDedup legacy --crAssignGuideAnchor exact
+```
+
+Both settings also work with `connected`. For a Multiomics build that
+includes this STAR revision, put `--crAssignGuideAnchor,exact` in
+`[processing-options]`. Inspect `guideAnchor` in each
+`assignBarcodes.api_run.txt`. It records `auto`, `exact` or
+`not_applicable`. The anchor-first search also records
+`guideAnchorRule=anchor_first_hamming_v1` and `featureModeBootstrapReads=0`.
+STAR leaves other library types and split reads with
+`star_feature_search_mode=free` unchanged. Imported matrices have no
+reads to check. Guide libraries are identified by their configured role,
+including when a per-library reference uses Custom labels.
+
+For a standalone guide panel use `assignBarcodes --guide_anchor exact`,
+`star_feature_call --guide-anchor exact` or
+`pf_config_set_exact_guide_anchor(config, 1)`. These entry points apply
+the search to the entire supplied reference. A read-level check requires
+extracting features again from reads.
+
+## Cell barcode rescue
+
+Three choices are independent. Guide matching selects reads from the
+feature sequence. Cell barcode rescue uses the barcode read. UMI grouping
+runs after rescue. In particular, an exact **barcode prior** can be used
+with automatic **guide search**.
+
+| STAR option | Effect on ambiguous cell barcodes in read-based feature libraries |
+|---|---|
+| `--crAssignBarcodePrior matched` (default) | Count feature-matched reads with valid UMIs and exact or uniquely corrected cell barcodes. By default STAR freezes these counts before resolving pending reads. |
+| `--crAssignBarcodePrior exact` | Count every exact A/C/G/T whitelist barcode in the library input to the counter, including records without a feature match or usable UMI. Exclude corrections from this evidence. |
+| `--crAssignBarcodePseudocount 1` (default) | Add this finite nonnegative amount to each candidate, including those without observations. Use `0.5` for half-count smoothing. |
+| `--crAssignMaxBarcodeMismatches 7` | Allow up to seven candidate barcodes one substitution away. A larger candidate set fails rescue. This example overrides the counter default of three. |
+
+For competing candidates, weight each by
+`(observed reads + pseudocount) × 10^(-Q/10)`, using Phred Q at the
+differing position. Divide by the sum of all weights. The posterior
+must exceed `--crAssignMinPosterior` (default 0.975). Zero total
+weight leaves the read unresolved. A unique one-substitution candidate
+still follows the direct correction path. With the new settings, identical
+qualities cancel before weighting, so multiplying every weight by a
+common factor cannot round a boundary case up. The original matched
+prior with a pseudocount of one keeps STAR Suite v1.14.0 arithmetic.
+For example, equal-quality candidates with 38 and zero supporting reads
+give 39/40. Floating-point rounding of the weighted ratio can put this
+boundary just above the cutoff, so some such reads are accepted.
+
+The exact prior applies the configured barcode offset and namespace
+translation and counts each original input once, including during
+bootstrap. It requires `--crAssignLegacyCbRescue 0`, which disables
+sequential updating. Either UMI mode can use it. The additional
+exact-count table is allocated only when used.
+
+The [A375 and MSK comparison](FEATURE_GUIDE_AND_UMI_DECISIONS.md#barcode-rescue-and-guide-search)
+used the following STAR equivalents for the legacy and exact row.
+These are settings selected on those two libraries.
+
+```sh
+--crAssignUmiDedup legacy --crAssignGuideAnchor exact \
+--crAssignMaxHamming 1 --crAssignFeatureN 1 --crAssignBarcodeN 1 \
+--crAssignMaxBarcodeMismatches 7 --crAssignMinPosterior 0.975 \
+--crAssignBarcodePrior exact --crAssignBarcodePseudocount 0.5 \
+--crAssignLegacyCbRescue 0
+```
+
+For the connected and automatic row replace the first two options with
+`--crAssignUmiDedup connected --crAssignGuideAnchor auto`. All rows require extraction from reads.
+A saved matrix cannot supply additional barcode observations.
+
+| Interface | Example arguments for cell barcode rescue |
+|---|---|
+| `assignBarcodes` | `--barcode_prior exact --barcode_pseudocount 0.5 --max_barcode_mismatches 7` |
+| `star_feature_call` extraction | `--barcode-prior exact --barcode-pseudocount 0.5 --max-barcode-mismatches 7` |
+| C API | `pf_config_set_barcode_prior(cfg, "exact", 0.5)` and `pf_config_set_max_barcode_mismatches(cfg, 7)` |
+
+Check `barcodePrior`, `barcodePseudocount`, `maxBarcodeMismatches`,
+`minPosterior` and `legacyCbRescue` in `assignBarcodes.api_run.txt`.
+The counter logs effective settings under `[pf-cb]`. ADT quantification
+records `barcode_prior` and `barcode_pseudocount` in
+`protein_quant_summary.json`.
+
 ## Feature UMI correction
 
 STAR applies `--crAssignUmiDedup connected|legacy` to every read-based
 feature library in the run. The default is `connected`. Each library's
-`assignBarcodes.api_run.txt` records `umiDedup`. For a Multiomics experiment
+`assignBarcodes.api_run.txt` records `umiDedup` and `umiDedupRule`.
+The rule identifies `connected_v1` or `legacy_one_hop_max_lex_v2`.
+The ADT summary uses `umi_dedup` and `umi_dedup_rule`. For a Multiomics experiment
 with this STAR revision, add `--crAssignUmiDedup,legacy` under
 `[processing-options]`. Imported count tables bypass UMI processing.
 
@@ -35,7 +160,7 @@ Use `assignBarcodes --umi_dedup legacy` or `star_feature_call --umi-dedup legacy
 for standalone extraction. For the C API call
 `pf_config_set_legacy_umi_dedup(config, 1)` before initializing the context.
 See the [counting rules](../core/features/process_features/README.md#umi-de-duplication)
-and [release notes](RELEASE_NOTES_v1.14.0.md).
+and [tie decision and evidence](FEATURE_GUIDE_AND_UMI_DECISIONS.md).
 
 ### Selecting a mode in recipes
 
@@ -50,10 +175,16 @@ and [release notes](RELEASE_NOTES_v1.14.0.md).
 Use a Multiomics checkout for the two combined catalog harnesses. The
 `star_suite_dir` field names the checkout containing the harness. Select a
 Multiomics build containing STAR Suite 1.14.0 or later. For historical
-reproduction, retain the original executable and leave the setting unset.
+reproduction, retain the original executable and the recorded mode.
+Check the build revision when a receipt lacks a rule identifier.
 
-With legacy correction, a weaker UMI may move one substitution within
-the same feature. The one-base test compares UMIs. At default stringency
+With legacy correction, each UMI and its one-substitution neighbors
+compete within the same feature using original read support. The revised rule
+breaks equal support by choosing the lexicographically largest sequence
+(A < C < G < T). Version 1.14.0 retained the original UMI in such ties.
+Record the build revision as well as the mode. Recompute from feature reads
+to apply the change. The subsequent vote between features still discards
+ties for first. At default stringency
 a 4–3–2 split on one corrected cell and UMI gives one molecule to the
 four-read feature. A 4–4–2 split gives none. Guide sequence matching,
 `--soloUMIdedup` for RNA and `--crMinUmi` for calling are separate settings.

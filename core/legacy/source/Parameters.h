@@ -820,6 +820,7 @@ class Parameters {
             int crAssignFeatureOffset;      // Optional: pass --feature_constant_offset to assignBarcodes (default: unset)
             int crAssignLimitSearch;        // Optional: pass --limit_search to assignBarcodes; -2 means unset
             string crAssignUmiDedup;        // Feature UMI grouping and vote (connected or legacy)
+            string crAssignGuideAnchor;     // Optional per-read guide pattern check
             int crAssignMinCounts;          // Optional: pass --min_counts to assignBarcodes (default: unset)
             int crAssignMaxBarcodeMismatches; // Optional: pass --max_barcode_mismatches (default: unset)
             int crAssignFeatureN;           // Optional: pass --feature_n to assignBarcodes (default: unset)
@@ -829,6 +830,9 @@ class Parameters {
             int crAssignReadBufferLines;    // Optional: PF reader queue lines (default: unset)
             string crAssignBgzfMode;        // auto|off|range for PF FASTQ, independent of GEX input
             string crAssignCbqMode;         // auto|stream|range for CBQ feature assignment
+            string crAssignBarcodePrior;
+            string crAssignBarcodePseudocountInput;
+            double crAssignBarcodePseudocount;
             double crAssignMinPosterior;    // Optional: pass --min_posterior (default: unset)
             int crAssignLegacyCbRescue;     // Optional: pass legacy order-dependent pending CB rescue mode
             int crAssignSkipQcOutputs;      // Skip feature histograms/heatmaps in assignBarcodes outputs

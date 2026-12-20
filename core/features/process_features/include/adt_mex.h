@@ -23,6 +23,8 @@ typedef struct {
     int max_hamming_distance;
     int stringency;
     int legacy_umi_dedup;
+    int exact_barcode_prior;
+    double barcode_pseudocount;
     const char *command_line;
 } pf_adt_mex_config;
 

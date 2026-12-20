@@ -1,3 +1,12 @@
+star-suite (1.14.1-1) unstable; urgency=medium
+
+  * Resolve within-feature legacy ties by largest UMI sequence and record
+    the counting rule. Reset traversal state and reuse component storage.
+  * Add optional exact guide anchoring and independent barcode evidence
+    and pseudocount controls. Preserve connected counting by default.
+
+ -- STAR-suite Maintainers <maintainers@biodepot.example>  Sun, 20 Dec 2026 20:40:00 +0000
+
 star-suite (1.14.0-1) unstable; urgency=medium
 
   * Add optional within-feature UMI correction and unique-maximum voting

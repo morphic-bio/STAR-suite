@@ -2444,6 +2444,21 @@ crAssignUmiDedup           connected
                             connected ... pool one-substitution connected components (default)
                             legacy    ... correct weaker UMIs within each feature, then keep the sole read leader
 
+crAssignGuideAnchor        auto
+    string:                 guide read eligibility, independent of UMI grouping
+                            auto  ... preserve the configured feature search (default)
+                            exact ... scan for the anchor before matching adjacent guides by Hamming distance
+                                      in CRISPR Guide Capture libraries, except free-search split reads
+
+crAssignBarcodePrior       matched
+    string:                 support for ambiguous feature-library cell barcodes
+                            matched ... feature-matched reads with exact or uniquely corrected barcodes
+                            exact   ... exact whitelist observations before feature and UMI validation
+                                        requires crAssignLegacyCbRescue 0
+
+crAssignBarcodePseudocount 1
+    float:                  nonnegative support added to every barcode candidate before quality weighting
+
 crAssignLegacyCbRescue     0
     int:                    pending CB rescue mode for assignBarcodes.
                             0 ... default deterministic frozen-pass rescue (order-independent).

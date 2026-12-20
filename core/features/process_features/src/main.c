@@ -49,6 +49,7 @@ static void print_usage(const char *prog){
     fprintf(stderr, "      --strict-offset-check         Error (instead of warn) on heterogeneous feature offsets\n");
     fprintf(stderr, "      --use_feature_anchor_search   Find pattern anchor via strstr before matching features\n");
     fprintf(stderr, "      --require_feature_anchor_match Require anchor match (no fallback search)\n");
+    fprintf(stderr, "      --guide_anchor auto|exact     Scan flanks before guide Hamming matching with exact (default auto)\n");
     fprintf(stderr, "      --feature_mode_bootstrap_reads <int> Bootstrap N reads to learn per-feature offsets\n");
     fprintf(stderr, "      --use_hot_hash                Enable thread-local hot d0 hash cache\n");
     fprintf(stderr, "      --skip_heatmaps               Skip heatmap generation while keeping histograms\n");
@@ -60,7 +61,9 @@ static void print_usage(const char *prog){
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
-    fprintf(stderr, "      --max_barcode_mismatches <int> Max mismatches to rescue sequence barcode (default 3)\n");
+    fprintf(stderr, "      --max_barcode_mismatches <int> Candidate limit at one substitution (default 3)\n");
+    fprintf(stderr, "      --barcode_prior matched|exact  Support from matched reads (default) or all exact cell barcodes\n");
+    fprintf(stderr, "      --barcode_pseudocount <float>  Add to each candidate before quality weighting (default 1)\n");
     fprintf(stderr, "      --legacy-cb-rescue       Use legacy order-dependent pending barcode rescue\n");
     fprintf(stderr, "      --feature_n         <int>     Max 'N' bases allowed in feature sequence (default 1)\n");
     fprintf(stderr, "      --barcode_n         <int>     Max 'N' bases allowed in sequence barcode (default 1)\n");
@@ -147,6 +150,7 @@ int main(int argc, char *argv[])
     char keep_existing=0;
     uint16_t stringency=1;
     int legacy_umi_dedup=0;
+    int exact_guide_anchor=0;
     uint16_t min_counts=0;
     int read_buffer_lines=READ_BUFFER_LINES;
     int average_read_length=AVERAGE_READ_LENGTH;
@@ -154,6 +158,8 @@ int main(int argc, char *argv[])
     int feature_constant_offset_explicit=0;  /* track if user provided --feature_constant_offset */
     int barcode_constant_offset=0;
     double min_posterior=MIN_POSTERIOR;
+    double barcode_pseudocount = 1.0;
+    int exact_barcode_prior = 0;
     int use_feature_offset_array_cli=0;
     int use_feature_anchor_search_cli=0;
     int require_feature_anchor_match_cli=0;
@@ -206,6 +212,9 @@ int main(int argc, char *argv[])
         {"threads", required_argument, 0, 't'},
         {"search_threads", required_argument, 0, 'S'},
         {"umi_dedup", required_argument, 0, 56},
+        {"guide_anchor", required_argument, 0, 57},
+        {"barcode_prior", required_argument, 0, 58},
+        {"barcode_pseudocount", required_argument, 0, 59},
         {"stringency", required_argument, 0, 's'},
         {"min_counts", required_argument, 0, 'i'},
         {"umi_length",required_argument , 0, 'u'},
@@ -317,6 +326,26 @@ int main(int argc, char *argv[])
                 }
                 break;
             case 'm': maxHammingDistance=atoi(optarg); break;
+            case 58:
+                if (!strcmp(optarg, "exact")) exact_barcode_prior = 1;
+                else if (!strcmp(optarg, "matched")) exact_barcode_prior = 0;
+                else { fprintf(stderr, "--barcode_prior must be matched or exact\n"); return 1; }
+                break;
+            case 59: {
+                char *end;
+                errno = 0;
+                barcode_pseudocount = strtod(optarg, &end);
+                if (end == optarg || *end || errno || !isfinite(barcode_pseudocount) || barcode_pseudocount < 0) {
+                    fprintf(stderr, "--barcode_pseudocount must be finite and nonnegative\n");
+                    return 1;
+                }
+                break;
+            }
+            case 57:
+                if (!strcmp(optarg, "auto")) exact_guide_anchor = 0;
+                else if (!strcmp(optarg, "exact")) exact_guide_anchor = 1;
+                else { fprintf(stderr, "--guide_anchor must be auto or exact\n"); return 1; }
+                break;
             case 56:
                 if (!strcmp(optarg, "connected")) legacy_umi_dedup = 0;
                 else if (!strcmp(optarg, "legacy")) legacy_umi_dedup = 1;
@@ -483,6 +512,19 @@ int main(int argc, char *argv[])
             default: print_usage(argv[0]); return 1;
         }
     }
+    if (exact_barcode_prior && legacy_cb_rescue) {
+        fprintf(stderr, "--barcode_prior exact cannot use --legacy-cb-rescue\n");
+        return 1;
+    }
+    if (exact_guide_anchor) {
+        char message[512];
+        if (!pf_enable_exact_guide_anchor(features, message, sizeof(message))) {
+            fprintf(stderr, "--guide_anchor exact: %s\n", message);
+            return 1;
+        }
+        feature_mode_bootstrap_reads_cli = 0;
+        fprintf(stderr, "guideAnchor=exact guideAnchorRule=anchor_first_hamming_v1\n");
+    }
     if (use_feature_offset_array_cli) {
         use_feature_offset_array = 1;
     }
@@ -550,7 +592,8 @@ int main(int argc, char *argv[])
         return 1;
     }
     
-    if (!use_feature_offset_array_cli && !feature_constant_offset_explicit && features && feature_offsets) {
+    if (!exact_guide_anchor && !use_feature_offset_array_cli && !feature_constant_offset_explicit &&
+        features && feature_offsets) {
         /* Auto-detect: scan feature_offsets for heterogeneity */
         int offset_counts[256] = {0};  /* count occurrences of each offset 0-255 */
         int max_offset_seen = -1;
@@ -818,6 +861,8 @@ int main(int argc, char *argv[])
             args.read_buffer_lines = read_buffer_lines;
             args.average_read_length = average_read_length;
             args.min_posterior = min_posterior;
+            args.barcode_pseudocount = barcode_pseudocount;
+            args.exact_barcode_prior = exact_barcode_prior;
             args.legacy_cb_rescue = legacy_cb_rescue;
             args.consumer_threads_per_set = consumer_threads_per_set;
             args.bgzf_mode = bgzf_mode;

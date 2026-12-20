@@ -1,9 +1,13 @@
 # scripts/
 
-For STAR Suite 1.14.0 feature benchmarks and demos, set
+For STAR Suite 1.14.1 feature benchmarks and demos, set
 `STAR_FEATURE_UMI_DEDUP=legacy` to enable within-feature UMI correction.
 Unset it to preserve existing commands. See the
 [mode and verification guide](../docs/feature_barcodes.md#feature-umi-correction).
+
+Version 1.14.1 changes the legacy UMI tie rule. Record the build and
+`umiDedupRule`. Selecting legacy alone leaves guide anchors and barcode
+evidence at their defaults. See the [separate settings](../docs/feature_barcodes.md#cell-barcode-rescue).
 
 Suite-level helper scripts for STAR-suite. These are standalone tools that
 support preflight validation, QC, parity checking, downstream processing, and

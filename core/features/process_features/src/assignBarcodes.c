@@ -13,6 +13,7 @@
 #include "../include/heatmap.h"
 #include "../include/pf_counts.h"
 #include "../include/pf_umi_legacy.h"
+#include "../include/pf_umi_rule.h"
 #include "../include/mex_writer.h"
 #include "../include/barcode_filter.h"
 #include "adt_mex.h"
@@ -2480,10 +2481,18 @@ int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_s
 static void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
                               uint16_t stringency, uint16_t min_counts, int legacy);
 
+static void reset_umi_visits(khash_t(u64ptr) *raw) {
+    for (khint_t k = kh_begin(raw); k != kh_end(raw); ++k) {
+        if (kh_exist(raw, k)) ((feature_umi_counts *)kh_val(raw, k))->visited = 0;
+    }
+}
+
 int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts,
                         uint16_t stringency, uint16_t min_counts, int legacy) {
+    // A previous pass over the same raw counts may have used either mode.
+    reset_umi_visits(hashes->sequence_umi_hash);
     pf_umi_groups groups = {0};
-    if (legacy && pf_group_legacy_umis(hashes, &groups)) return -1;
+    int status = 0;
     uint32_t clique_counts[number_of_features+1];
     uint64_t multi_feature_umis = 0;
     
@@ -2505,15 +2514,10 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
         feature_umi_counts *umi_counts = (feature_umi_counts*)kh_val(hashes->sequence_umi_hash, k);
         
         if (umi_counts->counts) ++multi_feature_umis;
-        if (legacy ? !groups.heads[k] : umi_counts->visited) continue;
-        memset(clique_counts, 0, sizeof(clique_counts));
-        if (legacy) {
-            for (size_t j = groups.heads[k]; j; j = groups.votes[j].next) {
-                const pf_umi_vote *vote = &groups.votes[j];
-                clique_counts[vote->feature] += vote->reads;
-            }
-        } else {
-            find_connected_component(lookup_key, clique_counts, hashes);
+        if (umi_counts->visited) continue;
+        if (legacy && pf_group_legacy_component(hashes->sequence_umi_hash, k, &groups)) {
+            status = -1;
+            break;
         }
 
         uint32_t bcode_key = feature_barcode_key(umi_counts->sequence_umi_code, barcode_code_length);
@@ -2539,55 +2543,71 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
             } else {
                 temp_deduped_hash = (khash_t(u32u32)*)kh_val(barcode_to_deduped_counts, k4);
             }
-            int trace = 0;
-            char bcode_str[FEATURE_LABEL_SIZE(barcode_code_length)];
-            char umi_str[4 * umi_code_length + 1];
-            if (pf_trace_dedup_enabled) {
-                unsigned char *code8 = (unsigned char *)&lookup_key;
-                code2string(code8, bcode_str, barcode_code_length);
-                code2string(code8 + barcode_code_length, umi_str, umi_code_length);
-                if (pf_trace_dedup_count_enabled) {
-                    if (pf_trace_dedup_count_bc1[0] &&
-                        strcmp(bcode_str, pf_trace_dedup_count_bc1) == 0) {
-                        pf_trace_dedup_count1++;
-                    } else if (pf_trace_dedup_count_bc2[0] &&
-                               strcmp(bcode_str, pf_trace_dedup_count_bc2) == 0) {
-                        pf_trace_dedup_count2++;
+            // All destinations in this component have the same cell barcode.
+            // Connected casts one pooled vote. Legacy votes once per occupied UMI.
+            for (size_t i = 1; i <= (legacy ? groups.size : 1); ++i) {
+                memset(clique_counts, 0, sizeof(clique_counts));
+                if (legacy) {
+                    const pf_umi_destination *dest = &groups.nodes[i];
+                    if (!dest->head) continue;
+                    lookup_key = kh_key(hashes->sequence_umi_hash, dest->bucket);
+                    for (size_t j = dest->head; j; j = groups.votes[j].next) {
+                        const pf_umi_vote *vote = &groups.votes[j];
+                        clique_counts[vote->feature] += vote->reads;
                     }
+                } else {
+                    find_connected_component(lookup_key, clique_counts, hashes);
                 }
-                if (!pf_trace_dedup_list ||
-                    pf_trace_list_contains(pf_trace_dedup_list, bcode_str)) {
-                    trace = 1;
-                    fprintf(pf_trace_dedup_fp,
-                            "DEDUP clique bc=%s umi=%s\n",
-                            bcode_str, umi_str);
-                    fprintf(pf_trace_dedup_fp, "  counts:");
-                    for (int i = 1; i < number_of_features + 1; i++) {
-                        if (clique_counts[i]) {
-                            fprintf(pf_trace_dedup_fp, " %d:%u", i, clique_counts[i]);
+                int trace = 0;
+                char bcode_str[FEATURE_LABEL_SIZE(barcode_code_length)];
+                char umi_str[4 * umi_code_length + 1];
+                if (pf_trace_dedup_enabled) {
+                    unsigned char *code8 = (unsigned char *)&lookup_key;
+                    code2string(code8, bcode_str, barcode_code_length);
+                    code2string(code8 + barcode_code_length, umi_str, umi_code_length);
+                    if (pf_trace_dedup_count_enabled) {
+                        if (pf_trace_dedup_count_bc1[0] &&
+                            strcmp(bcode_str, pf_trace_dedup_count_bc1) == 0) {
+                            pf_trace_dedup_count1++;
+                        } else if (pf_trace_dedup_count_bc2[0] &&
+                                   strcmp(bcode_str, pf_trace_dedup_count_bc2) == 0) {
+                            pf_trace_dedup_count2++;
                         }
                     }
-                    fprintf(pf_trace_dedup_fp, "\n");
+                    if (!pf_trace_dedup_list ||
+                        pf_trace_list_contains(pf_trace_dedup_list, bcode_str)) {
+                        trace = 1;
+                        fprintf(pf_trace_dedup_fp,
+                                "DEDUP clique bc=%s umi=%s\n",
+                                bcode_str, umi_str);
+                        fprintf(pf_trace_dedup_fp, "  counts:");
+                        for (int i = 1; i < number_of_features + 1; i++) {
+                            if (clique_counts[i]) {
+                                fprintf(pf_trace_dedup_fp, " %d:%u", i, clique_counts[i]);
+                            }
+                        }
+                        fprintf(pf_trace_dedup_fp, "\n");
+                    }
+                }
+                if (trace) {
+                    pf_trace_dedup_active = 1;
+                    pf_trace_dedup_barcode = bcode_str;
+                    pf_trace_dedup_umi = umi_str;
+                } else {
+                    pf_trace_dedup_active = 0;
+                    pf_trace_dedup_barcode = NULL;
+                    pf_trace_dedup_umi = NULL;
+                }
+                pf_current_dedup_barcode_key = s_key;
+                add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts, legacy);
+                pf_current_dedup_barcode_key = 0;
+                if (trace) {
+                    pf_trace_dedup_active = 0;
+                    pf_trace_dedup_barcode = NULL;
+                    pf_trace_dedup_umi = NULL;
                 }
             }
-            if (trace) {
-                pf_trace_dedup_active = 1;
-                pf_trace_dedup_barcode = bcode_str;
-                pf_trace_dedup_umi = umi_str;
-            } else {
-                pf_trace_dedup_active = 0;
-                pf_trace_dedup_barcode = NULL;
-                pf_trace_dedup_umi = NULL;
-            }
-            pf_current_dedup_barcode_key = s_key;
-            add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts, legacy);
-            pf_current_dedup_barcode_key = 0;
-            if (trace) {
-                pf_trace_dedup_active = 0;
-                pf_trace_dedup_barcode = NULL;
-                pf_trace_dedup_umi = NULL;
-            }
-            
+
             // If still empty after deduping, remember this barcode for cleanup
             if (kh_size(temp_deduped_hash) == 0) {
                 int ret;
@@ -2597,7 +2617,14 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
         }
     }
     
-    pf_free_umi_groups(&groups);
+    if (legacy) {
+        pf_free_umi_groups(&groups);
+        if (status) {
+            reset_umi_visits(hashes->sequence_umi_hash);
+            kh_destroy(u32ptr, empty_candidates);
+            return status;
+        }
+    }
     // --- FINAL CLEAN-UP SWEEP ---
     // Remove barcodes that are truly empty after all deduping is complete
     if (pf_trace_dedup_count_enabled) {
@@ -3461,12 +3488,13 @@ int find_variant_match(unsigned char *code, int sequence_index, unsigned char *c
     }
     return number_of_variants;
 }
-void process_pending_barcodes( data_structures *hashes, memory_pool_collection *pools, statistics *stats, double min_posterior, int legacy_cb_rescue){
+void process_pending_barcodes( data_structures *hashes, memory_pool_collection *pools, statistics *stats, double min_posterior, int legacy_cb_rescue, const sample_args *sample){
     unmatched_barcodes_features_block *current_entry_block = stats->unmatched_list.first_entry;
 
-    if (legacy_cb_rescue) {
+    /* A separate exact-input table cannot change when a rescue is applied. */
+    if (legacy_cb_rescue || (sample && sample->exact_barcode_prior)) {
         while (current_entry_block != NULL) {
-            unsigned char *retcode = find_best_posterior_match(current_entry_block, number_of_features, min_posterior, stats, hashes);
+            unsigned char *retcode = find_best_posterior_match(current_entry_block, sample, min_posterior, stats, hashes);
             if (retcode != 0) {
                 unmatched_barcodes_features current_entry;
                 read_unmatched_barcodes_features_block(current_entry_block, &current_entry);
@@ -3491,7 +3519,7 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
     size_t selections_cap = 0;
 
     while (current_entry_block != NULL) {
-        unsigned char *retcode = find_best_posterior_match(current_entry_block, number_of_features, min_posterior, stats, hashes);
+        unsigned char *retcode = find_best_posterior_match(current_entry_block, sample, min_posterior, stats, hashes);
         if (retcode != 0) {
             if (selections_n == selections_cap) {
                 size_t new_cap = (selections_cap == 0) ? 1024 : (selections_cap * 2);
@@ -3517,7 +3545,7 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
                     current_entry_block = current_entry_block->next;
                     while (current_entry_block != NULL) {
                         unsigned char *legacy_retcode =
-                            find_best_posterior_match(current_entry_block, number_of_features, min_posterior, stats, hashes);
+                            find_best_posterior_match(current_entry_block, sample, min_posterior, stats, hashes);
                         if (legacy_retcode != 0) {
                             unmatched_barcodes_features legacy_entry;
                             read_unmatched_barcodes_features_block(current_entry_block, &legacy_entry);
@@ -3548,7 +3576,7 @@ void process_pending_barcodes( data_structures *hashes, memory_pool_collection *
     }
     free(selections);
 }
-unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *entry_block, int number_of_features, double min_posterior, statistics *stats, data_structures *hashes){
+unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *entry_block, const sample_args *sample, double min_posterior, statistics *stats, data_structures *hashes){
     unmatched_barcodes_features entry_struct;
     unmatched_barcodes_features *entry=&entry_struct;
     read_unmatched_barcodes_features_block(entry_block, entry);
@@ -3557,7 +3585,15 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
     }
     double priors[max_barcode_mismatches+1];
     double evidence[max_barcode_mismatches+1];
-    int total_counts_arr[max_barcode_mismatches+1];
+    double total_counts_arr[max_barcode_mismatches+1];
+    const double pseudocount = sample ? sample->barcode_pseudocount : 1.0;
+    /* For the new priors, cancel a common quality factor before rounding.
+     * E.g. 19.5 / 20 equals the cutoff 0.975, but scaling both weights by
+     * the Q40 error rate can push their ratio above it. Preserve the
+     * historical arithmetic for matched support with a full pseudocount. */
+    int cancel_quality = (sample && sample->exact_barcode_prior) || pseudocount != 1.0;
+    for (int i = 1; cancel_quality && i < entry->number_of_closest_barcodes; ++i)
+        cancel_quality = entry->Qscores[i] == entry->Qscores[0];
     double total_evidence = 0.0;
     int trace = 0;
     char obs_barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
@@ -3583,20 +3619,24 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
         }
     }
     for (int i=0; i<entry->number_of_closest_barcodes; i++){
-        //find counts for the barcode
-        int total_counts=1;
-        unsigned char* barcode =(entry->closest_barcodes) + i*barcode_code_length;
-        uint32_t bcode_key = feature_barcode_key(barcode, barcode_code_length);
-        khint_t k = kh_get(u32ptr, hashes->filtered_hash, bcode_key);
-        if (k != kh_end(hashes->filtered_hash)){
-            feature_counts *s = (feature_counts*)kh_val(hashes->filtered_hash, k);
-            khint_t k0 = kh_get(u32u32, s->counts, 0);
-            if (k0 != kh_end(s->counts)) {
-                total_counts += kh_val(s->counts, k0);
+        unsigned char *barcode = entry->closest_barcodes + i * barcode_code_length;
+        const uint32_t key = feature_barcode_key(barcode, barcode_code_length);
+        double total_counts = pseudocount;
+        if (sample && sample->exact_barcode_prior) {
+            if (hashes->exact_barcodes) {
+                khint_t k = kh_get(u64u64, hashes->exact_barcodes, key);
+                if (k != kh_end(hashes->exact_barcodes)) total_counts += kh_val(hashes->exact_barcodes, k);
+            }
+        } else {
+            khint_t k = kh_get(u32ptr, hashes->filtered_hash, key);
+            if (k != kh_end(hashes->filtered_hash)) {
+                feature_counts *s = (feature_counts*)kh_val(hashes->filtered_hash, k);
+                khint_t k0 = kh_get(u32u32, s->counts, 0);
+                if (k0 != kh_end(s->counts)) total_counts += kh_val(s->counts, k0);
             }
         }
         total_counts_arr[i] = total_counts;
-        priors[i]= pow(10,-0.1*(entry->Qscores[i]-33));
+        priors[i] = cancel_quality ? 1.0 : pow(10, -0.1 * (entry->Qscores[i] - 33));
         evidence[i]=(double) total_counts * priors[i];
         total_evidence+=evidence[i];
     }
@@ -3610,14 +3650,14 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
             unsigned char *cand = (entry->closest_barcodes) + i * barcode_code_length;
             code2string(cand, cand_barcode, barcode_code_length);
             fprintf(pf_trace_rescue_fp,
-                    "  cand[%d]=%s q=%u phred=%d total=%d prior=%.6e evidence=%.6e posterior=%.6e\n",
+                    "  cand[%d]=%s q=%u phred=%d total=%.17g prior=%.6e evidence=%.6e posterior=%.6e\n",
                     i, cand_barcode, (unsigned int)entry->Qscores[i],
                     (int)entry->Qscores[i] - 33, total_counts_arr[i],
                     priors[i], evidence[i],
                     (total_evidence > 0.0) ? (evidence[i] / total_evidence) : 0.0);
         }
     }
-    for (int i = 0; i < entry->number_of_closest_barcodes; i++) {
+    for (int i = 0; total_evidence > 0 && i < entry->number_of_closest_barcodes; i++) {
         double posteriors = evidence[i] / total_evidence;
         if(posteriors > min_posterior){
             stats->pending_recovered++;
@@ -4132,6 +4172,40 @@ size_t barcode_code2number(unsigned char *code){
     unsigned char *key = (unsigned char*)kh_val(whitelist_hash, k);
     return (key-whitelist)/barcode_code_length+1;
 }
+/* Store only exact whitelist observations. One table per worker avoids
+ * locking on the read path. A failed table invalidates the whole sample. */
+static void add_exact_support(data_structures *hashes, uint32_t key, uint64_t n) {
+    if (hashes->prior_failed) return;
+    if (!hashes->exact_barcodes) {
+        hashes->exact_barcodes = kh_init(u64u64);
+        if (!hashes->exact_barcodes) {
+            hashes->prior_failed = 1;
+            return;
+        }
+    }
+    int inserted;
+    khint_t k = kh_put(u64u64, hashes->exact_barcodes, key, &inserted);
+    if (inserted < 0) hashes->prior_failed = 1;
+    else if (inserted) kh_val(hashes->exact_barcodes, k) = n;
+    else kh_val(hashes->exact_barcodes, k) += n;
+}
+
+/* Observe the original barcode once, before any feature/UMI filter or
+ * correction. Bootstrap replay bypasses this step. */
+static void record_exact_barcode(data_structures *hashes, char *read, int offset) {
+    if (offset < 0 || strlen(read) < (size_t)offset + barcode_length ||
+        !check_sequence(read + offset, barcode_length)) return;
+    char bases[barcode_length + 1];
+    memcpy(bases, read + offset, barcode_length);
+    bases[barcode_length] = '\0';
+    if (translate_NXT) translate_nxt_inplace(bases, barcode_length);
+    unsigned char code[barcode_code_length];
+    string2code(bases, barcode_length, code);
+    const uint32_t key = feature_barcode_key(code, barcode_code_length);
+    if (kh_get(u32ptr, whitelist_hash, key) != kh_end(whitelist_hash))
+        add_exact_support(hashes, key, 1);
+}
+
 int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint16_t match_position, data_structures *hashes, memory_pool_collection *pools, statistics *stats, int barcode_constant_offset){
     char *sequence = feature_barcode_start(lines[0], barcode_constant_offset, barcode_length, umi_length);
     if (!sequence) {
@@ -4317,7 +4391,15 @@ int checkAndCorrectBarcode(char **lines, int maxN, uint32_t feature_index, uint1
 
 void finalize_processing(feature_arrays *features, data_structures *hashes, char *directory, memory_pool_collection *pools, statistics *stats, uint16_t stringency, uint16_t min_counts, double min_posterior, int legacy_cb_rescue, khash_t(strptr)* filtered_barcodes_hash, int skip_emptydrops, int emptydrops_failure_fatal, int expected_cells, int emptydrops_use_fdr, int skip_qc_outputs, int *error_out, sample_args *sample){
     pf_phase_clock phase_clock = pf_phase_now();
-    process_pending_barcodes(hashes, pools, stats, min_posterior, legacy_cb_rescue);
+    if (hashes->prior_failed) {
+        fprintf(stderr, "Error: cannot allocate exact cell barcode evidence\n");
+        if (error_out) *error_out = 1;
+        return;
+    }
+    fprintf(stderr, "[pf-cb] prior=%s pseudocount=%.17g max_candidates=%d min_posterior=%.17g feature_n=%d\n",
+            sample && sample->exact_barcode_prior ? "exact" : "matched",
+            sample ? sample->barcode_pseudocount : 1.0, max_barcode_mismatches, min_posterior, max_feature_n);
+    process_pending_barcodes(hashes, pools, stats, min_posterior, legacy_cb_rescue, sample);
     phase_clock = pf_phase_report("pending_barcode_rescue", directory, phase_clock);
     double elapsed_time = get_time_in_seconds() - stats->start_time;
     fprintf(stderr, "Finished processing %ld reads in %.2f seconds (%.1f thousand reads/second)\n", stats->number_of_reads, elapsed_time, stats->number_of_reads / (double)elapsed_time / 1000.0);
@@ -4327,8 +4409,8 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
 
     // Create and populate the deduped counts using modular pf_counts API.
     int legacy = sample && sample->legacy_umi_dedup;
-    fprintf(stderr, "[pf-umi] mode=%s stringency=%u min_counts=%u\n",
-            legacy ? "legacy" : "connected", stringency, min_counts);
+    fprintf(stderr, "[pf-umi] mode=%s stringency=%u min_counts=%u rule=%s\n",
+            legacy ? "legacy" : "connected", stringency, min_counts, pf_umi_rule(legacy));
     pf_counts_result *counts_result = pf_build_deduped_counts_mode(
         hashes, features->number_of_features, stringency, min_counts, legacy);
     phase_clock = pf_phase_report("umi_dedup", directory, phase_clock);
@@ -4491,6 +4573,8 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
         hash_cfg.base.max_hamming_distance = sample->maxHammingDistance;
         hash_cfg.base.stringency = stringency;
         hash_cfg.base.legacy_umi_dedup = sample->legacy_umi_dedup;
+        hash_cfg.base.exact_barcode_prior = sample->exact_barcode_prior;
+        hash_cfg.base.barcode_pseudocount = sample->barcode_pseudocount;
         hash_cfg.base.command_line = adt_command_line[0] ? adt_command_line : NULL;
         hash_cfg.hash_demux_mode = sample->hash_demux_mode;
         hash_cfg.hash_feature_selector = sample->hash_feature_selector;
@@ -4938,7 +5022,7 @@ static void pf_bootstrap_uniform_anchor_search(
     }
 }
 
-static void process_feature_sequence_internal(char *sequence, feature_arrays *features, int maxHammingDistance, int nThreads, int feature_constant_offset, int max_feature_n, uint32_t *feature_index, int *hamming_distance, char *matching_sequence, uint16_t *match_position, statistics *stats, seq_hash_t *hot_d0) {
+static void search_feature_sequence(char *sequence, feature_arrays *features, int maxHammingDistance, int nThreads, int feature_constant_offset, int max_feature_n, uint32_t *feature_index, int *hamming_distance, char *matching_sequence, uint16_t *match_position, statistics *stats, seq_hash_t *hot_d0) {
     const size_t read_len = strlen(sequence);
     if (feature_mode_bootstrap_reads > 0 && features && features->feature_offsets &&
         feature_mode_hist && feature_mode_offsets && pf_has_anchor_arrays(features)) {
@@ -5618,6 +5702,127 @@ static void process_feature_sequence_internal(char *sequence, feature_arrays *fe
     }
 }
 
+/* A pattern match defines the whole candidate window. Guide bases outside
+ * that window cannot compete, including a shorter guide with a different
+ * flank. Rank all valid occurrences, even ones far from the modal offset. */
+static void search_anchored_guides(const char *sequence, feature_arrays *features,
+                                   int max_hd, int max_n, uint32_t *feature_index,
+                                   int *distance, char *match, uint16_t *position,
+                                   statistics *stats) {
+    const int read_len = (int)strcspn(sequence, "\r\n");
+    const int count = features->number_of_features;
+    int best = max_hd + 1, winner = 0, best_pos = 0, tied = 0;
+    int saw_n = 0, rejected_n = 0;
+    for (int i = 0; i < count; ) {
+        const pf_guide_layout *group = features->guide_layouts + i;
+        i += group->group_size;
+        const int left = (int)strlen(group->prefix);
+        const int right = (int)strlen(group->suffix);
+        const int len = group->length;
+        if (left + len + right > read_len) continue;
+        const int prefix = left && strpbrk(group->prefix, "ACGTacgt");
+        const char *anchor = prefix ? group->prefix : group->suffix;
+        int from = 0, hit;
+        while ((hit = pf_find_anchor_position(sequence, read_len, anchor,
+                                              prefix ? left : right, from)) >= 0) {
+            from = hit + 1;
+            const int pos = prefix ? hit + left : hit - len;
+            if (pos < left || pos + len + right > read_len) continue;
+            if (prefix && right && !pf_anchor_matches_at(sequence, read_len, pos + len,
+                                                          group->suffix, right)) continue;
+            if (!prefix && left && !pf_anchor_matches_at(sequence, read_len, pos - left,
+                                                          group->prefix, left)) continue;
+
+            const char *query = sequence + pos;
+            int ns = 0, valid = 1;
+            for (int k = 0; k < len; ++k) {
+                if (query[k] == 'N') ++ns;
+                else if (query[k] != 'A' && query[k] != 'C' &&
+                         query[k] != 'G' && query[k] != 'T') valid = 0;
+            }
+            if (!valid) continue;
+            saw_n |= ns > 0;
+            if (ns > max_n) {
+                rejected_n = 1;
+                continue;
+            }
+            int candidate = 0, hd = max_hd + 1, ambiguous = 0;
+            /* The fixed-length lookup needs the active panel, unique keys
+             * and a complete table for the requested distance. A hit in
+             * another layout must never mask an eligible guide. */
+            const int covered = max_hd == 0 ||
+                (max_hd == 1 && features->feature_hamming_le1_enabled) ||
+                (max_hd == 2 && features->feature_hamming_le2_enabled);
+            if (!ns && covered && group->group_size == count &&
+                len <= MAX_FIXED_KEY_SEQ_LENGTH_128 &&
+                feature_code_hash_mode == features->code_hash_mode &&
+                (feature_code_hash_mode == SEQ_KEY_64 ?
+                 feature_code_hash.h64 == features->feature_code_hash.h64 :
+                 feature_code_hash.h128 == features->feature_code_hash.h128) &&
+                seq_hash_size(&features->feature_code_hash, features->code_hash_mode) == (khint_t)count) {
+                candidate = pf_single_offset_hash_search(query, len, features, max_hd,
+                                                          NULL, &hd, &ambiguous);
+            } else {
+                /* Permitted Ns can expand to the reference base. Minimize over
+                 * those expansions directly, without allocating 4^N strings. */
+                for (int j = 0; j < group->group_size; ++j) {
+                    const int idx = group[j].index;
+                    const char *ref = features->feature_sequences[idx];
+                    int d = 0;
+                    for (int k = 0; k < len; ++k) {
+                        d += query[k] != 'N' && query[k] != ref[k];
+                        if (d > hd || d > max_hd) break;
+                    }
+                    if (d < hd) {
+                        candidate = idx + 1;
+                        hd = d;
+                        ambiguous = 0;
+                    } else if (d == hd) {
+                        ambiguous = 1;
+                    }
+                }
+            }
+            if (hd > max_hd || hd > best) continue;
+            if (hd < best) {
+                best = hd;
+                winner = candidate;
+                best_pos = pos;
+                tied = ambiguous;
+            } else if (ambiguous || candidate != winner) {
+                tied = 1;
+            }
+        }
+    }
+    *feature_index = tied ? 0 : (uint32_t)winner;
+    *distance = best;
+    *position = *feature_index ? (uint16_t)best_pos : 0;
+    match[0] = '\0';
+    if (*feature_index) {
+        const int len = features->feature_lengths[winner-1];
+        memcpy(match, sequence + best_pos, len);
+        match[len] = '\0';
+    }
+    pf_stats_record_resolve(stats, saw_n, tied ? PF_RESOLVE_REASON_AMBIGUOUS_TIE :
+                            winner ? PF_RESOLVE_REASON_RESOLVED :
+                            rejected_n ? PF_RESOLVE_REASON_TOO_MANY_N : PF_RESOLVE_REASON_NO_HIT);
+}
+
+static void process_feature_sequence_internal(char *sequence, feature_arrays *features,
+                                              int maxHammingDistance, int nThreads,
+                                              int feature_constant_offset, int max_feature_n,
+                                              uint32_t *feature_index, int *hamming_distance,
+                                              char *matching_sequence, uint16_t *match_position,
+                                              statistics *stats, seq_hash_t *hot_d0) {
+    if (features && features->guide_layouts) {
+        search_anchored_guides(sequence, features, maxHammingDistance, max_feature_n,
+                               feature_index, hamming_distance, matching_sequence, match_position, stats);
+        return;
+    }
+    search_feature_sequence(sequence, features, maxHammingDistance, nThreads,
+                            feature_constant_offset, max_feature_n, feature_index,
+                            hamming_distance, matching_sequence, match_position, stats, hot_d0);
+}
+
 void process_feature_sequence(char *sequence, feature_arrays *features, int maxHammingDistance, int nThreads, int feature_constant_offset, int max_feature_n, uint32_t *feature_index, int *hamming_distance, char *matching_sequence, uint16_t *match_position, statistics *stats) {
     process_feature_sequence_internal(sequence, features, maxHammingDistance, nThreads,
                                       feature_constant_offset, max_feature_n,
@@ -5848,6 +6053,8 @@ int pf_direct_consumer_process_views(pf_direct_consumer_state *state,
     int missing_flag = 0;
     int barcode_ok = 0;
 
+    if (sample_args->exact_barcode_prior && !sample_args->probe_only)
+        record_exact_barcode(hashes, state->barcode_lines[0], barcode_constant_offset);
     if (state->forward_lines && state->reverse_lines) {
         char *sequences[2] = {0, 0};
         int orientations[2] = {0, 0};
@@ -6162,6 +6369,8 @@ void *consume_reads(void *arg) {
             int missing_flag=0;
             int barcode_ok = 0;
             int deferred_bootstrap_replay = 0;
+            if (sample_args->exact_barcode_prior && !sample_args->probe_only)
+                record_exact_barcode(hashes, barcode_lines[0], barcode_constant_offset);
             if (forward_lines && reverse_lines) {
                 char *sequences[2]={0,0};
                 int orientations[2]={0,0};
@@ -6598,6 +6807,13 @@ void merge_process_feature_thread_data(data_structures *dst_hashes,
                                        statistics *src_stats) {
     (void)src_pool;
     merge_stats(dst_stats, src_stats);
+    dst_hashes->prior_failed |= src_hashes->prior_failed;
+    if (src_hashes->exact_barcodes) {
+        khash_t(u64u64) *table = src_hashes->exact_barcodes;
+        for (khint_t i = kh_begin(table); i != kh_end(table); ++i) {
+            if (kh_exist(table, i)) add_exact_support(dst_hashes, kh_key(table, i), kh_val(table, i));
+        }
+    }
 
     merge_context ctx;
     ctx.dst_pool = dst_pool;
@@ -6842,32 +7058,8 @@ void process_files_in_sample(sample_args *args) {
     phase_clock = pf_phase_report("read_assign_and_join", args->directory, phase_clock);
     // Merge data from all threads into the first thread's data structures
     for (int i = 1; i < nconsumers; i++) {
-        merge_stats(&args->stats[0], &args->stats[i]);
-        
-        merge_context ctx;
-        ctx.dst_pool = args->pools[0];
-
-        ctx.dst_hash = args->hashes[0].filtered_hash;
-        khint_t k;
-        for (k = kh_begin(args->hashes[i].filtered_hash); k != kh_end(args->hashes[i].filtered_hash); ++k) {
-            if (!kh_exist(args->hashes[i].filtered_hash, k)) continue;
-            merge_feature_counts(kh_key(args->hashes[i].filtered_hash, k), kh_val(args->hashes[i].filtered_hash, k), &ctx);
-        }
-
-        ctx.dst_hash = args->hashes[0].sequence_umi_hash;
-        for (k = kh_begin(args->hashes[i].sequence_umi_hash); k != kh_end(args->hashes[i].sequence_umi_hash); ++k) {
-            if (!kh_exist(args->hashes[i].sequence_umi_hash, k)) continue;
-            merge_feature_umi_counts(kh_key(args->hashes[i].sequence_umi_hash, k), kh_val(args->hashes[i].sequence_umi_hash, k), &ctx);
-        }
-        
-        ctx.dst_hash = args->hashes[0].unique_features_match;
-        for (k = kh_begin(args->hashes[i].unique_features_match); k != kh_end(args->hashes[i].unique_features_match); ++k) {
-            if (!kh_exist(args->hashes[i].unique_features_match, k)) continue;
-            merge_feature_sequences(kh_key(args->hashes[i].unique_features_match, k), kh_val(args->hashes[i].unique_features_match, k), &ctx);
-        }
-
-        merge_unmatched_barcodes(&args->stats[0].unmatched_list, &args->stats[i].unmatched_list, args->pools[0]);
-        merge_queues(args->hashes[0].neighbors_queue, args->hashes[i].neighbors_queue);
+        merge_process_feature_thread_data(&args->hashes[0], args->pools[0], &args->stats[0],
+                                          &args->hashes[i], args->pools[i], &args->stats[i]);
 
         // After deep copying all data from thread i, we can free its data structures
         // and its memory pool, as they are no longer needed.
@@ -6905,6 +7097,8 @@ void process_files_in_sample(sample_args *args) {
 }
 
 void initialize_data_structures(data_structures *hashes){
+    hashes->exact_barcodes = NULL;
+    hashes->prior_failed = 0;
     hashes->filtered_hash = kh_init(u32ptr);
     hashes->unique_features_match = kh_init(strptr); // Keys/Values are memory-pooled
     hashes->sequence_umi_hash = kh_init(u64ptr);
@@ -6918,6 +7112,7 @@ void initialize_data_structures(data_structures *hashes){
     init_queue(hashes->neighbors_queue);
 }
 void destroy_data_structures(data_structures *hashes){
+    if (hashes->exact_barcodes) kh_destroy(u64u64, hashes->exact_barcodes);
     if (hashes->neighbors_queue){
         if (hashes->neighbors_queue->data)free_queue(hashes->neighbors_queue);
         free(hashes->neighbors_queue);

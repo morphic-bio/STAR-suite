@@ -112,7 +112,9 @@ mates is used. Multiple mate-producing positions are rejected as ambiguous.
 | `-s`, `--stringency` | `[int]` | Stringency for UMI deduplication. See [UMI de-duplication](#umi-de-duplication) section for details. | `1` |
 | `-i`, `--min_counts` | `[int]` | Minimum read count for a UMI clique to be considered for counting. | `0` |
 | `-M`, `--min_posterior` | `[float]` | Minimum posterior probability to rescue a barcode with sequencing errors. | `0.975` |
-| `--max_barcode_mismatches` | `[int]` | Maximum number of mismatches allowed to rescue a sequence barcode. | `3` |
+| `--max_barcode_mismatches` | `[int]` | Maximum number of whitelist candidates one substitution away. Exceeding the cap rejects rescue. | `3` |
+| `--barcode_prior` | `matched` or `exact` | Estimate support from matched reads or all exact whitelist observations. | `matched` |
+| `--barcode_pseudocount` | `[float]` | Finite nonnegative support added to each candidate before quality weighting. | `1` |
 | `--feature_n` | `[int]` | Maximum number of 'N' bases allowed in a feature sequence. | `1` |
 | `--barcode_n` | `[int]` | Maximum number of 'N' bases allowed in a sequence barcode. | `1` |
 | `--max_reads` | `[long]` | Maximum number of reads to process from each FASTQ file. | `0` (all) |
@@ -167,6 +169,25 @@ mates is used. Multiple mate-producing positions are rejected as ambiguous.
     /path/to/sample2_fastqs/
 ```
 This command processes two samples located in separate directories. It uses 32 available threads, forking up to 8 sample-processing jobs at a time.
+
+## Anchor-first guide search
+
+`--guide_anchor auto` preserves the configured search. With learned offsets
+it checks the limited window (center and ±1) without requiring fresh
+flank matches, including for eligible imperfect guides. Use
+`--guide_anchor exact` to scan every read for complete reference flanks,
+then compare the adjacent guide bases at each occurrence. Each pattern
+needs `(BC)` and at least one fixed A, C, G or T. Pattern N is a wildcard.
+The guide N and Hamming limits apply independently inside the guide window.
+With `--feature_n 1 -m 1`, a read can have one N and one substitution
+at another position. The matcher uses the minimum Hamming distance over
+possible replacements of the N. The unique best guide within the
+Hamming limit wins. A tie between guides drops the
+read. Repeated occurrences of one winning guide count once.
+
+Exact search skips offset detection and bootstrap learning. A guide can
+appear at a new position or first appear late in a library. UMI grouping
+is independent. See [STAR integration and examples](../../../docs/feature_barcodes.md#guide-anchor-matching).
 
 ## Feature Offset Detection
 
@@ -285,6 +306,15 @@ The exhaustive search (fast-Hamming) is the fallback behind the hash tables. It 
 
 ## Error correction
 ### Sequence barcodes
+For ambiguous barcodes, `--barcode_prior matched` uses the feature-matched
+reads with valid UMIs and exact or uniquely corrected barcodes.
+`--barcode_prior exact` instead counts exact input barcodes once before
+feature and UMI validation. It cannot be combined with `--legacy-cb-rescue`.
+Both choices work with either UMI grouping rule. For example,
+`--barcode_prior exact --barcode_pseudocount 0.5 --max_barcode_mismatches 7`
+keeps unseen candidates in the posterior with half a count each.
+See [the weighting rule and STAR options](../../../docs/feature_barcodes.md#cell-barcode-rescue).
+
 The error correction handles Ns (unknown base pairs) and sequencing errors. To take into account sequencing errors, a barcode can be at most 1 base pair different from a single valid barcode and then it will be assigned to that barcode. If there are multiple barcodes, then we look at the quality scores and the number of barcodes variants observed and find the most likely match for the barcode based on the posterior probability. This is described in the Cell Ranger documentation.
 To handle N's the user specifies a maximum number of Ns (`--barcode_n`) that are tolerated. All the possible base pairs are substituted for an N and then compared to see if a unique barcode is found.
 ### Feature barcodes
@@ -303,13 +333,25 @@ and UMI after read assignment and cell barcode correction.
   Join UMIs one substitution apart, including through chains of neighbors.
   Sum read support by feature within each connected component.
 - **`--umi_dedup legacy`** compares raw UMIs within each cell and feature.
-  Move a weaker UMI's reads to its uniquely strongest one-substitution
-  neighbor if that neighbor has more reads. Use original counts and make
-  one simultaneous pass. Equal support or a tie between strongest neighbors
-  leaves the source unchanged. Regroup by cell and corrected UMI and sum
+  For each UMI, consider itself and its one-substitution neighbors.
+  Choose the UMI with the most original reads for this feature. On a tie,
+  choose the lexicographically largest UMI (A < C < G < T). Move the
+  reads once, simultaneously. Regroup by cell and corrected UMI and sum
   support by feature. A 4–3–2 split gives the first feature one molecule.
   A 4–4–2 split gives none. The one-base comparison is between UMIs.
   Feature sequence matching still uses `-m`.
+
+The legacy tie rule above is a change since v1.14.0, which kept the source
+when no single neighbor was strictly stronger than all other candidates.
+For example, with one read each on two neighboring UMIs of the same guide,
+the new rule yields one count. If one UMI has more reads, its depth takes
+priority over sequence order. The tie rule applies only within a feature.
+Routing uses the raw counts after barcode rescue. Temporary storage is
+reused for each connected component, including isolated UMIs.
+
+The `[pf-umi]` log line identifies the rule as `legacy_one_hop_max_lex_v2`
+or `connected_v1`. STAR receipts record `umiDedupRule` and ADT provenance
+records `umi_dedup_rule`. See the [comparison on saved inputs](../../../docs/FEATURE_GUIDE_AND_UMI_DECISIONS.md).
 
 ### Voting within each group
 

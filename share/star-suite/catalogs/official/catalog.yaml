@@ -1,7 +1,7 @@
 schema: biodepot.recipe_catalog/v1
 id: starsuite-official
 namespace: starsuite.official
-version: "1.14.0"
+version: "1.14.1"
 workflows:
   - id: starsuite.official/slam-pe-100k-smoke
     logical_id: slam_pe_100k_smoke
@@ -60,7 +60,7 @@ workflows:
 
   - id: starsuite.official/catatac-trimodal-e2e-smoke
     logical_id: catatac-trimodal-e2e-smoke
-    version: "1.14.0"
+    version: "1.14.1"
     title: CAT-ATAC trimodal downsample smoke
     summary: Compatibility recipe for public RNA, ATAC, and guide fixture validation.
     kind: shell_workflow
@@ -71,7 +71,7 @@ workflows:
 
   - id: starsuite.official/dogma-hiv-four-arm-e2e-smoke
     logical_id: dogma-hiv-four-arm-e2e-smoke
-    version: "1.14.0"
+    version: "1.14.1"
     title: DOGMA-HIV four-arm downsample smoke
     summary: Compatibility recipe for public RNA, ATAC, ADT, and state fixture validation.
     kind: shell_workflow

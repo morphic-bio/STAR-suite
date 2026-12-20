@@ -278,6 +278,8 @@ if [[ -z "${STAR_RUN}" || ! -d "${STAR_RUN}" ]]; then
   exit 1
 fi
 
+verify_feature_umi "$STAR_RUN" "$RUN_RECORD"
+
 if [[ "${RUN_SIGNAC_PROFILE}" == "1" ]]; then
   SIG="${STAR_RUN}/signac_atac"
   mkdir -p "${SIG}"
