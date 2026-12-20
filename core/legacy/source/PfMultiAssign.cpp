@@ -1008,6 +1008,7 @@ static void writeApiRunSummary(const string& assignOut,
     out << "umiDedup=" << options.umiDedup << "\n";
     out << "umiDedupRule=" << pf_umi_rule(options.umiDedup == "legacy") << "\n";
     out << "guideAnchor=" << options.guideAnchor << "\n";
+    if (options.guideAnchor == "exact") out << "guideAnchorRule=anchor_first_hamming_v1\n";
     out << "featureModeBootstrapReads=" << options.featureModeBootstrapReads << "\n";
     out << "useFeatureAnchorSearch=" << options.useFeatureAnchorSearch << "\n";
     out << "requireFeatureAnchorMatch=" << options.requireFeatureAnchorMatch << "\n";

@@ -102,6 +102,13 @@ typedef struct feature_search_tables{
     seq_key_mode_t code_hash_mode;
 } feature_search_tables;
 
+/* Sorted once per exact guide reference. Identical layouts use one
+ * anchor scan even when thousands of guides share a pattern. */
+typedef struct {
+    const char *prefix, *suffix;
+    int length, index, group_size;
+} pf_guide_layout;
+
 typedef struct feature_arrays {
     int number_of_features;
     int max_length;
@@ -141,7 +148,7 @@ typedef struct feature_arrays {
     seq_hash_t feature_code_hash;
     seq_key_mode_t code_hash_mode;
     int code_hash_fixed_length;
-    int exact_guide_anchor; /* Validate the selected offset against its own pattern. */
+    pf_guide_layout *guide_layouts; /* NULL for the configured auto search. */
 } feature_arrays;
 
 typedef struct feature_counts {

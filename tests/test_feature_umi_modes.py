@@ -107,8 +107,10 @@ def test(star, root):
             counts = {int(r): int(v) for r, col, v in (row.split() for row in lines[1:])}
             expected = {1: 1} if mode == "connected" else {1: 2, 2: 1}
             if guide and anchor:
-                expected = {1: 2, 2: 1} if anchor == "exact" else {1: 3, 2: 2}
-                assert "featureModeBootstrapReads=" + str(bootstrap) in fields
+                expected = {1: 3, 2: 1, 3: 1} if anchor == "exact" else {1: 3, 2: 2}
+                effective = 0 if anchor == "exact" else bootstrap
+                assert "featureModeBootstrapReads=" + str(effective) in fields
+            assert ("guideAnchorRule=anchor_first_hamming_v1" in fields) == (policy == "exact")
             assert counts == expected, (mode, mex, counts, expected)
             print("PASS", mode, policy, receipt.parent.name, counts)
 
@@ -128,6 +130,9 @@ def test(star, root):
         ("ACTTCCAGATAC", "ACGT" + SEQUENCES[0] + "TACC"),
         ("GCAGATAATCTT", "TCGT" + SEQUENCES[1] + "TAGC"),
         ("CTTAACGACTCA", "ACTT" + "T" + SEQUENCES[0][1:] + "TAGC"),
+        # A guide beyond the learned window and a guide absent during learning.
+        ("ACTGCAGTATGC", "GGGGGACGT" + SEQUENCES[0] + "TAGC"),
+        ("AGGAGACTGTTA", "GGGGGACGT" + SEQUENCES[2] + "TAGC"),
     ]
     for mate in (1, 2):
         with gzip.open(root / f"guide/guide_R{mate}_001.fastq.gz", "wt") as f:
@@ -137,7 +142,7 @@ def test(star, root):
     for mode in ("connected", "legacy"):
         for anchor in ("auto", "exact"):
             check(mode, anchor)
-    # Mismatched flanks during learning cannot re-enter during replay.
+    # A different requested bootstrap size cannot change the exact search.
     check("legacy", "exact", bootstrap=5)
 
 

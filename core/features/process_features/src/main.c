@@ -49,7 +49,7 @@ static void print_usage(const char *prog){
     fprintf(stderr, "      --strict-offset-check         Error (instead of warn) on heterogeneous feature offsets\n");
     fprintf(stderr, "      --use_feature_anchor_search   Find pattern anchor via strstr before matching features\n");
     fprintf(stderr, "      --require_feature_anchor_match Require anchor match (no fallback search)\n");
-    fprintf(stderr, "      --guide_anchor auto|exact     Require flanks at the selected guide with exact (default auto)\n");
+    fprintf(stderr, "      --guide_anchor auto|exact     Scan flanks before guide Hamming matching with exact (default auto)\n");
     fprintf(stderr, "      --feature_mode_bootstrap_reads <int> Bootstrap N reads to learn per-feature offsets\n");
     fprintf(stderr, "      --use_hot_hash                Enable thread-local hot d0 hash cache\n");
     fprintf(stderr, "      --skip_heatmaps               Skip heatmap generation while keeping histograms\n");
@@ -497,7 +497,8 @@ int main(int argc, char *argv[])
             fprintf(stderr, "--guide_anchor exact: %s\n", message);
             return 1;
         }
-        fprintf(stderr, "guideAnchor=exact\n");
+        feature_mode_bootstrap_reads_cli = 0;
+        fprintf(stderr, "guideAnchor=exact guideAnchorRule=anchor_first_hamming_v1\n");
     }
     if (use_feature_offset_array_cli) {
         use_feature_offset_array = 1;

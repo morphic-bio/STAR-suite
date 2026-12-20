@@ -82,6 +82,62 @@ static int run_anchor_case(const char *tmp_dir, const char *case_name, const cha
     return 0;
 }
 
+static int check_read(feature_arrays *features, const char *read, int max_hd, int max_n,
+                      uint32_t expected, int pos, int distance) {
+    char sequence[LINE_LENGTH], matched[LINE_LENGTH];
+    strcpy(sequence, read);
+    int hd = -1;
+    uint32_t idx = 999;
+    uint16_t start = 999;
+    process_feature_sequence(sequence, features, max_hd, 1, 0, max_n,
+                             &idx, &hd, matched, &start, NULL);
+    TEST_ASSERT(idx == expected, read);
+    TEST_ASSERT(start == pos, read);
+    if (idx) {
+        TEST_ASSERT(hd == distance, read);
+        TEST_ASSERT(strlen(matched) == features->feature_lengths[idx - 1], read);
+        TEST_ASSERT(!strncmp(read+pos, matched, strlen(matched)), read);
+    } else {
+        TEST_ASSERT(!matched[0], read);
+    }
+    return 0;
+}
+
+static int test_anchor_first(const char *dir) {
+    char path[512], message[512];
+    snprintf(path, sizeof(path), "%s/layouts.csv", dir);
+    FILE *f = fopen(path, "w");
+    TEST_ASSERT(f, "open layout panel");
+    fputs("name,sequence,pattern\n"
+          "long1,ACGTAC,TTAA(BC)GG\n"
+          "long2,ACGTTC,TTAA(BC)GG\n"
+          "short,ACG,CCCC(BC)\n"
+          "right,TCGA,(BC)AANT\n"
+          "other,ACGTGC,GTCA(BC)\n", f);
+    fclose(f);
+    feature_arrays *panel = read_features_file(path);
+    TEST_ASSERT(pf_enable_exact_guide_anchor(panel,message,sizeof(message)), message);
+    /* The unanchored short exact hit and the unanchored long exact hit
+     * cannot win against a properly flanked guide or break a valid tie. */
+    TEST_ASSERT(!check_read(panel,"GTTTTTTTAAACGTAGGG",1,0,1,10,1), "shift");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTGCGG",1,0,0,0,0), "tie");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTAGGG",0,0,0,0,0), "zero ceiling");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTACGA",1,0,0,0,0), "bad second flank");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTACG\n",1,0,0,0,0), "truncated");
+    TEST_ASSERT(!check_read(panel,"GACGAAACT",1,0,4,1,1), "suffix");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTAGGGCCCCTCG",1,0,0,0,0), "different lengths tie");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTAGGGCCCCACG",1,0,3,16,0), "later exact");
+    TEST_ASSERT(!check_read(panel,"CCCCACGCCCCACG",1,0,3,4,0), "same guide twice");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTANGG",1,0,0,0,0), "no guide N");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTANGG",1,1,1,4,0), "permitted guide N");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTNCGG",1,1,0,0,0), "ambiguous guide N");
+    TEST_ASSERT(!check_read(panel,"TTAAACGTAGGGN",1,0,1,4,1), "outside N");
+    free_feature_arrays(panel);
+    feature_code_hash.h64 = NULL;
+    unlink(path);
+    return 0;
+}
+
 int main(void) {
     barcode_match_init();
     initialize_complement();
@@ -127,6 +183,7 @@ int main(void) {
     ) == 0, "prefix+suffix anchor case");
     printf("PASS\n");
 
+    TEST_ASSERT(test_anchor_first(tmp_dir) == 0, "anchor first");
     rmdir(tmp_dir);
     printf("All anchor pattern tests passed.\n");
     return 0;

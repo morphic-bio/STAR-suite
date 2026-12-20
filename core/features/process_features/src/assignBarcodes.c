@@ -5645,33 +5645,120 @@ static void search_feature_sequence(char *sequence, feature_arrays *features, in
     }
 }
 
-/* Keep candidate selection, its tie rules and position learning identical.
- * Apply the optional check before barcode rescue on every path, including
- * failed bootstrap reads replayed at the learned offsets. */
+/* A pattern match defines the whole candidate window. Guide bases outside
+ * that window cannot compete, including a shorter guide with a different
+ * flank. Rank all valid occurrences, even ones far from the modal offset. */
+static void search_anchored_guides(const char *sequence, feature_arrays *features,
+                                   int max_hd, int max_n, uint32_t *feature_index,
+                                   int *distance, char *match, uint16_t *position,
+                                   statistics *stats) {
+    const int read_len = (int)strcspn(sequence, "\r\n");
+    const int count = features->number_of_features;
+    int best = max_hd + 1, winner = 0, best_pos = 0, tied = 0;
+    int saw_n = 0, rejected_n = 0;
+    for (int i = 0; i < count; ) {
+        const pf_guide_layout *group = features->guide_layouts + i;
+        i += group->group_size;
+        const int left = (int)strlen(group->prefix);
+        const int right = (int)strlen(group->suffix);
+        const int len = group->length;
+        if (left + len + right > read_len) continue;
+        const int prefix = left && strpbrk(group->prefix, "ACGTacgt");
+        const char *anchor = prefix ? group->prefix : group->suffix;
+        int from = 0, hit;
+        while ((hit = pf_find_anchor_position(sequence, read_len, anchor,
+                                              prefix ? left : right, from)) >= 0) {
+            from = hit + 1;
+            const int pos = prefix ? hit + left : hit - len;
+            if (pos < left || pos + len + right > read_len) continue;
+            if (prefix && right && !pf_anchor_matches_at(sequence, read_len, pos + len,
+                                                          group->suffix, right)) continue;
+            if (!prefix && left && !pf_anchor_matches_at(sequence, read_len, pos - left,
+                                                          group->prefix, left)) continue;
+
+            const char *query = sequence + pos;
+            int ns = 0, valid = 1;
+            for (int k = 0; k < len; ++k) {
+                if (query[k] == 'N') ++ns;
+                else if (query[k] != 'A' && query[k] != 'C' &&
+                         query[k] != 'G' && query[k] != 'T') valid = 0;
+            }
+            if (!valid) continue;
+            saw_n |= ns > 0;
+            if (ns > max_n) {
+                rejected_n = 1;
+                continue;
+            }
+            int candidate = 0, hd = max_hd + 1, ambiguous = 0;
+            /* Use the panel-wide lookup only when every guide is eligible
+             * and every exact key is unique. Otherwise a global best hit
+             * could mask a valid match in this group. */
+            if (!ns && group->group_size == count &&
+                seq_hash_size(&features->feature_code_hash, features->code_hash_mode) == (khint_t)count) {
+                char window[LINE_LENGTH];
+                memcpy(window, query, len);
+                window[len] = '\0';
+                candidate = simple_hamming_search(features, window, max_hd, &hd);
+                ambiguous = !candidate && hd <= max_hd;
+            } else {
+                /* Permitted Ns can expand to the reference base. Minimize over
+                 * those expansions directly, without allocating 4^N strings. */
+                for (int j = 0; j < group->group_size; ++j) {
+                    const int idx = group[j].index;
+                    const char *ref = features->feature_sequences[idx];
+                    int d = 0;
+                    for (int k = 0; k < len; ++k) {
+                        d += query[k] != 'N' && query[k] != ref[k];
+                        if (d > hd || d > max_hd) break;
+                    }
+                    if (d < hd) {
+                        candidate = idx + 1;
+                        hd = d;
+                        ambiguous = 0;
+                    } else if (d == hd) {
+                        ambiguous = 1;
+                    }
+                }
+            }
+            if (hd > max_hd || hd > best) continue;
+            if (hd < best) {
+                best = hd;
+                winner = candidate;
+                best_pos = pos;
+                tied = ambiguous;
+            } else if (ambiguous || candidate != winner) {
+                tied = 1;
+            }
+        }
+    }
+    *feature_index = tied ? 0 : (uint32_t)winner;
+    *distance = best;
+    *position = *feature_index ? (uint16_t)best_pos : 0;
+    match[0] = '\0';
+    if (*feature_index) {
+        const int len = features->feature_lengths[winner-1];
+        memcpy(match, sequence + best_pos, len);
+        match[len] = '\0';
+    }
+    pf_stats_record_resolve(stats, saw_n, tied ? PF_RESOLVE_REASON_AMBIGUOUS_TIE :
+                            winner ? PF_RESOLVE_REASON_RESOLVED :
+                            rejected_n ? PF_RESOLVE_REASON_TOO_MANY_N : PF_RESOLVE_REASON_NO_HIT);
+}
+
 static void process_feature_sequence_internal(char *sequence, feature_arrays *features,
                                               int maxHammingDistance, int nThreads,
                                               int feature_constant_offset, int max_feature_n,
                                               uint32_t *feature_index, int *hamming_distance,
                                               char *matching_sequence, uint16_t *match_position,
                                               statistics *stats, seq_hash_t *hot_d0) {
+    if (features && features->guide_layouts) {
+        search_anchored_guides(sequence, features, maxHammingDistance, max_feature_n,
+                               feature_index, hamming_distance, matching_sequence, match_position, stats);
+        return;
+    }
     search_feature_sequence(sequence, features, maxHammingDistance, nThreads,
                             feature_constant_offset, max_feature_n, feature_index,
                             hamming_distance, matching_sequence, match_position, stats, hot_d0);
-    if (!*feature_index || !features->exact_guide_anchor) return;
-
-    const int j = (int)*feature_index - 1;
-    const int left = features->feature_anchor_lengths ? (int)features->feature_anchor_lengths[j] : 0;
-    const int right = features->feature_suffix_anchor_lengths ? (int)features->feature_suffix_anchor_lengths[j] : 0;
-    const int pos = *match_position;
-    const size_t len = strlen(sequence);
-    if ((left && !pf_anchor_matches_at(sequence, len, pos - left, features->feature_anchors[j], left)) ||
-        (right && !pf_anchor_matches_at(sequence, len, pos + features->feature_lengths[j],
-                                        features->feature_suffix_anchors[j], right))) {
-        *feature_index = 0;
-        *hamming_distance = maxHammingDistance + 1;
-        *match_position = 0;
-        matching_sequence[0] = '\0';
-    }
 }
 
 void process_feature_sequence(char *sequence, feature_arrays *features, int maxHammingDistance, int nThreads, int feature_constant_offset, int max_feature_n, uint32_t *feature_index, int *hamming_distance, char *matching_sequence, uint16_t *match_position, statistics *stats) {

@@ -205,7 +205,7 @@ static void pf_apply_context_globals(pf_context *ctx) {
     if (require_feature_anchor_match) {
         use_feature_anchor_search = 1;
     }
-    feature_mode_bootstrap_reads = ctx->config->feature_mode_bootstrap_reads;
+    feature_mode_bootstrap_reads = ctx->config->exact_guide_anchor ? 0 : ctx->config->feature_mode_bootstrap_reads;
     feature_mode_reads_seen = 0;
     feature_mode_bootstrap_done = 0;
     feature_mode_search_offsets_reset();
@@ -2358,7 +2358,7 @@ pf_error pf_direct_range_begin(pf_context *ctx,
                  "Direct range PF does not support legacy order-dependent CB rescue");
         return PF_ERR_INVALID_ARG;
     }
-    if (ctx->config->feature_mode_bootstrap_reads > 0) {
+    if (!ctx->config->exact_guide_anchor && ctx->config->feature_mode_bootstrap_reads > 0) {
         snprintf(ctx->error_buf, PF_ERROR_BUF_SIZE,
                  "Direct range PF requires explicit feature offsets; bootstrap offset mode is unsupported");
         return PF_ERR_INVALID_ARG;

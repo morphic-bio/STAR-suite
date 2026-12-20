@@ -2447,7 +2447,7 @@ crAssignUmiDedup           connected
 crAssignGuideAnchor        auto
     string:                 guide read eligibility, independent of UMI grouping
                             auto  ... preserve the configured feature search (default)
-                            exact ... require the selected guide's adjacent pattern on each read
+                            exact ... scan for the anchor before matching adjacent guides by Hamming distance
                                       in CRISPR Guide Capture libraries, except free-search split reads
 
 crAssignLegacyCbRescue     0

@@ -129,7 +129,7 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "  Extraction parameters:\n");
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
     fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default) or legacy\n");
-    fprintf(stderr, "    --guide-anchor MODE    Check the selected guide pattern, auto (default) or exact\n");
+    fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
     fprintf(stderr, "    --umi-length N          UMI length (default: 12)\n");
     fprintf(stderr, "    --max-hamming N         Max Hamming distance for matching (default: 2)\n");
     fprintf(stderr, "    --threads N             Number of threads (default: 8)\n");
@@ -176,7 +176,7 @@ static int run_extraction(const Config &cfg) {
     pf_config_set_umi_length(pf_cfg, cfg.umi_length);
     pf_config_set_legacy_umi_dedup(pf_cfg, cfg.legacy_umi_dedup);
     pf_config_set_exact_guide_anchor(pf_cfg, cfg.exact_guide_anchor);
-    if (cfg.exact_guide_anchor) fprintf(stderr, "guideAnchor=exact\n");
+    if (cfg.exact_guide_anchor) fprintf(stderr, "guideAnchor=exact guideAnchorRule=anchor_first_hamming_v1\n");
     pf_config_set_max_hamming_distance(pf_cfg, cfg.max_hamming);
     pf_config_set_threads(pf_cfg, cfg.threads);
     pf_config_set_consumer_threads(pf_cfg, cfg.consumer_threads);

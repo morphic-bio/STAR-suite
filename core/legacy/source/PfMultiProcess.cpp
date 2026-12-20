@@ -2651,6 +2651,12 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
                                  << " feature_search_mode=" << searchMode << "\n";
             }
 
+            if (runAssignOpts.guideAnchor == "exact") {
+                runAssignOpts.featureModeBootstrapReads = 0;
+                runAssignOpts.useFeatureAnchorSearch = true;
+                runAssignOpts.requireFeatureAnchorMatch = true;
+            }
+
             // --- Phase 1: Probe original whitelist to determine read namespace ---
             PfMultiAssign::WhitelistNormalizationResult wlInfo =
                 PfMultiAssign::normalizeWhitelistForAssign(whitelist, assignOut);
