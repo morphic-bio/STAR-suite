@@ -2483,7 +2483,7 @@ static void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *cliq
 int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts,
                         uint16_t stringency, uint16_t min_counts, int legacy) {
     pf_umi_groups groups = {0};
-    if (legacy && pf_group_legacy_umis(hashes, &groups)) return -1;
+    int status = 0;
     uint32_t clique_counts[number_of_features+1];
     uint64_t multi_feature_umis = 0;
     
@@ -2505,15 +2505,10 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
         feature_umi_counts *umi_counts = (feature_umi_counts*)kh_val(hashes->sequence_umi_hash, k);
         
         if (umi_counts->counts) ++multi_feature_umis;
-        if (legacy ? !groups.heads[k] : umi_counts->visited) continue;
-        memset(clique_counts, 0, sizeof(clique_counts));
-        if (legacy) {
-            for (size_t j = groups.heads[k]; j; j = groups.votes[j].next) {
-                const pf_umi_vote *vote = &groups.votes[j];
-                clique_counts[vote->feature] += vote->reads;
-            }
-        } else {
-            find_connected_component(lookup_key, clique_counts, hashes);
+        if (umi_counts->visited) continue;
+        if (legacy && pf_group_legacy_component(hashes->sequence_umi_hash, k, &groups)) {
+            status = -1;
+            break;
         }
 
         uint32_t bcode_key = feature_barcode_key(umi_counts->sequence_umi_code, barcode_code_length);
@@ -2539,55 +2534,71 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
             } else {
                 temp_deduped_hash = (khash_t(u32u32)*)kh_val(barcode_to_deduped_counts, k4);
             }
-            int trace = 0;
-            char bcode_str[FEATURE_LABEL_SIZE(barcode_code_length)];
-            char umi_str[4 * umi_code_length + 1];
-            if (pf_trace_dedup_enabled) {
-                unsigned char *code8 = (unsigned char *)&lookup_key;
-                code2string(code8, bcode_str, barcode_code_length);
-                code2string(code8 + barcode_code_length, umi_str, umi_code_length);
-                if (pf_trace_dedup_count_enabled) {
-                    if (pf_trace_dedup_count_bc1[0] &&
-                        strcmp(bcode_str, pf_trace_dedup_count_bc1) == 0) {
-                        pf_trace_dedup_count1++;
-                    } else if (pf_trace_dedup_count_bc2[0] &&
-                               strcmp(bcode_str, pf_trace_dedup_count_bc2) == 0) {
-                        pf_trace_dedup_count2++;
+            // All destinations in this component have the same cell barcode.
+            // Connected casts one pooled vote. Legacy votes once per occupied UMI.
+            for (size_t i = 1; i <= (legacy ? groups.size : 1); ++i) {
+                memset(clique_counts, 0, sizeof(clique_counts));
+                if (legacy) {
+                    const pf_umi_destination *dest = &groups.nodes[i];
+                    if (!dest->head) continue;
+                    lookup_key = kh_key(hashes->sequence_umi_hash, dest->bucket);
+                    for (size_t j = dest->head; j; j = groups.votes[j].next) {
+                        const pf_umi_vote *vote = &groups.votes[j];
+                        clique_counts[vote->feature] += vote->reads;
                     }
+                } else {
+                    find_connected_component(lookup_key, clique_counts, hashes);
                 }
-                if (!pf_trace_dedup_list ||
-                    pf_trace_list_contains(pf_trace_dedup_list, bcode_str)) {
-                    trace = 1;
-                    fprintf(pf_trace_dedup_fp,
-                            "DEDUP clique bc=%s umi=%s\n",
-                            bcode_str, umi_str);
-                    fprintf(pf_trace_dedup_fp, "  counts:");
-                    for (int i = 1; i < number_of_features + 1; i++) {
-                        if (clique_counts[i]) {
-                            fprintf(pf_trace_dedup_fp, " %d:%u", i, clique_counts[i]);
+                int trace = 0;
+                char bcode_str[FEATURE_LABEL_SIZE(barcode_code_length)];
+                char umi_str[4 * umi_code_length + 1];
+                if (pf_trace_dedup_enabled) {
+                    unsigned char *code8 = (unsigned char *)&lookup_key;
+                    code2string(code8, bcode_str, barcode_code_length);
+                    code2string(code8 + barcode_code_length, umi_str, umi_code_length);
+                    if (pf_trace_dedup_count_enabled) {
+                        if (pf_trace_dedup_count_bc1[0] &&
+                            strcmp(bcode_str, pf_trace_dedup_count_bc1) == 0) {
+                            pf_trace_dedup_count1++;
+                        } else if (pf_trace_dedup_count_bc2[0] &&
+                                   strcmp(bcode_str, pf_trace_dedup_count_bc2) == 0) {
+                            pf_trace_dedup_count2++;
                         }
                     }
-                    fprintf(pf_trace_dedup_fp, "\n");
+                    if (!pf_trace_dedup_list ||
+                        pf_trace_list_contains(pf_trace_dedup_list, bcode_str)) {
+                        trace = 1;
+                        fprintf(pf_trace_dedup_fp,
+                                "DEDUP clique bc=%s umi=%s\n",
+                                bcode_str, umi_str);
+                        fprintf(pf_trace_dedup_fp, "  counts:");
+                        for (int i = 1; i < number_of_features + 1; i++) {
+                            if (clique_counts[i]) {
+                                fprintf(pf_trace_dedup_fp, " %d:%u", i, clique_counts[i]);
+                            }
+                        }
+                        fprintf(pf_trace_dedup_fp, "\n");
+                    }
+                }
+                if (trace) {
+                    pf_trace_dedup_active = 1;
+                    pf_trace_dedup_barcode = bcode_str;
+                    pf_trace_dedup_umi = umi_str;
+                } else {
+                    pf_trace_dedup_active = 0;
+                    pf_trace_dedup_barcode = NULL;
+                    pf_trace_dedup_umi = NULL;
+                }
+                pf_current_dedup_barcode_key = s_key;
+                add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts, legacy);
+                pf_current_dedup_barcode_key = 0;
+                if (trace) {
+                    pf_trace_dedup_active = 0;
+                    pf_trace_dedup_barcode = NULL;
+                    pf_trace_dedup_umi = NULL;
                 }
             }
-            if (trace) {
-                pf_trace_dedup_active = 1;
-                pf_trace_dedup_barcode = bcode_str;
-                pf_trace_dedup_umi = umi_str;
-            } else {
-                pf_trace_dedup_active = 0;
-                pf_trace_dedup_barcode = NULL;
-                pf_trace_dedup_umi = NULL;
-            }
-            pf_current_dedup_barcode_key = s_key;
-            add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts, legacy);
-            pf_current_dedup_barcode_key = 0;
-            if (trace) {
-                pf_trace_dedup_active = 0;
-                pf_trace_dedup_barcode = NULL;
-                pf_trace_dedup_umi = NULL;
-            }
-            
+
             // If still empty after deduping, remember this barcode for cleanup
             if (kh_size(temp_deduped_hash) == 0) {
                 int ret;
@@ -2597,7 +2608,18 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
         }
     }
     
-    pf_free_umi_groups(&groups);
+    if (legacy) {
+        // Legacy callers can reuse the frozen input after this pass.
+        khash_t(u64ptr) *raw = hashes->sequence_umi_hash;
+        for (k = kh_begin(raw); k != kh_end(raw); ++k) {
+            if (kh_exist(raw, k)) ((feature_umi_counts *)kh_val(raw, k))->visited = 0;
+        }
+        pf_free_umi_groups(&groups);
+        if (status) {
+            kh_destroy(u32ptr, empty_candidates);
+            return status;
+        }
+    }
     // --- FINAL CLEAN-UP SWEEP ---
     // Remove barcodes that are truly empty after all deduping is complete
     if (pf_trace_dedup_count_enabled) {

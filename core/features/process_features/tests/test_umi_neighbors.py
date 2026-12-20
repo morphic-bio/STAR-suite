@@ -76,6 +76,15 @@ def legacy_cases(length):
                 continue
             neighbor = u[:pos] + alt + u[pos+1:]
             yield f"weaker UMI at {pos}", [(a, u)] * 2 + [(a, neighbor)], {a: 1}
+    # Stress repeated buffer growth with many nodes and votes.
+    # Adjacent vertices alternate features, so no vote can move.
+    cube = []
+    for bits in product("AC", repeat=7):
+        umi = "".join(bits) + u[7:]
+        winner = (a, b)[bits.count("C") % 2]
+        cube.extend([(winner, umi)] * 2)
+    yield "wide legacy component", cube, {a: 64, b: 64}
+    yield "isolated after wide component", [(a, u)], {a: 1}
     yield "separate features", [(a, u)] * 3 + [(b, v)], {a: 1, b: 1}
     yield "equal UMIs", [(a, u), (a, v)], {a: 2}
     yield "one hop", [(a, u)] * 5 + [(a, v)] * 3 + [(a, w)], {a: 2}

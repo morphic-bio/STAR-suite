@@ -53,6 +53,14 @@ static inline unsigned feature_base_shift(int base) {
     return 6 - 2 * (base % 4);
 }
 
+/* Substitute exactly one base in the UMI, leaving the CB and padding intact. */
+static inline uint64_t feature_umi_substitution(uint64_t key, int barcode_bytes,
+                                                int base, unsigned difference) {
+    unsigned char *umi = (unsigned char *)&key + barcode_bytes;
+    umi[base / 4] ^= difference << feature_base_shift(base);
+    return key;
+}
+
 /* The caller owns the graph and updates counts/visited state on admission.
  * Visit in the original base and XOR order, leaving CB and padding intact. */
 struct data_structures;
@@ -62,15 +70,11 @@ static inline int feature_umi_neighbors(uint64_t key, int barcode_bytes, int bas
                                         uint64_t *neighbors, uint32_t *counts,
                                         struct data_structures *hashes, feature_visit_fn visit) {
     int n = 0;
-    unsigned char *umi = (unsigned char *)&key + barcode_bytes;
     for (int base = 0; base < bases; ++base) {
-        unsigned char *byte = &umi[base / 4];
-        const unsigned char original = *byte;
         for (unsigned diff = 1; diff <= 3; ++diff) {
-            *byte = original ^ (diff << feature_base_shift(base));
-            if (visit(key, counts, hashes)) neighbors[n++] = key;
+            uint64_t candidate = feature_umi_substitution(key, barcode_bytes, base, diff);
+            if (visit(candidate, counts, hashes)) neighbors[n++] = candidate;
         }
-        *byte = original;
     }
     return n;
 }
