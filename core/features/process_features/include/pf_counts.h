@@ -88,6 +88,10 @@ pf_counts_result* pf_build_deduped_counts(
     uint16_t min_counts
 );
 
+/* Explicit mode for feature assignment. The original API uses connected components. */
+pf_counts_result* pf_build_deduped_counts_mode(data_structures *hashes, int n_features,
+    uint16_t stringency, uint16_t min_counts, int legacy);
+
 /**
  * @brief Free all resources associated with a pf_counts_result
  * 

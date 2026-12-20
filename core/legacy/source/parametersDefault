@@ -2439,6 +2439,11 @@ crAssignCbqMode            auto
                             stream ... force existing queue-backed CBQ streaming path.
                             range  ... require indexed direct range counting; unsupported settings are fatal.
 
+crAssignUmiDedup           connected
+    string:                 UMI deduplication for pf-multi feature libraries
+                            connected ... pool one-substitution connected components (default)
+                            legacy    ... correct weaker UMIs within each feature, then keep the sole read leader
+
 crAssignLegacyCbRescue     0
     int:                    pending CB rescue mode for assignBarcodes.
                             0 ... default deterministic frozen-pass rescue (order-independent).

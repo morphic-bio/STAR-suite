@@ -2443,6 +2443,7 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
         assignOpts.featureConstantOffset = P.pfMulti.crAssignFeatureOffset;
         assignOpts.limitSearch = P.pfMulti.crAssignLimitSearch;
         assignOpts.minCounts = P.pfMulti.crAssignMinCounts;
+        assignOpts.umiDedup = P.pfMulti.crAssignUmiDedup;
         assignOpts.maxBarcodeMismatches = P.pfMulti.crAssignMaxBarcodeMismatches;
         assignOpts.featureN = P.pfMulti.crAssignFeatureN;
         assignOpts.barcodeN = P.pfMulti.crAssignBarcodeN;

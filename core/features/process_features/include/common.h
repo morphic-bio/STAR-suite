@@ -280,6 +280,7 @@ typedef struct sample_args {
     statistics *stats;
     data_structures *hashes;
     uint16_t stringency;
+    int legacy_umi_dedup;
     uint16_t min_counts;
     int read_buffer_lines;
     int average_read_length;

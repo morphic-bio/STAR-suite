@@ -35,6 +35,7 @@ struct pf_config {
     int umi_length;
     int max_hamming_distance;
     int stringency;
+    int legacy_umi_dedup;
     int min_counts;
     double min_posterior;
     int legacy_cb_rescue;
@@ -390,6 +391,10 @@ void pf_config_set_umi_length(pf_config *config, int length) {
 
 void pf_config_set_max_hamming_distance(pf_config *config, int distance) {
     if (config) config->max_hamming_distance = distance;
+}
+
+void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled) {
+    if (config) config->legacy_umi_dedup = enabled != 0;
 }
 
 void pf_config_set_stringency(pf_config *config, int stringency) {
@@ -1500,6 +1505,7 @@ static int pf_stream_initialize_queue(pf_record_stream *stream, int nreaders) {
     stream->sample_args.stats = stream->stats;
     stream->sample_args.hashes = stream->hashes;
     stream->sample_args.stringency = ctx->config->stringency;
+    stream->sample_args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
     stream->sample_args.min_counts = ctx->config->min_counts;
     stream->sample_args.read_buffer_lines =
         pf_effective_read_buffer_lines(ctx->config, stream->lines_per_block);
@@ -1887,6 +1893,7 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
         args.maxHammingDistance = ctx->config->max_hamming_distance;
         args.nThreads = ctx->config->search_threads;
         args.stringency = ctx->config->stringency;
+        args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
         args.min_counts = ctx->config->min_counts;
         args.barcode_constant_offset = ctx->config->barcode_offset;
         args.feature_constant_offset = ctx->config->feature_offset;
@@ -2156,6 +2163,7 @@ pf_error pf_process_fastqs(pf_context *ctx,
     args.maxHammingDistance = ctx->config->max_hamming_distance;
     args.nThreads = ctx->config->search_threads;
     args.stringency = ctx->config->stringency;
+    args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
     args.min_counts = ctx->config->min_counts;
     args.barcode_constant_offset = ctx->config->barcode_offset;
     args.feature_constant_offset = ctx->config->feature_offset;
@@ -2463,6 +2471,7 @@ pf_error pf_direct_range_begin(pf_context *ctx,
     job->sample_args.stats = job->stats;
     job->sample_args.hashes = job->hashes;
     job->sample_args.stringency = ctx->config->stringency;
+    job->sample_args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
     job->sample_args.min_counts = ctx->config->min_counts;
     job->sample_args.read_buffer_lines =
         pf_effective_read_buffer_lines(ctx->config, 2 * nreaders);

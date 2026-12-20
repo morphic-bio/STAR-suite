@@ -45,9 +45,9 @@ void update_feature_counts_from_code(unsigned char *code, char *umi, uint32_t fe
 void update_umi_counts(unsigned char *code, char *umi,  uint32_t feature_index,data_structures *hashes, memory_pool_collection *pools);
 char check_neighbor(uint64_t code64,uint32_t *counts, data_structures *hashes);
 int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_structures *hashes);
-void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts, uint16_t stringency, uint16_t min_counts);
+int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts,
+                        uint16_t stringency, uint16_t min_counts, int legacy);
 void find_connected_component(uint64_t start_key, uint32_t *counts, data_structures *hashes);
-void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts, uint16_t stringency, uint16_t min_counts);
 void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barcoded_counts, vec_u32_t **feature_hist, char *directory, data_structures *hashes, statistics *stats, khash_t(u32ptr)* barcode_to_deduped_hash, khash_t(strptr)* filtered_barcodes_hash);
 int find_closest_barcodes(unsigned char* code,unsigned char *corrected_codes, unsigned char *indices);
 int find_variant_match(unsigned char *code, int sequence_index, unsigned char *corrected_bases );

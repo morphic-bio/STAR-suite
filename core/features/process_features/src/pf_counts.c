@@ -55,13 +55,20 @@ pf_counts_result* pf_build_deduped_counts(
     uint16_t stringency,
     uint16_t min_counts
 ) {
+    return pf_build_deduped_counts_mode(hashes, n_features, stringency, min_counts, 0);
+}
+
+pf_counts_result* pf_build_deduped_counts_mode(data_structures *hashes, int n_features,
+    uint16_t stringency, uint16_t min_counts, int legacy) {
     if (!hashes) return NULL;
     
     pf_counts_result *result = pf_counts_result_init(n_features);
     if (!result) return NULL;
     
-    /* Call the existing find_deduped_counts to populate barcode_to_deduped_hash */
-    find_deduped_counts(hashes, result->barcode_to_deduped_hash, stringency, min_counts);
+    if (find_deduped_counts(hashes, result->barcode_to_deduped_hash, stringency, min_counts, legacy)) {
+        pf_counts_result_free(result);
+        return NULL;
+    }
     
     return result;
 }

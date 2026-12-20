@@ -23,6 +23,20 @@ make feature-barcodes-tools
 This target is a compatibility alias and builds the same
 `core/features/process_features` tools.
 
+## Feature UMI correction
+
+STAR applies `--crAssignUmiDedup connected|legacy` to every read-based
+feature library in the run. The default is `connected`. Each library's
+`assignBarcodes.api_run.txt` records `umiDedup`. For a Multiomics experiment
+with this STAR revision, add `--crAssignUmiDedup,legacy` under
+`[processing-options]`. Imported count tables bypass UMI processing.
+
+Use `assignBarcodes --umi_dedup legacy` or `star_feature_call --umi-dedup legacy`
+for standalone extraction. For the C API call
+`pf_config_set_legacy_umi_dedup(config, 1)` before initializing the context.
+See the [counting rules](../core/features/process_features/README.md#umi-de-duplication)
+and [release notes](RELEASE_NOTES_v1.14.0.md).
+
 ## Shared barcode and matrix code
 
 Both feature counters use [feature_packed.h](../core/features/feature_packed.h)

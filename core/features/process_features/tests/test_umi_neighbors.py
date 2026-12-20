@@ -1,4 +1,4 @@
-"""Exercise feature UMI connected components from paired FASTQs to the output MEX."""
+"""Exercise feature UMI correction from paired FASTQs to the output MEX."""
 
 import gzip
 from itertools import product
@@ -9,7 +9,8 @@ import tempfile
 from pathlib import Path
 
 
-GUIDES = {"guideA": "ACCTTACCGGTAGTCCGACT", "guideB": "GGATCGAACTAGTTCCAGAC"}
+GUIDES = {"guideA": "ACCTTACCGGTAGTCCGACT", "guideB": "GGATCGAACTAGTTCCAGAC",
+          "guideC": "TCCATGTCATGCTAGCTGAT"}
 
 
 def cases(length):
@@ -42,13 +43,59 @@ def cases(length):
     yield "wide component", cube, {"guideA": 1}
 
 
-def run(binary, root, length, cb_length=16):
+def vote_cases(length, exclusive=False):
+    a, b, c = "guideA", "guideB", "guideC"
+    u = "TGCAGTACGATCTGAC"[:length]
+    yield "one feature", [(a, u)] * 2, {a: 1}
+    yield "unequal shared", [(a, u)] * 3 + [(b, u)], {} if exclusive else {a: 1}
+    yield "equal shared", [(a, u), (b, u)], {}
+    yield "4-3-2", [(a, u)] * 4 + [(b, u)] * 3 + [(c, u)] * 2, {} if exclusive else {a: 1}
+    yield "two leaders", [(a, u)] * 4 + [(b, u)] * 4 + [(c, u)] * 2, {}
+
+
+def threshold_cases(length, cutoff):
+    u = "ACGTTGACAGCT"[:length]
+    a, b, c = "guideA", "guideB", "guideC"
+    yield "below half", [(a, u)] * 4 + [(b, u)] * 3 + [(c, u)] * 2, (
+        {a: 1, b: 1, c: 1} if cutoff == 0 else {})
+    yield "exactly half", [(a, u)] * 3 + [(b, u)] * 2 + [(c, u)], (
+        {a: 1, b: 1, c: 1} if cutoff == 0 else {})
+    yield "above half", [(a, u)] * 4 + [(b, u)] * 2 + [(c, u)], (
+        {a: 1, b: 1, c: 1} if cutoff == 0 else {a: 1})
+
+
+def legacy_cases(length):
+    yield from vote_cases(length)
+    a, b = "guideA", "guideB"
+    u = "TGCAGTACGATCTGAC"[:length]
+    v = "A" + u[1:]
+    w = v[:-1] + ("A" if v[-1] != "A" else "G")
+    for pos, original in enumerate(u):
+        for alt in "ACGT":
+            if original == alt:
+                continue
+            neighbor = u[:pos] + alt + u[pos+1:]
+            yield f"weaker UMI at {pos}", [(a, u)] * 2 + [(a, neighbor)], {a: 1}
+    yield "separate features", [(a, u)] * 3 + [(b, v)], {a: 1, b: 1}
+    yield "equal UMIs", [(a, u), (a, v)], {a: 2}
+    yield "one hop", [(a, u)] * 5 + [(a, v)] * 3 + [(a, w)], {a: 2}
+    yield "ambiguous stronger neighbors", [(a, u)] * 3 + [(a, v)] + [(a, w)] * 3, {a: 3}
+    yield "vote after correction", [(a, u)] * 3 + [(a, v)] * 2 + [(b, u)] * 4, {a: 1}
+    yield "tie after correction", [(a, u)] * 3 + [(a, v)] * 2 + [(b, u)] * 5, {}
+    yield "split shared source", [(a, u)] * 3 + [(a, v)] + [(b, v)] + [(b, w)] * 2, {a: 1, b: 1}
+    yield "strongest neighbor", [(a, u)] * 2 + [(a, v)] + [(a, w)] * 3 + [(b, w)] * 3, {a: 2}
+
+
+def run(binary, root, length, cb_length=16, *, inputs_for=cases, flags=(), reverse=False):
     inputs = root / "reads"
     inputs.mkdir(parents=True)
     output = root / "output"
     output.mkdir()
     panel = root / "features.csv"
-    panel.write_text("name,sequence\n" + "".join(f"{g},{s}\n" for g, s in GUIDES.items()))
+    panel_rows = list(GUIDES.items())
+    if reverse:
+        panel_rows.reverse()
+    panel.write_text("name,sequence\n" + "".join(f"{g},{s}\n" for g, s in panel_rows))
 
     rng = random.Random(42)
     expected = {}
@@ -56,18 +103,18 @@ def run(binary, root, length, cb_length=16):
     with gzip.open(inputs / "test_R1_001.fastq.gz", "wt") as r1, gzip.open(
         inputs / "test_R2_001.fastq.gz", "wt"
     ) as r2:
-        for name, reads, counts in cases(length):
+        for name, reads, counts in inputs_for(length):
             barcode = "".join(rng.choices("ACGT", k=cb_length))
             assert barcode not in expected
             expected[barcode] = (name, counts)
-            for guide, umi in reads:
+            for guide, umi in (reversed(reads) if reverse else reads):
                 for handle, sequence in ((r1, barcode + umi), (r2, GUIDES[guide])):
                     handle.write(f"@read{read_count}\n{sequence}\n+\n{'I' * len(sequence)}\n")
                 read_count += 1
     whitelist = root / "whitelist.txt"
     whitelist.write_text("\n".join(expected) + "\n")
     command = [binary, "-w", whitelist, "-f", panel, "-d", output, "-u", str(length),
-               "-b", str(cb_length), "-m", "0", "-o", "0", inputs]
+               "-b", str(cb_length), "-m", "0", "-o", "0", *flags, inputs]
     proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     mex = output / "reads"
     if proc.returncode or not (mex / "matrix.mtx").exists():
@@ -96,6 +143,31 @@ if __name__ == "__main__":
             errors.extend(run(binary, Path(tmp) / str(length), length))
         # The first UMI byte follows three barcode bytes in the combined key.
         errors.extend(run(binary, Path(tmp) / "short-barcode", 10, 12))
+        for cutoff in (0, 500):
+            errors.extend(run(binary, Path(tmp) / f"threshold-{cutoff}", 12,
+                              inputs_for=lambda n: threshold_cases(n, cutoff), flags=("-s", str(cutoff))))
+        for reverse in (False, True):
+            for cutoff in (1000, 1001):
+                errors.extend(run(binary, Path(tmp) / f"exclusive-{cutoff}-{reverse}", 12,
+                                  inputs_for=lambda n: vote_cases(n, True),
+                                  flags=("-s", str(cutoff)), reverse=reverse))
+            if "--legacy" in sys.argv:
+                for cb_length, length in ((16, 12), (12, 10), (16, 16)):
+                    errors.extend(run(binary, Path(tmp) / f"legacy-{length}-{reverse}", length, cb_length,
+                                      inputs_for=legacy_cases, flags=("--umi_dedup", "legacy"),
+                                      reverse=reverse))
+        if "--legacy" in sys.argv:
+            errors.extend(run(binary, Path(tmp) / "connected", 12, inputs_for=vote_cases,
+                              flags=("--umi_dedup", "connected")))
+            errors.extend(run(binary, Path(tmp) / "exclusive-legacy", 12,
+                              inputs_for=lambda n: vote_cases(n, True),
+                              flags=("--umi_dedup", "legacy", "-s", "1000")))
+            for cutoff in (0, 500):
+                errors.extend(run(binary, Path(tmp) / f"threshold-legacy-{cutoff}", 12,
+                                  inputs_for=lambda n: threshold_cases(n, cutoff),
+                                  flags=("--umi_dedup", "legacy", "-s", str(cutoff))))
+            invalid = subprocess.run([binary, "--umi_dedup", "unknown"], capture_output=True, text=True)
+            assert invalid.returncode and "--umi_dedup" in invalid.stderr
     if errors:
         sys.exit("\n".join(errors))
-    print("PASS: all single substitutions and component controls at 9 through 16 bases")
+    print("PASS: feature UMI corrections, voting and exclusive stringency", *sys.argv[2:])

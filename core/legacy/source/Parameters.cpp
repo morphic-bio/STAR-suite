@@ -793,6 +793,7 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignMaxHamming", &pfMulti.crAssignMaxHamming));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignFeatureOffset", &pfMulti.crAssignFeatureOffset));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignLimitSearch", &pfMulti.crAssignLimitSearch));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignUmiDedup", &pfMulti.crAssignUmiDedup));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignMinCounts", &pfMulti.crAssignMinCounts));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignMaxBarcodeMismatches", &pfMulti.crAssignMaxBarcodeMismatches));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignFeatureN", &pfMulti.crAssignFeatureN));
@@ -2218,6 +2219,11 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
             errOut << "SOLUTION: disable two-pass mapping for ordered CBQ Y/noY emission.\n";
             exitWithError(errOut.str(), std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
         }
+    }
+
+    if (pfMulti.crAssignUmiDedup != "connected" && pfMulti.crAssignUmiDedup != "legacy") {
+        exitWithError("ERROR: --crAssignUmiDedup must be connected or legacy\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
 
     // openReadFiles depends on twoPass for reading SAM header

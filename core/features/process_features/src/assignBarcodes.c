@@ -12,6 +12,7 @@
 // EMfit.h removed - EM functionality no longer needed
 #include "../include/heatmap.h"
 #include "../include/pf_counts.h"
+#include "../include/pf_umi_legacy.h"
 #include "../include/mex_writer.h"
 #include "../include/barcode_filter.h"
 #include "adt_mex.h"
@@ -2475,7 +2476,14 @@ int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_s
     return feature_umi_neighbors(key64, barcode_code_length, umi_length,
                                  neighbors, counts, hashes, check_neighbor);
 }
-void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts, uint16_t stringency, uint16_t min_counts){
+
+static void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
+                              uint16_t stringency, uint16_t min_counts, int legacy);
+
+int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts,
+                        uint16_t stringency, uint16_t min_counts, int legacy) {
+    pf_umi_groups groups = {0};
+    if (legacy && pf_group_legacy_umis(hashes, &groups)) return -1;
     uint32_t clique_counts[number_of_features+1];
     uint64_t multi_feature_umis = 0;
     
@@ -2497,12 +2505,16 @@ void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_de
         feature_umi_counts *umi_counts = (feature_umi_counts*)kh_val(hashes->sequence_umi_hash, k);
         
         if (umi_counts->counts) ++multi_feature_umis;
-        if (umi_counts->visited) {
-            continue; // Already processed if the flag is 1
-        }
+        if (legacy ? !groups.heads[k] : umi_counts->visited) continue;
         memset(clique_counts, 0, sizeof(clique_counts));
-        
-        find_connected_component(lookup_key, clique_counts, hashes);
+        if (legacy) {
+            for (size_t j = groups.heads[k]; j; j = groups.votes[j].next) {
+                const pf_umi_vote *vote = &groups.votes[j];
+                clique_counts[vote->feature] += vote->reads;
+            }
+        } else {
+            find_connected_component(lookup_key, clique_counts, hashes);
+        }
 
         uint32_t bcode_key = feature_barcode_key(umi_counts->sequence_umi_code, barcode_code_length);
         khint_t k3 = kh_get(u32ptr, hashes->filtered_hash, bcode_key);
@@ -2568,7 +2580,7 @@ void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_de
                 pf_trace_dedup_umi = NULL;
             }
             pf_current_dedup_barcode_key = s_key;
-            add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts);
+            add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts, legacy);
             pf_current_dedup_barcode_key = 0;
             if (trace) {
                 pf_trace_dedup_active = 0;
@@ -2585,6 +2597,7 @@ void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_de
         }
     }
     
+    pf_free_umi_groups(&groups);
     // --- FINAL CLEAN-UP SWEEP ---
     // Remove barcodes that are truly empty after all deduping is complete
     if (pf_trace_dedup_count_enabled) {
@@ -2613,6 +2626,7 @@ void find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_de
             (unsigned long long)kh_size(hashes->sequence_umi_hash),
             (unsigned long long)(kh_size(hashes->sequence_umi_hash) - multi_feature_umis),
             (unsigned long long)multi_feature_umis);
+    return 0;
 }
 
 void find_connected_component(uint64_t start_key, uint32_t *counts, data_structures *hashes){
@@ -2634,17 +2648,14 @@ void find_connected_component(uint64_t start_key, uint32_t *counts, data_structu
  * and updates a temporary hash table with the deduplicated count.
  *
  * @param temp_deduped_hash A temporary hash table mapping a feature_index to its deduped count.
- * @param clique_counts An array of raw UMI counts for the connected component.
+ * @param clique_counts Read support by feature in the current UMI group.
+ * @param legacy Use the unique maximum without a fractional floor at stringency 1.
  * @param stringency The user-defined stringency for deduplication.
  * @param min_counts The minimum count threshold.
  */
- void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts, uint16_t stringency, uint16_t min_counts) {
+static void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
+                              uint16_t stringency, uint16_t min_counts, int legacy) {
     uint32_t winning_feature_index = 0;
-    uint32_t trace_total_counts = 0;
-    uint32_t trace_max_counts = 0;
-    unsigned char trace_unique = 0;
-
-    // --- STRINGENCY LOGIC (Restored from original code) ---
     if (!stringency) {
         // RNA-seq strategy: any feature with enough counts gets a single deduped count.
         // This is a special case as it can increment multiple features.
@@ -2676,60 +2687,42 @@ void find_connected_component(uint64_t start_key, uint32_t *counts, data_structu
         return; // Return early as the logic is different
     }
 
-    if (stringency >= 1000) {
-        // Highest stringency: only one feature can have counts.
-        uint32_t feature_index = 0;
-        uint32_t total_counts = 0;
-        for (int i = 1; i < number_of_features + 1; i++) {
-            if (clique_counts[i]) {
-                if (feature_index) { // If a feature has already been found, there's more than one.
-                    winning_feature_index = 0; // Invalidate winner
-                    break;
-                }
-                feature_index = i;
-                total_counts = clique_counts[i];
-            }
+    uint32_t max_counts = 0, feature_index = 0;
+    uint64_t total_counts = 0;
+    int unique = 0;
+    for (int i = 1; i <= number_of_features; ++i) {
+        uint32_t reads = clique_counts[i];
+        if (!reads) continue;
+        total_counts += reads;
+        if (reads > max_counts) {
+            max_counts = reads;
+            feature_index = i;
+            unique = 1;
+        } else if (reads == max_counts) {
+            unique = 0;
         }
-        if (feature_index && total_counts > min_counts) {
-            winning_feature_index = feature_index;
-        }
-        trace_total_counts = total_counts;
-        trace_max_counts = total_counts;
-        trace_unique = (winning_feature_index != 0);
-    } else {
-        // Mid-stringency: find the feature with the highest, unique count.
-        uint32_t feature_index = 0;
-        uint32_t max_counts = 0;
-        uint32_t total_counts = 0;
-        unsigned char unique = 0;
-        for (int i = 1; i < number_of_features + 1; i++) {
-            if (clique_counts[i]) {
-                total_counts += clique_counts[i];
-                if (clique_counts[i] > max_counts) {
-                    max_counts = clique_counts[i];
-                    feature_index = i;
-                    unique = 1;
-                } else if (clique_counts[i] == max_counts) {
-                    unique = 0;
-                }
-            }
-        }
-        if (unique && (double)max_counts > total_counts * stringency / 1000.0 && total_counts > min_counts) {
-            winning_feature_index = feature_index;
-        }
-        trace_total_counts = total_counts;
-        trace_max_counts = max_counts;
-        trace_unique = unique;
     }
+
+    // Exclusive groups have no support outside the winning feature. Legacy
+    // uses a pure unique maximum at the default, even for very large panels.
+    int passes;
+    if (stringency >= 1000)
+        passes = total_counts == max_counts;
+    else if (legacy && stringency == 1)
+        passes = 1;
+    else
+        passes = (uint64_t)max_counts * 1000 > total_counts * stringency;
+    if (unique && passes && total_counts > min_counts)
+        winning_feature_index = feature_index;
 
     // --- If a single winner was found, increment its count in the temporary hash table ---
     if (pf_trace_dedup_active) {
         fprintf(pf_trace_dedup_fp,
-                "DEDUP winner bc=%s umi=%s winner=%u total=%u max=%u unique=%u stringency=%u min_counts=%u\n",
+                "DEDUP winner bc=%s umi=%s winner=%u total=%llu max=%u unique=%d stringency=%u min_counts=%u\n",
                 pf_trace_dedup_barcode ? pf_trace_dedup_barcode : "-",
                 pf_trace_dedup_umi ? pf_trace_dedup_umi : "-",
                 winning_feature_index,
-                trace_total_counts, trace_max_counts, trace_unique,
+                (unsigned long long)total_counts, max_counts, unique,
                 stringency, min_counts);
     }
     if (winning_feature_index > 0) {
@@ -4333,8 +4326,11 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
     int total_feature_counts[features->number_of_features + 1];
 
     // Create and populate the deduped counts using modular pf_counts API.
-    // pf_build_deduped_counts() internally calls find_deduped_counts().
-    pf_counts_result *counts_result = pf_build_deduped_counts(hashes, features->number_of_features, stringency, min_counts);
+    int legacy = sample && sample->legacy_umi_dedup;
+    fprintf(stderr, "[pf-umi] mode=%s stringency=%u min_counts=%u\n",
+            legacy ? "legacy" : "connected", stringency, min_counts);
+    pf_counts_result *counts_result = pf_build_deduped_counts_mode(
+        hashes, features->number_of_features, stringency, min_counts, legacy);
     phase_clock = pf_phase_report("umi_dedup", directory, phase_clock);
     if (!counts_result) {
         fprintf(stderr, "Error: failed to build deduped counts\n");
@@ -4494,6 +4490,7 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
         hash_cfg.base.feature_offset = sample->feature_constant_offset;
         hash_cfg.base.max_hamming_distance = sample->maxHammingDistance;
         hash_cfg.base.stringency = stringency;
+        hash_cfg.base.legacy_umi_dedup = sample->legacy_umi_dedup;
         hash_cfg.base.command_line = adt_command_line[0] ? adt_command_line : NULL;
         hash_cfg.hash_demux_mode = sample->hash_demux_mode;
         hash_cfg.hash_feature_selector = sample->hash_feature_selector;

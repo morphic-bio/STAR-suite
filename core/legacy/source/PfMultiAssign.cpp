@@ -411,6 +411,7 @@ static void applyAssignOptions(pf_config* cfg, const AssignOptions& options) {
         pf_config_set_bgzf_input(cfg, mode, options.bgzfThreads, options.bgzfCrcCheck) != 0) {
         throw std::runtime_error("Invalid PF BGZF reader configuration");
     }
+    pf_config_set_legacy_umi_dedup(cfg, options.umiDedup == "legacy");
     // Match assignBarcodes CLI default for min_counts.
     pf_config_set_min_counts(cfg, 0);
 
@@ -1002,6 +1003,7 @@ static void writeApiRunSummary(const string& assignOut,
     out << "maxHammingDistance=" << options.maxHammingDistance << "\n";
     out << "featureConstantOffset=" << options.featureConstantOffset << "\n";
     out << "limitSearch=" << options.limitSearch << "\n";
+    out << "umiDedup=" << options.umiDedup << "\n";
     out << "minCounts=" << options.minCounts << "\n";
     out << "maxBarcodeMismatches=" << options.maxBarcodeMismatches << "\n";
     out << "featureN=" << options.featureN << "\n";

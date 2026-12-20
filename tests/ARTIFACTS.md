@@ -76,6 +76,10 @@ controls from `/tmp/round-a.*/parity/`.
 
 ## Feature UMI neighbor regression
 
+`tests/test_feature_umi_modes.py` builds a tiny genome and five synthetic
+libraries under `$TMPDIR/star-feature-umi-*` and removes them on exit.
+The local 1.14.0 build and test logs are under `/tmp/star-suite-1140-<uid>/`.
+
 `test_umi_neighbors.py` writes synthetic FASTQs and feature matrices under
 `$TMPDIR/star_feature_umi_neighbors_*` (normally `/tmp`) and removes them on exit.
 
