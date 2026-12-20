@@ -112,7 +112,7 @@ def check(
     return trace.read_text() if trace.exists() else ""
 
 
-def main(binary, tmp):
+def main(binary, tmp, stream):
     # Equal Q, observed A = 20 and B = 0. With a half count the posterior
     # is 20.5/21. With a full count it is 21/22. Only the former clears 0.975.
     target = (OBS, V, GOOD)
@@ -140,6 +140,27 @@ def main(binary, tmp):
     for prior in ("matched", "exact"):
         check(binary, tmp, "boundary-" + prior, supporting[:-1] + [target], prior, 0.5, {A: 1})
     check(binary, tmp, "all", mixed + [target], "exact", 0.5, {A: 2})
+    if stream:
+        panel = tmp / "all/features.csv"
+        whitelist = tmp / "all/wl.txt"
+        for prior, expected in (("matched", "matched"), ("exact", "all")):
+            base = tmp / f"api-{prior}"
+            proc = subprocess.run(
+                [stream, panel, whitelist, base, prior],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=dict(os.environ, OMP_NUM_THREADS="1"),
+            )
+            assert proc.returncode == 0, proc.stderr
+            for method in ("direct", "stream"):
+                for name in ("barcodes.txt", "matrix.mtx"):
+                    output = base / method / name
+                    assert (
+                        output.read_bytes() == (tmp / expected / "result/fq" / name).read_bytes()
+                    ), output
+        print("PASS stream and direct worker rescue match FASTQ matrices")
     check(binary, tmp, "reverse", [target] + mixed, "exact", 0.5, {A: 2}, workers=1)
     check(binary, tmp, "translate", mixed + [target], "exact", 0.5, {A: 2}, translated=True)
     check(binary, tmp, "cap", mixed + [target], "exact", 0.5, {A: 1}, cap=1)
@@ -174,4 +195,5 @@ def main(binary, tmp):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pf-barcode-prior-") as tmp:
-        main(Path(sys.argv[1]).resolve(), Path(tmp))
+        stream = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
+        main(Path(sys.argv[1]).resolve(), Path(tmp), stream)
