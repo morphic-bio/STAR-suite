@@ -126,6 +126,7 @@ NATIVE_TESTS = $(TEST_PF_COUNTS_TARGET) $(TEST_MEX_WRITER_TARGET) $(TEST_MEX_PAR
 test-native: $(NATIVE_TESTS) $(TEST_API_TARGET) $(TARGET)
 	@set -e; for program in $(NATIVE_TESTS); do echo "Running $$program"; ./$$program; done
 	python3 tests/test_barcode_rescue.py ./$(TARGET) ./$(TEST_API_TARGET)
+	python3 tests/test_barcode_prior.py ./$(TARGET)
 
 test: test-native test-regression
 

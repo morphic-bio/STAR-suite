@@ -3587,6 +3587,13 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
     double evidence[max_barcode_mismatches+1];
     double total_counts_arr[max_barcode_mismatches+1];
     const double pseudocount = sample ? sample->barcode_pseudocount : 1.0;
+    /* For the new priors, cancel a common quality factor before rounding.
+     * E.g. 19.5 / 20 equals the cutoff 0.975, but scaling both weights by
+     * the Q40 error rate can push their ratio above it. Preserve the
+     * historical arithmetic for matched support with a full pseudocount. */
+    int cancel_quality = (sample && sample->exact_barcode_prior) || pseudocount != 1.0;
+    for (int i = 1; cancel_quality && i < entry->number_of_closest_barcodes; ++i)
+        cancel_quality = entry->Qscores[i] == entry->Qscores[0];
     double total_evidence = 0.0;
     int trace = 0;
     char obs_barcode[FEATURE_LABEL_SIZE(barcode_code_length)];
@@ -3629,7 +3636,7 @@ unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *ent
             }
         }
         total_counts_arr[i] = total_counts;
-        priors[i]= pow(10,-0.1*(entry->Qscores[i]-33));
+        priors[i] = cancel_quality ? 1.0 : pow(10, -0.1 * (entry->Qscores[i] - 33));
         evidence[i]=(double) total_counts * priors[i];
         total_evidence+=evidence[i];
     }

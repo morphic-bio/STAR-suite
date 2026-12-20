@@ -69,15 +69,20 @@ def fixture(root):
                         f.write(f"@read{j}\n{read}\n+\n{'I' * len(read)}\n")
 
 
-def test(star, root):
+def test(star, root, caller=None):
     fixture(root)
     genome = root / "genome"
     genome.mkdir()
     run(star, root, "--runMode", "genomeGenerate", "--genomeDir", genome,
         "--genomeFastaFiles", root / "genome.fa", "--genomeSAindexNbases", "4",
         "--genomeChrBinNbits", "10", "--runThreadN", "2")
-    for option in ("--crAssignUmiDedup", "--crAssignGuideAnchor"):
+    for option in ("--crAssignUmiDedup", "--crAssignGuideAnchor", "--crAssignBarcodePrior",
+                   "--crAssignBarcodePseudocount"):
         run(star, root, option, "bad", invalid=option)
+    for bad in ("0.5foo", "nan", "inf", "-1"):
+        run(star, root, "--crAssignBarcodePseudocount", bad, invalid="--crAssignBarcodePseudocount")
+    run(star, root, "--crAssignBarcodePrior", "exact", "--crAssignLegacyCbRescue", "1",
+        invalid="--crAssignLegacyCbRescue")
     args = ["--genomeDir", genome, "--readFilesIn", root / "guide/guide_R2_001.fastq.gz",
             root / "guide/guide_R1_001.fastq.gz", "--readFilesCommand", "zcat",
             "--outSAMtype", "None", "--soloType", "None",
@@ -85,11 +90,15 @@ def test(star, root):
             "--crGuideCaller", "none", "--dynamicThreadInterface", "1",
             "--crAssignConsumerThreads", "-1", "--crAssignSearchThreads", "1"]
 
-    def check(mode, anchor=None, bootstrap=3):
-        out = root / ("out-" + mode + (anchor or "") + str(bootstrap))
+    def check(mode, anchor=None, bootstrap=3, prior=None):
+        out = root / ("out-" + mode + (anchor or "") + str(bootstrap) + (prior or ""))
         extra = ["--crAssignUmiDedup", mode] if mode == "legacy" else []
         if anchor:
             extra.extend(["--crAssignGuideAnchor", anchor])
+        if prior:
+            extra.extend(["--crAssignBarcodePrior", prior, "--crAssignBarcodePseudocount", "0.5",
+                          "--crAssignFeatureN", "1", "--crAssignMaxBarcodeMismatches", "7",
+                          "--crAssignMinPosterior", "0.975"])
         run(star, root, *args, "--outFileNamePrefix", str(out) + "/", *extra,
             env=dict(os.environ, STAR_PF_FEATURE_BOOTSTRAP_READS=str(bootstrap)) if anchor else None)
         receipts = list((out / "cr_assign").rglob("assignBarcodes.api_run.txt"))
@@ -99,6 +108,11 @@ def test(star, root):
             rule = "legacy_one_hop_max_lex_v2" if mode == "legacy" else "connected_v1"
             assert "umiDedup=" + mode in fields
             assert "umiDedupRule=" + rule in fields, (receipt, fields)
+            assert "barcodePrior=" + (prior or "matched") in fields, fields
+            assert "barcodePseudocount=" + ("0.5" if prior else "1") in fields, fields
+            assert float(dict(line.split("=", 1) for line in fields if "=" in line)["minPosterior"]) == 0.975
+            if prior:
+                assert "maxBarcodeMismatches=7" in fields and "featureN=1" in fields, fields
             guide = receipt.parent.name == "guide"
             policy = (anchor or "auto") if guide else "not_applicable"
             assert "guideAnchor=" + policy in fields, (receipt, fields)
@@ -107,7 +121,7 @@ def test(star, root):
             counts = {int(r): int(v) for r, col, v in (row.split() for row in lines[1:])}
             expected = {1: 1} if mode == "connected" else {1: 2, 2: 1}
             if guide and anchor:
-                expected = {1: 3, 2: 1, 3: 1} if anchor == "exact" else {1: 3, 2: 2}
+                expected = {1: 3, 2: 1, 3: 1} if anchor == "exact" else {1: 4, 2: 3}
                 effective = 0 if anchor == "exact" else bootstrap
                 assert "featureModeBootstrapReads=" + str(effective) in fields
             assert ("guideAnchorRule=anchor_first_hamming_v1" in fields) == (policy == "exact")
@@ -130,6 +144,11 @@ def test(star, root):
         ("ACTTCCAGATAC", "ACGT" + SEQUENCES[0] + "TACC"),
         ("GCAGATAATCTT", "TCGT" + SEQUENCES[1] + "TAGC"),
         ("CTTAACGACTCA", "ACTT" + "T" + SEQUENCES[0][1:] + "TAGC"),
+        # Limited auto search accepts the learned position +/-1 even
+        # without either flank. A shift of two requires a different rule.
+        ("TCTTCGGTCGAG", "CCG" + SEQUENCES[0] + "CCGA"),
+        ("TTAGTCGGTGAG", "CCGTT" + "T" + SEQUENCES[1][1:] + "CCGA"),
+        ("GATTCGGTACCT", "CCGATT" + SEQUENCES[0] + "CCGA"),
         # A guide beyond the learned window and a guide absent during learning.
         ("ACTGCAGTATGC", "GGGGGACGT" + SEQUENCES[0] + "TAGC"),
         ("AGGAGACTGTTA", "GGGGGACGT" + SEQUENCES[2] + "TAGC"),
@@ -142,10 +161,56 @@ def test(star, root):
     for mode in ("connected", "legacy"):
         for anchor in ("auto", "exact"):
             check(mode, anchor)
+            check(mode, anchor, prior="exact")
     # A different requested bootstrap size cannot change the exact search.
     check("legacy", "exact", bootstrap=5)
+
+    # One matched R2 and nineteen misses have the same valid input cell
+    # barcode. Only the all-exact prior with half-count smoothing recovers
+    # the final, equally distant read. Check the actual MEX, not just flags.
+    observed = "C" + BARCODE[1:]
+    other = "CT" + BARCODE[2:]
+    (root / "wl.txt").write_text(f"{BARCODE}\n{other}\n")
+    good = "ACGT" + SEQUENCES[0] + "TAGC"
+    rows = [(BARCODE, "AACAGACTGTGA", good)] + [(BARCODE, "AACAGACTGTGA", "C"*28)] * 19
+    rows.append((observed, "TTCTTGCATGGT", good))
+    for mate in (1, 2):
+        with gzip.open(root / f"guide/guide_R{mate}_001.fastq.gz", "wt") as f:
+            for i, (cb, umi, seq) in enumerate(rows):
+                read = cb + umi if mate == 1 else seq
+                f.write(f"@read{i}\n{read}\n+\n{'I' * len(read)}\n")
+    for mode in ("connected", "legacy"):
+        for prior, pc, want in [("matched", "0.5", 1), ("exact", "1", 1), ("exact", "0.5", 2)]:
+            out = root / f"rescue-{mode}-{prior}-{pc}"
+            run(star, root, *args, "--outFileNamePrefix", str(out) + "/",
+                "--crAssignUmiDedup", mode, "--crAssignGuideAnchor", "exact",
+                "--crAssignBarcodePrior", prior, "--crAssignBarcodePseudocount", pc,
+                "--crAssignMaxBarcodeMismatches", "7", "--crAssignMinPosterior", "0.975")
+            receipt, = (out / "cr_assign").rglob("guide/assignBarcodes.api_run.txt")
+            mex, = receipt.parent.glob("*/matrix.mtx")
+            lines = [r.split() for r in mex.read_text().splitlines() if not r.startswith("%")]
+            assert lines[1:] == [["1", "1", str(want)]], (mode, prior, pc, lines)
+            assert (mex.parent / "barcodes.txt").read_text().strip() == BARCODE
+            print("PASS", mode, prior, pc, want)
+            if caller:
+                standalone = root / f"caller-{mode}-{prior}-{pc}"
+                run(caller, root, "--extract-only", "--skip-empty-drops", "--compat-perturb",
+                    "--feature-ref", root / "guide/panel.csv", "--whitelist", root / "wl.txt",
+                    "--fastq-dir", root / "guide", "--output-dir", standalone,
+                    "--umi-dedup", mode, "--guide-anchor", "exact", "--max-hamming", "1",
+                    "--barcode-prior", prior, "--barcode-pseudocount", pc,
+                    "--max-barcode-mismatches", "7", "--threads", "2", "--search-threads", "1")
+                other_mex, = standalone.rglob("matrix.mtx")
+                for file in ("barcodes.txt", "matrix.mtx"):
+                    assert (other_mex.parent / file).read_bytes() == (mex.parent / file).read_bytes()
+                print("PASS star_feature_call", mode, prior, pc, want)
+    if caller:
+        for option, value in [("--barcode-prior", "unknown"), ("--barcode-pseudocount", "inf"),
+                              ("--barcode-pseudocount", "-1"), ("--max-barcode-mismatches", "49")]:
+            run(caller, root, option, value, invalid=option)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="star-feature-umi-") as tmp:
-        test(Path(sys.argv[1]).resolve(strict=True), Path(tmp))
+        caller = Path(sys.argv[2]).resolve(strict=True) if len(sys.argv) > 2 else None
+        test(Path(sys.argv[1]).resolve(strict=True), Path(tmp), caller)

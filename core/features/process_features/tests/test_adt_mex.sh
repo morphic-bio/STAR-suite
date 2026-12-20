@@ -125,6 +125,7 @@ with open(sys.argv[1], encoding="utf-8") as fh:
     summary = json.load(fh)
 assert summary["umi_dedup"] == "connected"
 assert summary["umi_dedup_rule"] == "connected_v1"
+assert summary["barcode_prior"] == "matched" and summary["barcode_pseudocount"] == 1
 print("json ok")
 PY
 pass "protein_quant_summary.json is valid JSON"
@@ -139,7 +140,7 @@ ESCAPE_OUT="$(mktemp -d /tmp/adt_escape_test.XXXXXX)"
     -w "${INPUT}/whitelist.txt" \
     -f "${INPUT}/escape_ref.csv" \
     -d "${ESCAPE_OUT}" \
-    --umi_dedup legacy \
+    --umi_dedup legacy --barcode_prior exact --barcode_pseudocount 0.5 \
     --output-mode adt_mex \
     --skip_empty_drops \
     --skip_qc_outputs \
@@ -150,6 +151,7 @@ import json, sys
 summary = json.load(open(sys.argv[1], encoding="utf-8"))
 assert summary["umi_dedup"] == "legacy"
 assert summary["umi_dedup_rule"] == "legacy_one_hop_max_lex_v2"
+assert summary["barcode_prior"] == "exact" and summary["barcode_pseudocount"] == 0.5
 keys = list(summary["per_feature_assigned_umis"])
 assert keys, "expected per-feature UMI keys"
 assert any('"' in k for k in keys), f"expected quoted feature name, got {keys!r}"
