@@ -52,8 +52,13 @@ Use a Multiomics checkout for the two combined catalog harnesses. The
 Multiomics build containing STAR Suite 1.14.0 or later. For historical
 reproduction, retain the original executable and leave the setting unset.
 
-With legacy correction, a weaker UMI may move one substitution within
-the same feature. The one-base test compares UMIs. At default stringency
+With legacy correction, each UMI and its one-substitution neighbors
+compete within the same feature using original read support. This branch
+breaks equal support by choosing the lexicographically largest sequence
+(A < C < G < T). Version 1.14.0 retained the original UMI in such ties.
+Record the build revision as well as the mode. Recompute from feature reads
+to apply the change. The subsequent vote between features still discards
+ties for first. At default stringency
 a 4–3–2 split on one corrected cell and UMI gives one molecule to the
 four-read feature. A 4–4–2 split gives none. Guide sequence matching,
 `--soloUMIdedup` for RNA and `--crMinUmi` for calling are separate settings.

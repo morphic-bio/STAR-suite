@@ -1,7 +1,7 @@
 """Exercise feature UMI correction from paired FASTQs to the output MEX."""
 
 import gzip
-from itertools import product
+from itertools import combinations, product
 import random
 import subprocess
 import sys
@@ -45,7 +45,7 @@ def cases(length):
 
 def vote_cases(length, exclusive=False):
     a, b, c = "guideA", "guideB", "guideC"
-    u = "TGCAGTACGATCTGAC"[:length]
+    u = "TGCAGTACGATCTGACT"[:length]
     yield "one feature", [(a, u)] * 2, {a: 1}
     yield "unequal shared", [(a, u)] * 3 + [(b, u)], {} if exclusive else {a: 1}
     yield "equal shared", [(a, u), (b, u)], {}
@@ -67,7 +67,7 @@ def threshold_cases(length, cutoff):
 def legacy_cases(length):
     yield from vote_cases(length)
     a, b = "guideA", "guideB"
-    u = "TGCAGTACGATCTGAC"[:length]
+    u = "TGCAGTACGATCTGACT"[:length]
     v = "A" + u[1:]
     w = v[:-1] + ("A" if v[-1] != "A" else "G")
     for pos, original in enumerate(u):
@@ -86,9 +86,20 @@ def legacy_cases(length):
     yield "wide legacy component", cube, {a: 64, b: 64}
     yield "isolated after wide component", [(a, u)], {a: 1}
     yield "separate features", [(a, u)] * 3 + [(b, v)], {a: 1, b: 1}
-    yield "equal UMIs", [(a, u), (a, v)], {a: 2}
+    yield "equal UMIs", [(a, u), (a, v)], {a: 1}
+    # Put the other guide at the selected destination. An erroneous tie
+    # break would produce two molecules instead of dropping the tied vote.
+    for pos in range(length):
+        for left, right in combinations("ACGT", 2):
+            low = u[:pos] + left + u[pos + 1:]
+            high = u[:pos] + right + u[pos + 1:]
+            yield f"equal {left}/{right} at {pos}", [(a, low), (a, high), (b, high), (b, high)], {}
+    yield "depth before sequence", [(a, v)] * 2 + [(a, u)] + [(b, v)] * 3, {}
+    yield "tie order across packed bytes", [(a, u)] * 3 + [(a, v)] + [(a, w)] * 3 + [(b, u)] * 4, {a: 1}
+    yield "equal support chain", [(a, 'A' * length), (a, 'C' + 'A' * (length-1)),
+                                  (a, 'CC' + 'A' * (length-2))], {a: 2}
     yield "one hop", [(a, u)] * 5 + [(a, v)] * 3 + [(a, w)], {a: 2}
-    yield "ambiguous stronger neighbors", [(a, u)] * 3 + [(a, v)] + [(a, w)] * 3, {a: 3}
+    yield "two equally strong neighbors", [(a, u)] * 3 + [(a, v)] + [(a, w)] * 3, {a: 2}
     yield "vote after correction", [(a, u)] * 3 + [(a, v)] * 2 + [(b, u)] * 4, {a: 1}
     yield "tie after correction", [(a, u)] * 3 + [(a, v)] * 2 + [(b, u)] * 5, {}
     yield "split shared source", [(a, u)] * 3 + [(a, v)] + [(b, v)] + [(b, w)] * 2, {a: 1, b: 1}
@@ -161,7 +172,7 @@ if __name__ == "__main__":
                                   inputs_for=lambda n: vote_cases(n, True),
                                   flags=("-s", str(cutoff)), reverse=reverse))
             if "--legacy" in sys.argv:
-                for cb_length, length in ((16, 12), (12, 10), (16, 16)):
+                for cb_length, length in ((16, 12), (12, 10), (16, 16), (12, 17)):
                     errors.extend(run(binary, Path(tmp) / f"legacy-{length}-{reverse}", length, cb_length,
                                       inputs_for=legacy_cases, flags=("--umi_dedup", "legacy"),
                                       reverse=reverse))

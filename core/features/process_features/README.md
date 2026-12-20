@@ -303,13 +303,21 @@ and UMI after read assignment and cell barcode correction.
   Join UMIs one substitution apart, including through chains of neighbors.
   Sum read support by feature within each connected component.
 - **`--umi_dedup legacy`** compares raw UMIs within each cell and feature.
-  Move a weaker UMI's reads to its uniquely strongest one-substitution
-  neighbor if that neighbor has more reads. Use original counts and make
-  one simultaneous pass. Equal support or a tie between strongest neighbors
-  leaves the source unchanged. Regroup by cell and corrected UMI and sum
+  For each UMI, consider itself and its one-substitution neighbors.
+  Choose the UMI with the most original reads for this feature. On a tie,
+  choose the lexicographically largest UMI (A < C < G < T). Move the
+  reads once, simultaneously. Regroup by cell and corrected UMI and sum
   support by feature. A 4–3–2 split gives the first feature one molecule.
   A 4–4–2 split gives none. The one-base comparison is between UMIs.
   Feature sequence matching still uses `-m`.
+
+The legacy tie rule above is a change since v1.14.0, which kept the source
+when no single neighbor was strictly stronger than all other candidates.
+For example, with one read each on two neighboring UMIs of the same guide,
+the new rule yields one count. If one UMI has more reads, its depth takes
+priority over sequence order. The tie rule applies only within a feature.
+Routing uses the raw counts after barcode rescue. Temporary storage is
+reused for each connected component, including isolated UMIs.
 
 ### Voting within each group
 

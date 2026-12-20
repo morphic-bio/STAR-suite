@@ -38,11 +38,15 @@ static int route(pf_umi_groups *groups, const feature_umi_counts *source,
     uint32_t best = reads;
     for (int i = 0; i < n; ++i) {
         uint32_t other = support(neighbors[i], feature);
-        if (other > best) {
+        // A/C/G/T occupy ascending two-bit codes, first base in the high
+        // bits. Compare bytes in sequence order, never as native integers.
+        // Ties between different features are handled later by the vote.
+        if (other > best ||
+            (other == best && other != 0 &&
+             memcmp(neighbors[i]->sequence_umi_code + barcode_code_length,
+                    dest->sequence_umi_code + barcode_code_length, umi_code_length) > 0)) {
             best = other;
             dest = neighbors[i];
-        } else if (other == best) {
-            dest = source;
         }
     }
     if (groups->used + 1 >= groups->vote_capacity) {

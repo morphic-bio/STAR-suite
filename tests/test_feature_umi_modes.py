@@ -35,6 +35,10 @@ def fixture(root):
     # across features, so connected drops both and legacy retains both.
     reads = [(i, "TGCAGTACGATC") for i, count in enumerate([4, 3, 2]) for _ in range(count)]
     reads.extend([(0, "AGAATGCTACGT"), (1, "TGAATGCTACGT")])
+    # A same-feature tie must select the larger UMI before voting. At that
+    # destination two reads support each feature, so neither receives a count.
+    reads.extend([(0, "CCGGTTCCTGAC"), (0, "CCGGTTCCTGAT"),
+                  (1, "CCGGTTCCTGAT"), (1, "CCGGTTCCTGAT")])
     with (root / "multi.csv").open("w") as stream:
         stream.write("[libraries]\n")
         writer = csv.writer(stream, lineterminator="\n")
