@@ -158,6 +158,10 @@ void pf_config_set_stringency(pf_config *config, int stringency);
 void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled);
 void pf_config_set_min_counts(pf_config *config, int min_counts);
 void pf_config_set_min_posterior(pf_config *config, double min_posterior);
+/* "matched" (default) or "exact" (all exact input cell barcodes).
+ * Returns 0 on success, -1 for an invalid source or pseudocount.
+ * Exact support is frozen and cannot use immediate-update CB rescue. */
+int pf_config_set_barcode_prior(pf_config *config, const char *source, double pseudocount);
 void pf_config_set_legacy_cb_rescue(pf_config *config, int enable);
 void pf_config_set_feature_offset(pf_config *config, int offset);
 void pf_config_set_barcode_offset(pf_config *config, int offset);

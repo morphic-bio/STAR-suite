@@ -51,8 +51,8 @@ void find_connected_component(uint64_t start_key, uint32_t *counts, data_structu
 void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barcoded_counts, vec_u32_t **feature_hist, char *directory, data_structures *hashes, statistics *stats, khash_t(u32ptr)* barcode_to_deduped_hash, khash_t(strptr)* filtered_barcodes_hash);
 int find_closest_barcodes(unsigned char* code,unsigned char *corrected_codes, unsigned char *indices);
 int find_variant_match(unsigned char *code, int sequence_index, unsigned char *corrected_bases );
-void process_pending_barcodes( data_structures *hashes, memory_pool_collection *pools, statistics *stats, double min_posterior, int legacy_cb_rescue);
-unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *entry_block, int number_of_features, double min_posterior, statistics *stats, data_structures *hashes);
+void process_pending_barcodes( data_structures *hashes, memory_pool_collection *pools, statistics *stats, double min_posterior, int legacy_cb_rescue, const sample_args *sample);
+unsigned char* find_best_posterior_match (unmatched_barcodes_features_block *entry_block, const sample_args *sample, double min_posterior, statistics *stats, data_structures *hashes);
 int simpleCorrectFeature(char *line, feature_arrays *features, int maxN, int maxHammingDistance, int *hamming_distance, statistics *stats);
 int checkAndCorrectFeature(char *line, feature_arrays *features,int maxHammingDistance, int nThreads, int *hamming_distance, char *matching_sequence, int maxN,char *ambiguous, uint16_t *match_position, statistics *stats);
 size_t barcode_code2number(unsigned char *code);

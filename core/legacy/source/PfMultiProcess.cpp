@@ -2462,6 +2462,8 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
             throw runtime_error("Invalid crAssignCbqMode '" + P.pfMulti.crAssignCbqMode +
                                 "'; expected auto, stream, or range");
         }
+        assignOpts.barcodePrior = P.pfMulti.crAssignBarcodePrior;
+        assignOpts.barcodePseudocount = P.pfMulti.crAssignBarcodePseudocount;
         assignOpts.minPosterior = P.pfMulti.crAssignMinPosterior;
         assignOpts.maxReads = (P.readMapNumber > 0) ? static_cast<long long>(P.readMapNumber) : -1;
         assignOpts.legacyCbRescue = (P.pfMulti.crAssignLegacyCbRescue != 0);

@@ -2450,6 +2450,15 @@ crAssignGuideAnchor        auto
                             exact ... scan for the anchor before matching adjacent guides by Hamming distance
                                       in CRISPR Guide Capture libraries, except free-search split reads
 
+crAssignBarcodePrior       matched
+    string:                 support for ambiguous feature-library cell barcodes
+                            matched ... feature-matched reads with exact or uniquely corrected barcodes
+                            exact   ... exact whitelist observations before feature and UMI validation
+                                        requires crAssignLegacyCbRescue 0
+
+crAssignBarcodePseudocount 1
+    float:                  nonnegative support added to every barcode candidate before quality weighting
+
 crAssignLegacyCbRescue     0
     int:                    pending CB rescue mode for assignBarcodes.
                             0 ... default deterministic frozen-pass rescue (order-independent).

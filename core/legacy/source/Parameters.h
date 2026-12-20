@@ -830,6 +830,9 @@ class Parameters {
             int crAssignReadBufferLines;    // Optional: PF reader queue lines (default: unset)
             string crAssignBgzfMode;        // auto|off|range for PF FASTQ, independent of GEX input
             string crAssignCbqMode;         // auto|stream|range for CBQ feature assignment
+            string crAssignBarcodePrior;
+            string crAssignBarcodePseudocountInput;
+            double crAssignBarcodePseudocount;
             double crAssignMinPosterior;    // Optional: pass --min_posterior (default: unset)
             int crAssignLegacyCbRescue;     // Optional: pass legacy order-dependent pending CB rescue mode
             int crAssignSkipQcOutputs;      // Skip feature histograms/heatmaps in assignBarcodes outputs

@@ -239,6 +239,8 @@ typedef struct data_structures {
     khash_t(u64ptr) *sequence_umi_hash;
     khash_t(strptr) *unique_features_match;
     Queue *neighbors_queue;
+    khash_t(u64u64) *exact_barcodes; /* optional per-worker R1 evidence */
+    int prior_failed;
 } data_structures;
 
 typedef struct fastq_files_collection {
@@ -296,6 +298,8 @@ typedef struct sample_args {
     int feature_constant_offset;
     int parallel_by_file;
     double min_posterior;
+    double barcode_pseudocount;
+    int exact_barcode_prior;
     int legacy_cb_rescue;            /* 1 = use legacy order-dependent pending rescue */
     int consumer_threads_per_set;
     int bgzf_mode; /* pf_bgzf_mode */

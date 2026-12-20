@@ -38,6 +38,8 @@ struct pf_config {
     int legacy_umi_dedup;
     int min_counts;
     double min_posterior;
+    double barcode_pseudocount;
+    int exact_barcode_prior;
     int legacy_cb_rescue;
     int feature_offset;
     int feature_offset_explicit;  /* 1 if user called pf_config_set_feature_offset() */
@@ -297,7 +299,8 @@ pf_config* pf_config_create(void) {
     config->max_hamming_distance = 1;
     config->stringency = 1;
     config->min_counts = 1;
-    config->min_posterior = 0.975;
+    config->min_posterior = MIN_POSTERIOR;
+    config->barcode_pseudocount = 1.0;
     config->legacy_cb_rescue = 0;
     config->feature_offset = 0;
     config->feature_offset_explicit = 0;
@@ -408,6 +411,14 @@ void pf_config_set_min_counts(pf_config *config, int min_counts) {
 
 void pf_config_set_min_posterior(pf_config *config, double min_posterior) {
     if (config) config->min_posterior = min_posterior;
+}
+
+int pf_config_set_barcode_prior(pf_config *config, const char *source, double pseudocount) {
+    if (!config || !source || !isfinite(pseudocount) || pseudocount < 0 ||
+        (strcmp(source, "matched") && strcmp(source, "exact"))) return -1;
+    config->exact_barcode_prior = !strcmp(source, "exact");
+    config->barcode_pseudocount = pseudocount;
+    return 0;
 }
 
 void pf_config_set_legacy_cb_rescue(pf_config *config, int enable) {
@@ -723,7 +734,7 @@ void pf_global_init(void) {
  * ============================================================================ */
 
 pf_context* pf_init(const pf_config *config) {
-    if (!config) return NULL;
+    if (!config || (config->exact_barcode_prior && config->legacy_cb_rescue)) return NULL;
 
     pthread_mutex_lock(&g_pf_runtime_mutex);
 
@@ -1506,6 +1517,8 @@ static int pf_stream_initialize_queue(pf_record_stream *stream, int nreaders) {
     stream->sample_args.barcode_constant_offset = ctx->config->barcode_offset;
     stream->sample_args.feature_constant_offset = ctx->config->feature_offset;
     stream->sample_args.min_posterior = ctx->config->min_posterior;
+    stream->sample_args.exact_barcode_prior = ctx->config->exact_barcode_prior;
+    stream->sample_args.barcode_pseudocount = ctx->config->barcode_pseudocount;
     stream->sample_args.legacy_cb_rescue = ctx->config->legacy_cb_rescue;
     stream->sample_args.consumer_threads_per_set = nconsumers;
     stream->sample_args.permit_acquire_hook = ctx->config->permit_acquire_cb;
@@ -1894,6 +1907,8 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
         args.read_buffer_lines = pf_effective_read_buffer_lines(ctx->config, 6);
         args.average_read_length = AVERAGE_READ_LENGTH;
         args.min_posterior = ctx->config->min_posterior;
+        args.exact_barcode_prior = ctx->config->exact_barcode_prior;
+        args.barcode_pseudocount = ctx->config->barcode_pseudocount;
         args.legacy_cb_rescue = ctx->config->legacy_cb_rescue;
         args.consumer_threads_per_set = ctx->config->consumer_threads;
         args.bgzf_mode = ctx->config->bgzf_mode;
@@ -2165,6 +2180,8 @@ pf_error pf_process_fastqs(pf_context *ctx,
     args.read_buffer_lines = pf_effective_read_buffer_lines(ctx->config, 6);
     args.average_read_length = AVERAGE_READ_LENGTH;
     args.min_posterior = ctx->config->min_posterior;
+    args.exact_barcode_prior = ctx->config->exact_barcode_prior;
+    args.barcode_pseudocount = ctx->config->barcode_pseudocount;
     args.legacy_cb_rescue = ctx->config->legacy_cb_rescue;
     args.consumer_threads_per_set = ctx->config->consumer_threads;
     args.bgzf_mode = ctx->config->bgzf_mode;
@@ -2474,6 +2491,8 @@ pf_error pf_direct_range_begin(pf_context *ctx,
     job->sample_args.barcode_constant_offset = ctx->config->barcode_offset;
     job->sample_args.feature_constant_offset = ctx->config->feature_offset;
     job->sample_args.min_posterior = ctx->config->min_posterior;
+    job->sample_args.exact_barcode_prior = ctx->config->exact_barcode_prior;
+    job->sample_args.barcode_pseudocount = ctx->config->barcode_pseudocount;
     job->sample_args.legacy_cb_rescue = ctx->config->legacy_cb_rescue;
     job->sample_args.consumer_threads_per_set = nworkers;
     job->sample_args.permit_acquire_hook = ctx->config->permit_acquire_cb;

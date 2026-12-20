@@ -10,6 +10,8 @@
  */
 
 #include <cstdio>
+#include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -54,6 +56,10 @@ struct Config {
     int umi_length = 12;
     bool legacy_umi_dedup = false;
     bool exact_guide_anchor = false;
+    std::string barcode_prior = "matched";
+    double barcode_pseudocount = 1.0;
+    int barcode_candidates = 3;
+    bool barcode_options = false;
     int max_hamming = 2;
     int threads = 8;
     int consumer_threads = 1;
@@ -130,6 +136,9 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
     fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default) or legacy\n");
     fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
+    fprintf(stderr, "    --barcode-prior MODE   matched (default) or exact, before feature matching\n");
+    fprintf(stderr, "    --barcode-pseudocount N  Nonnegative support per candidate (default 1)\n");
+    fprintf(stderr, "    --max-barcode-mismatches N  Candidate limit at one substitution (default 3)\n");
     fprintf(stderr, "    --umi-length N          UMI length (default: 12)\n");
     fprintf(stderr, "    --max-hamming N         Max Hamming distance for matching (default: 2)\n");
     fprintf(stderr, "    --threads N             Number of threads (default: 8)\n");
@@ -172,6 +181,11 @@ static int run_extraction(const Config &cfg) {
         return -1;
     }
     
+    if (pf_config_set_barcode_prior(pf_cfg, cfg.barcode_prior.c_str(), cfg.barcode_pseudocount)) {
+        pf_config_destroy(pf_cfg);
+        return -1;
+    }
+    pf_config_set_max_barcode_mismatches(pf_cfg, cfg.barcode_candidates);
     pf_config_set_barcode_length(pf_cfg, cfg.barcode_length);
     pf_config_set_umi_length(pf_cfg, cfg.umi_length);
     pf_config_set_legacy_umi_dedup(pf_cfg, cfg.legacy_umi_dedup);
@@ -560,6 +574,9 @@ int main(int argc, char *argv[]) {
         {"barcode-length",      required_argument, 0, 1001},
         {"umi-dedup",           required_argument, 0, 1018},
         {"guide-anchor",        required_argument, 0, 1019},
+        {"barcode-prior",       required_argument, 0, 1020},
+        {"barcode-pseudocount", required_argument, 0, 1021},
+        {"max-barcode-mismatches", required_argument, 0, 1022},
         {"umi-length",          required_argument, 0, 1002},
         {"max-hamming",         required_argument, 0, 1003},
         {"threads",             required_argument, 0, 't'},
@@ -614,6 +631,36 @@ int main(int argc, char *argv[]) {
                 }
                 break;
             case 1001: cfg.barcode_length = atoi(optarg); break;
+            case 1020:
+                cfg.barcode_options = true;
+                cfg.barcode_prior = optarg;
+                if (cfg.barcode_prior != "matched" && cfg.barcode_prior != "exact") {
+                    fprintf(stderr, "--barcode-prior must be matched or exact\n");
+                    return 1;
+                }
+                break;
+            case 1021: {
+                cfg.barcode_options = true;
+                char *end;
+                errno = 0;
+                cfg.barcode_pseudocount = strtod(optarg, &end);
+                if (end == optarg || *end || errno || !std::isfinite(cfg.barcode_pseudocount) || cfg.barcode_pseudocount < 0) {
+                    fprintf(stderr, "--barcode-pseudocount must be finite and nonnegative\n");
+                    return 1;
+                }
+                break;
+            }
+            case 1022: {
+                cfg.barcode_options = true;
+                char *end;
+                long value = strtol(optarg, &end, 10);
+                if (end == optarg || *end || value < 0 || value > 48) {
+                    fprintf(stderr, "--max-barcode-mismatches must be between 0 and 48\n");
+                    return 1;
+                }
+                cfg.barcode_candidates = (int)value;
+                break;
+            }
             case 1019:
                 if (!strcmp(optarg, "exact")) cfg.exact_guide_anchor = true;
                 else if (!strcmp(optarg, "auto")) cfg.exact_guide_anchor = false;
@@ -657,6 +704,10 @@ int main(int argc, char *argv[]) {
     }
     
     // Validate required arguments
+    if (!cfg.extract_mode && cfg.barcode_options) {
+        fprintf(stderr, "Barcode rescue options require read extraction\n");
+        return 1;
+    }
     if (!cfg.extract_mode && cfg.exact_guide_anchor) {
         fprintf(stderr, "--guide-anchor exact requires read extraction\n");
         return 1;

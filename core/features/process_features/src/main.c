@@ -61,7 +61,9 @@ static void print_usage(const char *prog){
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
-    fprintf(stderr, "      --max_barcode_mismatches <int> Max mismatches to rescue sequence barcode (default 3)\n");
+    fprintf(stderr, "      --max_barcode_mismatches <int> Candidate limit at one substitution (default 3)\n");
+    fprintf(stderr, "      --barcode_prior matched|exact  Support from matched reads (default) or all exact cell barcodes\n");
+    fprintf(stderr, "      --barcode_pseudocount <float>  Add to each candidate before quality weighting (default 1)\n");
     fprintf(stderr, "      --legacy-cb-rescue       Use legacy order-dependent pending barcode rescue\n");
     fprintf(stderr, "      --feature_n         <int>     Max 'N' bases allowed in feature sequence (default 1)\n");
     fprintf(stderr, "      --barcode_n         <int>     Max 'N' bases allowed in sequence barcode (default 1)\n");
@@ -156,6 +158,8 @@ int main(int argc, char *argv[])
     int feature_constant_offset_explicit=0;  /* track if user provided --feature_constant_offset */
     int barcode_constant_offset=0;
     double min_posterior=MIN_POSTERIOR;
+    double barcode_pseudocount = 1.0;
+    int exact_barcode_prior = 0;
     int use_feature_offset_array_cli=0;
     int use_feature_anchor_search_cli=0;
     int require_feature_anchor_match_cli=0;
@@ -209,6 +213,8 @@ int main(int argc, char *argv[])
         {"search_threads", required_argument, 0, 'S'},
         {"umi_dedup", required_argument, 0, 56},
         {"guide_anchor", required_argument, 0, 57},
+        {"barcode_prior", required_argument, 0, 58},
+        {"barcode_pseudocount", required_argument, 0, 59},
         {"stringency", required_argument, 0, 's'},
         {"min_counts", required_argument, 0, 'i'},
         {"umi_length",required_argument , 0, 'u'},
@@ -320,6 +326,21 @@ int main(int argc, char *argv[])
                 }
                 break;
             case 'm': maxHammingDistance=atoi(optarg); break;
+            case 58:
+                if (!strcmp(optarg, "exact")) exact_barcode_prior = 1;
+                else if (!strcmp(optarg, "matched")) exact_barcode_prior = 0;
+                else { fprintf(stderr, "--barcode_prior must be matched or exact\n"); return 1; }
+                break;
+            case 59: {
+                char *end;
+                errno = 0;
+                barcode_pseudocount = strtod(optarg, &end);
+                if (end == optarg || *end || errno || !isfinite(barcode_pseudocount) || barcode_pseudocount < 0) {
+                    fprintf(stderr, "--barcode_pseudocount must be finite and nonnegative\n");
+                    return 1;
+                }
+                break;
+            }
             case 57:
                 if (!strcmp(optarg, "auto")) exact_guide_anchor = 0;
                 else if (!strcmp(optarg, "exact")) exact_guide_anchor = 1;
@@ -490,6 +511,10 @@ int main(int argc, char *argv[])
             case 'h': print_usage(argv[0]); return 0;
             default: print_usage(argv[0]); return 1;
         }
+    }
+    if (exact_barcode_prior && legacy_cb_rescue) {
+        fprintf(stderr, "--barcode_prior exact cannot use --legacy-cb-rescue\n");
+        return 1;
     }
     if (exact_guide_anchor) {
         char message[512];
@@ -836,6 +861,8 @@ int main(int argc, char *argv[])
             args.read_buffer_lines = read_buffer_lines;
             args.average_read_length = average_read_length;
             args.min_posterior = min_posterior;
+            args.barcode_pseudocount = barcode_pseudocount;
+            args.exact_barcode_prior = exact_barcode_prior;
             args.legacy_cb_rescue = legacy_cb_rescue;
             args.consumer_threads_per_set = consumer_threads_per_set;
             args.bgzf_mode = bgzf_mode;

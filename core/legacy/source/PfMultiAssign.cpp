@@ -447,6 +447,9 @@ static void applyAssignOptions(pf_config* cfg, const AssignOptions& options) {
     if (options.readBufferLines > 0) {
         pf_config_set_read_buffer_lines(cfg, options.readBufferLines);
     }
+    if (pf_config_set_barcode_prior(cfg, options.barcodePrior.c_str(), options.barcodePseudocount)) {
+        throw std::runtime_error("Invalid feature barcode prior or pseudocount");
+    }
     if (options.minPosterior >= 0.0) {
         pf_config_set_min_posterior(cfg, options.minPosterior);
     }
@@ -1019,7 +1022,11 @@ static void writeApiRunSummary(const string& assignOut,
     out << "consumerThreadsPerSet=" << options.consumerThreadsPerSet << "\n";
     out << "searchThreads=" << options.searchThreads << "\n";
     out << "readBufferLines=" << options.readBufferLines << "\n";
-    out << "minPosterior=" << options.minPosterior << "\n";
+    out << "barcodePrior=" << options.barcodePrior << "\n";
+    const auto precision = out.precision(std::numeric_limits<double>::max_digits10);
+    out << "barcodePseudocount=" << options.barcodePseudocount << "\n";
+    out << "minPosterior=" << (options.minPosterior < 0 ? 0.975 : options.minPosterior) << "\n";
+    out.precision(precision);
     out << "maxReads=" << options.maxReads << "\n";
     out << "legacyCbRescue=" << (options.legacyCbRescue ? 1 : 0) << "\n";
     out << "translateNxt=" << (options.translateNxt ? 1 : 0) << "\n";
