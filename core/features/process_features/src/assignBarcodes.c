@@ -5690,16 +5690,21 @@ static void search_anchored_guides(const char *sequence, feature_arrays *feature
                 continue;
             }
             int candidate = 0, hd = max_hd + 1, ambiguous = 0;
-            /* Use the panel-wide lookup only when every guide is eligible
-             * and every exact key is unique. Otherwise a global best hit
-             * could mask a valid match in this group. */
-            if (!ns && group->group_size == count &&
+            /* The fixed-length lookup needs the active panel, unique keys
+             * and a complete table for the requested distance. A hit in
+             * another layout must never mask an eligible guide. */
+            const int covered = max_hd == 0 ||
+                (max_hd == 1 && features->feature_hamming_le1_enabled) ||
+                (max_hd == 2 && features->feature_hamming_le2_enabled);
+            if (!ns && covered && group->group_size == count &&
+                len <= MAX_FIXED_KEY_SEQ_LENGTH_128 &&
+                feature_code_hash_mode == features->code_hash_mode &&
+                (feature_code_hash_mode == SEQ_KEY_64 ?
+                 feature_code_hash.h64 == features->feature_code_hash.h64 :
+                 feature_code_hash.h128 == features->feature_code_hash.h128) &&
                 seq_hash_size(&features->feature_code_hash, features->code_hash_mode) == (khint_t)count) {
-                char window[LINE_LENGTH];
-                memcpy(window, query, len);
-                window[len] = '\0';
-                candidate = simple_hamming_search(features, window, max_hd, &hd);
-                ambiguous = !candidate && hd <= max_hd;
+                candidate = pf_single_offset_hash_search(query, len, features, max_hd,
+                                                          NULL, &hd, &ambiguous);
             } else {
                 /* Permitted Ns can expand to the reference base. Minimize over
                  * those expansions directly, without allocating 4^N strings. */

@@ -567,7 +567,8 @@ int main(int argc, char *argv[])
         return 1;
     }
     
-    if (!use_feature_offset_array_cli && !feature_constant_offset_explicit && features && feature_offsets) {
+    if (!exact_guide_anchor && !use_feature_offset_array_cli && !feature_constant_offset_explicit &&
+        features && feature_offsets) {
         /* Auto-detect: scan feature_offsets for heterogeneity */
         int offset_counts[256] = {0};  /* count occurrences of each offset 0-255 */
         int max_offset_seen = -1;

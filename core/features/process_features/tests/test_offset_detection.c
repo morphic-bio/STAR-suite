@@ -161,6 +161,36 @@ static int test_multi_offset_warning(void) {
     return 0;
 }
 
+static int test_exact_guide_layouts(void) {
+    char panel[512], fastqs[512], output[512];
+    snprintf(panel, sizeof(panel), "%s/layouts.csv", g_temp_dir);
+    snprintf(fastqs, sizeof(fastqs), "%s/layout_fastqs", g_temp_dir);
+    snprintf(output, sizeof(output), "%s/layout_output", g_temp_dir);
+    FILE *f = fopen(panel, "w");
+    TEST_ASSERT(f, "open guide panel");
+    fputs("name,sequence,pattern\n"
+          "one,ACGTACGT,ACGT(BC)\n"
+          "two,TGCATGCA,(BC)CGTA\n", f);
+    fclose(f);
+    mkdir(fastqs, 0755);
+    mkdir(output, 0755);
+    TEST_ASSERT(create_dummy_fastqs(fastqs) == 0, "create dummy FASTQs");
+    pf_config *config = pf_config_create();
+    TEST_ASSERT(config, "create config");
+    pf_config_set_strict_offset_check(config, 1);
+    pf_config_set_exact_guide_anchor(config, 1);
+    pf_config_set_feature_mode_bootstrap_reads(config, 100);
+    pf_context *ctx = pf_init(config);
+    pf_config_destroy(config);
+    TEST_ASSERT(ctx, "context init");
+    TEST_ASSERT(pf_load_feature_ref(ctx, panel) == PF_OK, "load panel");
+    TEST_ASSERT(pf_load_whitelist(ctx, g_whitelist_path) == PF_OK, "load whitelist");
+    TEST_ASSERT(pf_process_fastq_dir(ctx, fastqs, output, NULL) == PF_OK,
+                "anchor-first lookup requires no common offset");
+    pf_destroy(ctx);
+    return 0;
+}
+
 /* Test 2: Multi-offset ERROR (strict mode: error on heterogeneous offsets) */
 static int test_multi_offset_strict_error(void) {
     printf("Test: Multi-offset error (strict mode)... ");
@@ -546,6 +576,7 @@ int main(int argc, char *argv[]) {
     
     /* Test strict mode errors (fail in preflight before FASTQ scan) */
     failures += test_multi_offset_strict_error();
+    failures += test_exact_guide_layouts();
     failures += test_conflict_error();
     
     /* Test default warn + proceed behavior (needs dummy FASTQs) */

@@ -1089,7 +1089,8 @@ static pf_error pf_prepare_feature_offset_config(pf_context *ctx) {
         return PF_ERR_OFFSET_CONFLICT;
     }
 
-    if (!ctx->config->use_feature_offset_array && !ctx->config->feature_offset_explicit &&
+    if (!ctx->config->exact_guide_anchor && !ctx->config->use_feature_offset_array &&
+        !ctx->config->feature_offset_explicit &&
         ctx->features && feature_offsets && feature_offsets_count > 0) {
         int offset_counts[256] = {0};
         int max_offset_seen = -1;
@@ -1741,7 +1742,8 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
         return PF_ERR_OFFSET_CONFLICT;
     }
     
-    if (!ctx->config->use_feature_offset_array && !ctx->config->feature_offset_explicit &&
+    if (!ctx->config->exact_guide_anchor && !ctx->config->use_feature_offset_array &&
+        !ctx->config->feature_offset_explicit &&
         ctx->features && feature_offsets && feature_offsets_count > 0) {
         /* Auto-detect: scan feature_offsets for heterogeneity */
         int offset_counts[256] = {0};
@@ -2007,7 +2009,8 @@ pf_error pf_process_fastqs(pf_context *ctx,
         return PF_ERR_OFFSET_CONFLICT;
     }
     
-    if (!ctx->config->use_feature_offset_array && !ctx->config->feature_offset_explicit &&
+    if (!ctx->config->exact_guide_anchor && !ctx->config->use_feature_offset_array &&
+        !ctx->config->feature_offset_explicit &&
         ctx->features && feature_offsets && feature_offsets_count > 0) {
         /* Auto-detect: scan feature_offsets for heterogeneity */
         int offset_counts[256] = {0};

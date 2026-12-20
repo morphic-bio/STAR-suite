@@ -138,6 +138,38 @@ static int test_anchor_first(const char *dir) {
     return 0;
 }
 
+static int test_uniform_lookup(const char *dir) {
+    char path[512], message[512];
+    snprintf(path, sizeof(path), "%s/uniform.csv", dir);
+    FILE *f = fopen(path, "w");
+    TEST_ASSERT(f, "open uniform panel");
+    fputs("name,sequence,pattern\n"
+          "one,ACGTACGT,(BC)TTAA\n"
+          "two,ACGTACGA,(BC)TTAA\n", f);
+    fclose(f);
+    const int saved = feature_prehash_max_hamming;
+    for (int tier = 0; tier <= 2; ++tier) {
+        feature_prehash_max_hamming = tier;
+        feature_arrays *panel = read_features_file(path);
+        TEST_ASSERT(pf_enable_exact_guide_anchor(panel,message,sizeof(message)), message);
+        TEST_ASSERT(panel->feature_hamming_le1_enabled == (tier >= 1), "tier one");
+        TEST_ASSERT(panel->feature_hamming_le2_enabled == (tier == 2), "tier two");
+        TEST_ASSERT(!check_read(panel,"ACGTACGCTTAA",1,0,0,0,0), "equal distances");
+        TEST_ASSERT(!check_read(panel,"ACGTACGCTTAAACGTACGATTAA",1,0,2,12,0), "better after tie");
+        TEST_ASSERT(!check_read(panel,"ACGTACGATTAAACGTACGATTAA",1,0,2,0,0), "same guide twice");
+        TEST_ASSERT(!check_read(panel,"ACGTACGATTAAACGTACGTTTAA",1,0,0,0,0), "two guides");
+        TEST_ASSERT(!check_read(panel,"GCGTACGTTTAA",1,0,1,0,1), "one mismatch");
+        TEST_ASSERT(!check_read(panel,"GAGTACGTTTAA",1,0,0,0,0), "above limit");
+        TEST_ASSERT(!check_read(panel,"GAGTACGTTTAA",2,0,1,0,2), "two mismatches");
+        TEST_ASSERT(!check_read(panel,"GATTACGTTTAA",3,0,1,0,3), "above prehash range");
+        free_feature_arrays(panel);
+        feature_code_hash.h64 = NULL;
+    }
+    feature_prehash_max_hamming = saved;
+    unlink(path);
+    return 0;
+}
+
 int main(void) {
     barcode_match_init();
     initialize_complement();
@@ -184,6 +216,7 @@ int main(void) {
     printf("PASS\n");
 
     TEST_ASSERT(test_anchor_first(tmp_dir) == 0, "anchor first");
+    TEST_ASSERT(test_uniform_lookup(tmp_dir) == 0, "uniform lookup");
     rmdir(tmp_dir);
     printf("All anchor pattern tests passed.\n");
     return 0;
