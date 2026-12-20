@@ -130,6 +130,10 @@ static int test_anchor_first(const char *dir) {
     TEST_ASSERT(!check_read(panel,"CCCCACGCCCCACG",1,0,3,4,0), "same guide twice");
     TEST_ASSERT(!check_read(panel,"TTAAACGTANGG",1,0,0,0,0), "no guide N");
     TEST_ASSERT(!check_read(panel,"TTAAACGTANGG",1,1,1,4,0), "permitted guide N");
+    /* ACGGAN expands to ACGGAC, one substitution from ACGTAC. */
+    TEST_ASSERT(!check_read(panel,"TTAAACGGANGG",1,1,1,4,1), "guide N plus one mismatch");
+    TEST_ASSERT(!check_read(panel,"TTAAACGGANGG",0,1,0,0,0), "mismatch still exceeds zero");
+    TEST_ASSERT(!check_read(panel,"TTAAACGNANGG",1,1,0,0,0), "two Ns exceed one N");
     TEST_ASSERT(!check_read(panel,"TTAAACGTNCGG",1,1,0,0,0), "ambiguous guide N");
     TEST_ASSERT(!check_read(panel,"TTAAACGTAGGGN",1,0,1,4,1), "outside N");
     free_feature_arrays(panel);
@@ -159,6 +163,7 @@ static int test_uniform_lookup(const char *dir) {
         TEST_ASSERT(!check_read(panel,"ACGTACGATTAAACGTACGATTAA",1,0,2,0,0), "same guide twice");
         TEST_ASSERT(!check_read(panel,"ACGTACGATTAAACGTACGTTTAA",1,0,0,0,0), "two guides");
         TEST_ASSERT(!check_read(panel,"GCGTACGTTTAA",1,0,1,0,1), "one mismatch");
+        TEST_ASSERT(!check_read(panel,"GCGTNCGTTTAA",1,1,1,0,1), "suffix guide N plus one mismatch");
         TEST_ASSERT(!check_read(panel,"GAGTACGTTTAA",1,0,0,0,0), "above limit");
         TEST_ASSERT(!check_read(panel,"GAGTACGTTTAA",2,0,1,0,2), "two mismatches");
         TEST_ASSERT(!check_read(panel,"GATTACGTTTAA",3,0,1,0,3), "above prehash range");

@@ -45,7 +45,10 @@ Only guides with that layout compete at a matching position. STAR
 scores substitutions inside the guide using the configured Hamming
 limit. For example, a limit of one allows one substitution in the guide
 and requires all fixed flank bases to match. The guide N limit applies
-only inside its window. The smallest distance wins across occurrences.
+only inside its window. Each permitted N can take the reference base
+without using a substitution. For example, with both limits set to one,
+`ACGGAN` matches `ACGTAC` at distance one. The fourth base differs and
+the N can take C. The smallest distance wins across occurrences.
 Different guides tied at that distance make the read ambiguous. Repeated
 best occurrences of one guide count once. This search precedes barcode
 rescue and UMI counting. It allows no insertions or deletions.

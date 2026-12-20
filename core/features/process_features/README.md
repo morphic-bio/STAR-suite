@@ -174,8 +174,11 @@ This command processes two samples located in separate directories. It uses 32 a
 `--guide_anchor exact` to scan every read for complete reference flanks,
 then compare the adjacent guide bases at each occurrence. Each pattern
 needs `(BC)` and at least one fixed A, C, G or T. Pattern N is a wildcard.
-The guide Hamming and N limits apply inside the guide window. The unique
-best guide within the Hamming limit wins. A tie between guides drops the
+The guide N and Hamming limits apply independently inside the guide window.
+With `--feature_n 1 -m 1`, a read can have one N and one substitution
+at another position. The matcher uses the minimum Hamming distance over
+possible replacements of the N. The unique best guide within the
+Hamming limit wins. A tie between guides drops the
 read. Repeated occurrences of one winning guide count once.
 
 Exact search skips offset detection and bootstrap learning. A guide can
