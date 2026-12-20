@@ -101,9 +101,10 @@ Keep automatic search as the default.
 
 ### Full-depth guide test
 
-At revision `61b14c4`, run both UMI rules with both anchor settings on
-9,748,584 A375 and 98,744,572 MSK read pairs. Keep the RNA cells, guide
-mismatch allowance of one, and GMM configuration fixed. Both automatic
+At revision `61b14c4`, the first exact option checked the flanks of a
+guide chosen by the original search. We ran both UMI rules on
+9,748,584 A375 and 98,744,572 MSK read pairs. The RNA cells, guide
+mismatch allowance of one and GMM configuration were fixed. Both automatic
 search runs reproduced the corresponding saved matrices above. The
 table uses the same count distance and scores complete called guide
 sets on those cells, including jointly empty sets.
@@ -115,9 +116,8 @@ sets on those cells, including jointly empty sets.
 | connected | exact | 6,326 | 21,601 | 1,153 | 32,501 |
 | legacy | exact | 1,892 | 16,688 | 1,153 | 32,502 |
 
-Use legacy with exact flanks for the closest tested count agreement
-on these two libraries. Retain the distinction between compatibility
-and biological accuracy. The MSK fit included all 30 guides. Restricting
+Legacy with exact flanks gave the closest count agreement in that test.
+The MSK fit included all 30 guides. Restricting
 the comparison to 29 shared guides accounts for the archived Custom
 label on SIX2. Including SIX2 in the STAR sets gives 31,408 matches
 with legacy and exact flanks.
@@ -128,6 +128,60 @@ Of 30,305 MSK cells, 12 have a STAR-only call at equal counts and
 different thresholds, and seven have an archive-only call at lower STAR
 counts. These tests used standalone extraction and GMM calling with
 saved RNA results. Full pipeline and other assay comparisons remain open.
+
+### Find the anchor before ranking guides
+
+On A375, the first exact option missed guides outside the learned
+position ±1. Across the two counted guides, all 8,609,675 archived
+guide-tagged reads on the panel contained the exact prefix followed
+by the observed guide within one substitution of its reference.
+5,192 of these reads fell outside the learned window. Of those, 5,054
+had a perfect guide. A positional shift can preserve the entire local
+pattern. Scanning for its flanks and using Hamming distance inside the
+guide covers this case without introducing an edit-distance rule.
+
+At the molecule-group level the earlier A375 comparison had 1,891
+counts missing and five extra. The five-candidate limit for barcode
+rescue accounted for 1,035 missing counts. A further 744 had shifts,
+16 had a competing short guide without its required anchor and one
+showed both effects. The other 95 involved the barcode posterior
+threshold (90), an N in the guide (four) or an N after the guide (one).
+Two opposing pairs canceled when summed within cell and guide, giving
+the 1,892 distance. Another 87 groups changed only the UMI label.
+
+At `16f30e7` the exact rule scans complete layouts anywhere in the read
+and ranks only eligible guides. It records `anchor_first_hamming_v1`.
+We repeated the same comparison with the same Hamming limit of one,
+five barcode candidates and fixed RNA cells.
+
+| UMI | Anchor | A375 distance | MSK distance | A375 equal sets / 1,160 | MSK equal sets / 32,655 |
+|---|---|---:|---:|---:|---:|
+| connected | auto | 20,745 | 330,791 | 1,153 | 32,442 |
+| legacy | auto | 25,527 | 335,375 | 1,153 | 32,441 |
+| connected | exact | 5,571 | 6,446 | 1,153 | 32,508 |
+| legacy | exact | 1,131 | 1,518 | 1,153 | 32,509 |
+
+With legacy and exact anchors all 1,127 fitted A375 cells agreed. The
+12 disagreements among 30,305 fitted MSK cells had identical counts and
+different guide thresholds. Retaining SIX2 in the STAR sets gave 31,414
+matches on 32,655 cells. The comparison uses the same 29 shared guides
+as above. These results support using legacy and exact for compatibility
+on these libraries. Keep connected and auto as the defaults.
+
+Of the 1,129 missing groups under the new A375 legacy and exact rule,
+1,035 exceeded the five-candidate limit, 90 failed the posterior cutoff
+and four had an N in the guide. Six groups had one extra count, three
+with a homopolymer UMI and three with a rescued cell barcode. Two
+opposing pairs canceled, giving 1,131. Another 57 groups differed
+only in the winning UMI.
+
+Separately, allowing seven one-substitution barcode candidates on A375
+recovered 1,029 of the 1,035 groups. Six failed the posterior cutoff.
+One extra group disappeared. The distance fell to 105 with the same
+called guide sets. This diagnostic
+leaves the barcode radius and posterior threshold unchanged. It gives
+no evidence about background on other libraries. Keep barcode rescue
+independent of the guide search.
 
 ## Why retain the feature implementation
 

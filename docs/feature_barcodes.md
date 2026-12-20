@@ -33,15 +33,22 @@ UMI correction.
 | STAR option | Eligible reads in CRISPR Guide Capture |
 |---|---|
 | `--crAssignGuideAnchor auto` (default) | Preserve the configured search. After learning positions STAR can accept a guide without a matching flank. |
-| `--crAssignGuideAnchor exact` | Also require every specified flank to match immediately beside the selected guide on that read. |
+| `--crAssignGuideAnchor exact` | Find the reference flanks anywhere on the read, then match the enclosed or adjacent guide by Hamming distance. |
 
-Both modes use the same search, learned positions, guide mismatch
-allowance and ambiguity rules. The extra check runs before barcode
-rescue and UMI counting, including during learning and replay. It does
-not search for a different candidate when the selected match fails.
-Only `exact` requires a pattern for every guide with at least one fixed
-A, C, G or T. N in a pattern is a wildcard. For `ACNT(BC)TAGC`, both
-flanks must match. A read truncated inside a required flank fails.
+With `exact`, STAR skips offset learning and scans each distinct
+combination of prefix, suffix and guide length from the first read.
+Every guide needs a pattern with at least one fixed A, C, G or T.
+Pattern N is a wildcard. For `ACNT(BC)TAGC` both flanks must match
+at the same occurrence. Truncated flanks and windows are ineligible.
+
+Only guides with that layout compete at a matching position. STAR
+scores substitutions inside the guide using the configured Hamming
+limit. For example, a limit of one allows one substitution in the guide
+and requires all fixed flank bases to match. The guide N limit applies
+only inside its window. The smallest distance wins across occurrences.
+Different guides tied at that distance make the read ambiguous. Repeated
+best occurrences of one guide count once. This search precedes barcode
+rescue and UMI counting. It allows no insertions or deletions.
 
 For example, keep one-step UMI correction while varying the read rule.
 
@@ -54,7 +61,9 @@ Both settings also work with `connected`. For a Multiomics build that
 includes this STAR revision, put `--crAssignGuideAnchor,exact` in
 `[processing-options]`. Inspect `guideAnchor` in each
 `assignBarcodes.api_run.txt`. It records `auto`, `exact` or
-`not_applicable`. STAR leaves other library types and split reads with
+`not_applicable`. The anchor-first search also records
+`guideAnchorRule=anchor_first_hamming_v1` and `featureModeBootstrapReads=0`.
+STAR leaves other library types and split reads with
 `star_feature_search_mode=free` unchanged. Imported matrices have no
 reads to check. Guide libraries are identified by their configured role,
 including when a per-library reference uses Custom labels.
@@ -62,7 +71,7 @@ including when a per-library reference uses Custom labels.
 For a standalone guide panel use `assignBarcodes --guide_anchor exact`,
 `star_feature_call --guide-anchor exact` or
 `pf_config_set_exact_guide_anchor(config, 1)`. These entry points apply
-the check to the entire supplied reference. A read-level check requires
+the search to the entire supplied reference. A read-level check requires
 extracting features again from reads.
 
 ## Feature UMI correction

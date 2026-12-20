@@ -1,9 +1,13 @@
 # Unreleased changes since v1.14.0
 
-## Optional guide anchor check
+## Optional anchor-first guide search
 
-`--crAssignGuideAnchor exact` checks the guide's adjacent reference
-pattern on each selected read before barcode rescue. The default `auto`
+`--crAssignGuideAnchor exact` scans the read for complete reference
+flanks, then ranks the adjacent guides by Hamming distance before barcode
+rescue. This handles shifted guides without learning an offset and excludes
+unanchored competitors. A tie between different best guides drops the read.
+The receipt records `guideAnchorRule=anchor_first_hamming_v1`. Reprocess
+guide reads to apply the option to a previous analysis. The default `auto`
 preserves existing search behavior. Both choices work independently of
 `--crAssignUmiDedup`. STAR records the effective guide setting per
 library. See [scope, standalone tools and examples](feature_barcodes.md#guide-anchor-matching).

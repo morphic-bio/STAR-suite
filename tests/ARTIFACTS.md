@@ -81,6 +81,10 @@ libraries under `$TMPDIR/star-feature-umi-*` and removes them on exit.
 The same fixture checks guide patterns with both UMI policies. Local
 build and validation logs for the optional anchor check are under
 `/tmp/star-guide-anchor.*/`.
+The standalone full-depth comparisons on Pikachu are under
+`~/guide-anchor-20261220-61b14c4/` (original and diagnostic replays)
+and `~/guide-anchor-20261220-16f30e7/` (anchor-first search, including
+the A375 barcode candidate limit diagnostic).
 The local 1.14.0 build and test logs are under `/tmp/star-suite-1140-<uid>/`.
 
 `test_umi_neighbors.py` writes synthetic FASTQs and feature matrices under
