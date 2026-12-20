@@ -14,6 +14,7 @@
 #include "../include/pf_counts.h"
 #include "../include/pf_umi_legacy.h"
 #include "../include/pf_umi_rule.h"
+#include "../include/pf_umi_weighted.h"
 #include "../include/mex_writer.h"
 #include "../include/barcode_filter.h"
 #include "adt_mex.h"
@@ -2457,10 +2458,7 @@ void update_umi_counts(unsigned char *code, char *umi, uint32_t feature_index,
     pf_umi_add_count(entry, feature_index, 1);
 }
 
-char check_neighbor(uint64_t code64, uint32_t *counts, data_structures *hashes) {
-    khint_t k = kh_get(u64ptr, hashes->sequence_umi_hash, code64);
-    if (k == kh_end(hashes->sequence_umi_hash)) return 0;
-    feature_umi_counts *entry = kh_val(hashes->sequence_umi_hash, k);
+static char accumulate_umi(feature_umi_counts *entry, uint32_t *counts) {
     if (!entry || entry->visited) return 0;
     if (entry->counts) {
         for (khint_t j = kh_begin(entry->counts); j != kh_end(entry->counts); ++j) {
@@ -2473,13 +2471,21 @@ char check_neighbor(uint64_t code64, uint32_t *counts, data_structures *hashes) 
     entry->visited = 1;
     return 1;
 }
+
+char check_neighbor(uint64_t code64, uint32_t *counts, data_structures *hashes) {
+    khint_t k = kh_get(u64ptr, hashes->sequence_umi_hash, code64);
+    if (k == kh_end(hashes->sequence_umi_hash)) return 0;
+    return accumulate_umi(kh_val(hashes->sequence_umi_hash, k), counts);
+}
+
 int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_structures *hashes){
     return feature_umi_neighbors(key64, barcode_code_length, umi_length,
                                  neighbors, counts, hashes, check_neighbor);
 }
 
 static void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
-                              uint16_t stringency, uint16_t min_counts, int legacy);
+                              uint16_t stringency, uint16_t min_counts, pf_umi_policy policy,
+                              const unsigned char packed[8]);
 
 static void reset_umi_visits(khash_t(u64ptr) *raw) {
     for (khint_t k = kh_begin(raw); k != kh_end(raw); ++k) {
@@ -2488,8 +2494,10 @@ static void reset_umi_visits(khash_t(u64ptr) *raw) {
 }
 
 int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts,
-                        uint16_t stringency, uint16_t min_counts, int legacy) {
-    // A previous pass over the same raw counts may have used either mode.
+                        uint16_t stringency, uint16_t min_counts, pf_umi_policy policy) {
+    const int legacy = policy.mode == PF_UMI_LEGACY;
+    if (policy.mode == PF_UMI_WEIGHTED && stringency != 1) return -1;
+    // A previous pass over the same raw counts may have used a different mode.
     reset_umi_visits(hashes->sequence_umi_hash);
     pf_umi_groups groups = {0};
     int status = 0;
@@ -2555,6 +2563,9 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
                         const pf_umi_vote *vote = &groups.votes[j];
                         clique_counts[vote->feature] += vote->reads;
                     }
+                } else if (policy.mode == PF_UMI_WEIGHTED) {
+                    // Only the current raw UMI contributes, including all its guides.
+                    accumulate_umi(umi_counts, clique_counts);
                 } else {
                     find_connected_component(lookup_key, clique_counts, hashes);
                 }
@@ -2599,7 +2610,8 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
                     pf_trace_dedup_umi = NULL;
                 }
                 pf_current_dedup_barcode_key = s_key;
-                add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts, legacy);
+                add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts,
+                                  policy, (const unsigned char *)&lookup_key);
                 pf_current_dedup_barcode_key = 0;
                 if (trace) {
                     pf_trace_dedup_active = 0;
@@ -2676,12 +2688,14 @@ void find_connected_component(uint64_t start_key, uint32_t *counts, data_structu
  *
  * @param temp_deduped_hash A temporary hash table mapping a feature_index to its deduped count.
  * @param clique_counts Read support by feature in the current UMI group.
- * @param legacy Use the unique maximum without a fractional floor at stringency 1.
+ * @param policy Grouping and voting mode, with a seed for weighted draws.
+ * @param packed Packed cell barcode and raw UMI for weighted draws.
  * @param stringency The user-defined stringency for deduplication.
  * @param min_counts The minimum count threshold.
  */
 static void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
-                              uint16_t stringency, uint16_t min_counts, int legacy) {
+                              uint16_t stringency, uint16_t min_counts, pf_umi_policy policy,
+                              const unsigned char packed[8]) {
     uint32_t winning_feature_index = 0;
     if (!stringency) {
         // RNA-seq strategy: any feature with enough counts gets a single deduped count.
@@ -2735,12 +2749,18 @@ static void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *cliq
     int passes;
     if (stringency >= 1000)
         passes = total_counts == max_counts;
-    else if (legacy && stringency == 1)
+    else if (policy.mode == PF_UMI_LEGACY && stringency == 1)
         passes = 1;
     else
         passes = (uint64_t)max_counts * 1000 > total_counts * stringency;
-    if (unique && passes && total_counts > min_counts)
-        winning_feature_index = feature_index;
+    if (total_counts > min_counts) {
+        if (policy.mode == PF_UMI_WEIGHTED) {
+            winning_feature_index = total_counts == max_counts ? feature_index :
+                pf_umi_pick(clique_counts, number_of_features, pf_umi_draw(packed, policy.seed, total_counts));
+        } else if (unique && passes) {
+            winning_feature_index = feature_index;
+        }
+    }
 
     // --- If a single winner was found, increment its count in the temporary hash table ---
     if (pf_trace_dedup_active) {
@@ -4408,11 +4428,14 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
     int total_feature_counts[features->number_of_features + 1];
 
     // Create and populate the deduped counts using modular pf_counts API.
-    int legacy = sample && sample->legacy_umi_dedup;
-    fprintf(stderr, "[pf-umi] mode=%s stringency=%u min_counts=%u rule=%s\n",
-            legacy ? "legacy" : "connected", stringency, min_counts, pf_umi_rule(legacy));
-    pf_counts_result *counts_result = pf_build_deduped_counts_mode(
-        hashes, features->number_of_features, stringency, min_counts, legacy);
+    pf_umi_policy policy = sample ? sample->umi_policy : (pf_umi_policy){PF_UMI_CONNECTED, 0};
+    char seed[32] = "";
+    if (policy.mode == PF_UMI_WEIGHTED)
+        snprintf(seed, sizeof(seed), " seed=%llu", (unsigned long long)policy.seed);
+    fprintf(stderr, "[pf-umi] mode=%s stringency=%u min_counts=%u rule=%s%s\n",
+            pf_umi_name(policy.mode), stringency, min_counts, pf_umi_rule(policy.mode), seed);
+    pf_counts_result *counts_result = pf_build_deduped_counts_policy(
+        hashes, features->number_of_features, stringency, min_counts, policy);
     phase_clock = pf_phase_report("umi_dedup", directory, phase_clock);
     if (!counts_result) {
         fprintf(stderr, "Error: failed to build deduped counts\n");
@@ -4572,7 +4595,7 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
         hash_cfg.base.feature_offset = sample->feature_constant_offset;
         hash_cfg.base.max_hamming_distance = sample->maxHammingDistance;
         hash_cfg.base.stringency = stringency;
-        hash_cfg.base.legacy_umi_dedup = sample->legacy_umi_dedup;
+        hash_cfg.base.umi_policy = policy;
         hash_cfg.base.exact_barcode_prior = sample->exact_barcode_prior;
         hash_cfg.base.barcode_pseudocount = sample->barcode_pseudocount;
         hash_cfg.base.command_line = adt_command_line[0] ? adt_command_line : NULL;

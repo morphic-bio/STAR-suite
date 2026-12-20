@@ -18,6 +18,7 @@
 #define PF_API_H
 
 #include "pf_bgzf_input.h"
+#include "pf_umi_rule.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -154,6 +155,10 @@ void pf_config_set_barcode_length(pf_config *config, int length);
 void pf_config_set_umi_length(pf_config *config, int length);
 void pf_config_set_max_hamming_distance(pf_config *config, int distance);
 void pf_config_set_stringency(pf_config *config, int stringency);
+/** Set the UMI mode and reproducible seed. Use seed 0 outside weighted mode.
+ * Weighted requires stringency 1 and includes single reads by default.
+ * Returns 0 on success, -1 for an invalid mode or seed. */
+int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed);
 /** Enable legacy feature UMI correction and a unique-maximum vote (default off). */
 void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled);
 void pf_config_set_min_counts(pf_config *config, int min_counts);

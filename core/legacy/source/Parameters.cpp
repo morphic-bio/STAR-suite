@@ -1,5 +1,6 @@
 #include "IncludeDefine.h"
 #include "Parameters.h"
+#include "pf_umi_rule.h"
 #include "SpatialGex.h"
 #include "ErrorWarning.h"
 #include "SequenceFuns.h"
@@ -794,6 +795,7 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignFeatureOffset", &pfMulti.crAssignFeatureOffset));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignLimitSearch", &pfMulti.crAssignLimitSearch));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignUmiDedup", &pfMulti.crAssignUmiDedup));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignUmiSeed", &pfMulti.crAssignUmiSeedInput));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignGuideAnchor", &pfMulti.crAssignGuideAnchor));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignMinCounts", &pfMulti.crAssignMinCounts));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignMaxBarcodeMismatches", &pfMulti.crAssignMaxBarcodeMismatches));
@@ -2224,8 +2226,20 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
         }
     }
 
-    if (pfMulti.crAssignUmiDedup != "connected" && pfMulti.crAssignUmiDedup != "legacy") {
-        exitWithError("ERROR: --crAssignUmiDedup must be connected or legacy\n",
+    pf_umi_mode umiMode = PF_UMI_CONNECTED;
+    if (pf_parse_umi_mode(pfMulti.crAssignUmiDedup.c_str(), &umiMode)) {
+        exitWithError("ERROR: --crAssignUmiDedup must be connected, legacy or weighted\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+    if (pf_parse_umi_seed(pfMulti.crAssignUmiSeedInput.c_str(), &pfMulti.crAssignUmiSeed) ||
+        (pfMulti.crAssignUmiSeed && umiMode != PF_UMI_WEIGHTED)) {
+        exitWithError("ERROR: --crAssignUmiSeed requires an unsigned 64-bit integer and a nonzero seed requires --crAssignUmiDedup weighted\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+
+    if (umiMode == PF_UMI_WEIGHTED &&
+        (pfMulti.crAssignMinCounts < -1 || pfMulti.crAssignMinCounts > UINT16_MAX)) {
+        exitWithError("ERROR: --crAssignMinCounts must be -1 (default) or in [0,65535] for weighted assignment\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
 

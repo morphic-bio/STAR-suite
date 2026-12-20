@@ -161,6 +161,23 @@ def main(binary, tmp, stream):
                         output.read_bytes() == (tmp / expected / "result/fq" / name).read_bytes()
                     ), output
         print("PASS stream and direct worker rescue match FASTQ matrices")
+        base = tmp / "api-weighted"
+        weighted_ref = tmp / "weighted.csv"
+        weighted_ref.write_text("name,sequence,pattern\na,AGATGCGA,(BC)TTGAC\n"
+                                "b,GCTACGTC,(BC)TTGAC\nc,CTGTATAG,(BC)TTGAC\n")
+        wl = tmp / "weighted.txt"
+        wl.write_text("AAACCCAAGAAACCAT\n")
+        proc = subprocess.run([stream, weighted_ref, wl, base, "exact", "weighted"],
+                              cwd=tmp, capture_output=True, text=True, timeout=30,
+                              env=dict(os.environ, OMP_NUM_THREADS="1"))
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stderr.count("rule=identical_read_weighted_v1 seed=20261220") == 2, proc.stderr
+        for method in ("direct", "stream"):
+            rows = (base / method / "matrix.mtx").read_text().splitlines()
+            assert [r.split() for r in rows if not r.startswith("%")] == [
+                ["3", "1", "1"], ["3", "1", "1"]
+            ], (method, rows)
+        print("PASS weighted vote combines support across workers and batches")
     check(binary, tmp, "reverse", [target] + mixed, "exact", 0.5, {A: 2}, workers=1)
     check(binary, tmp, "translate", mixed + [target], "exact", 0.5, {A: 2}, translated=True)
     check(binary, tmp, "cap", mixed + [target], "exact", 0.5, {A: 1}, cap=1)

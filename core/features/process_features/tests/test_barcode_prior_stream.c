@@ -8,7 +8,9 @@
 #define VIEW(s) (pf_sequence_view){s, sizeof(s) - 1}
 
 int main(int argc, char **argv) {
-    assert(argc == 5);
+    assert(argc == 5 || argc == 6);
+    int weighted = argc == 6;
+    int split = weighted ? 4 : 2;
     pf_config *cfg = pf_config_create();
     assert(cfg);
     assert(pf_config_set_barcode_prior(cfg, "missing", 0.5) != 0);
@@ -23,7 +25,11 @@ int main(int argc, char **argv) {
     pf_config_set_barcode_length(cfg, 16);
     pf_config_set_umi_length(cfg, 12);
     pf_config_set_barcode_offset(cfg, 3);
-    pf_config_set_min_counts(cfg, 0);
+    pf_config_set_min_counts(cfg, weighted ? 1 : 0);
+    if (weighted) {
+        assert(!strcmp(argv[5], "weighted"));
+        assert(pf_config_set_umi_dedup(cfg, PF_UMI_WEIGHTED, 20261220) == 0);
+    }
     pf_config_set_search_threads(cfg, 1);
     pf_config_set_consumer_threads(cfg, 2);
     pf_config_set_skip_qc_outputs(cfg, 1);
@@ -44,16 +50,27 @@ int main(int argc, char **argv) {
         r[i].feature_sequence = i < 2 ? VIEW("AGATGCGATTGAC") : VIEW("CCCCCCCCCCCCC");
         r[i].feature_quality = VIEW("IIIIIIIIIIIII");
     }
+    if (weighted) {
+        /* One 4/3/2 vote across workers. The singleton at an adjacent
+         * UMI is below the explicit minimum set before selecting the mode. */
+        for (int i = 0; i < 21; ++i) {
+            r[i].barcode_sequence = i == 9 ? VIEW("TGAAAACCCAAGAAACCATAGCAGTACGATC")
+                                          : VIEW("TGAAAACCCAAGAAACCATTGCAGTACGATC");
+            if (i < 4 || i == 9) r[i].feature_sequence = VIEW("AGATGCGATTGAC");
+            else if (i < 7) r[i].feature_sequence = VIEW("GCTACGTCTTGAC");
+            else if (i < 9) r[i].feature_sequence = VIEW("CTGTATAGTTGAC");
+        }
+    }
     pf_direct_range_job *job = NULL;
     assert(pf_direct_range_begin(ctx, argv[3], "direct", 2, 2, &job) == PF_OK);
-    assert(pf_direct_range_process_record_views(job, 0, r, 2) == PF_OK);
-    assert(pf_direct_range_process_record_views(job, 1, r + 2, 19) == PF_OK);
+    assert(pf_direct_range_process_record_views(job, 0, r, split) == PF_OK);
+    assert(pf_direct_range_process_record_views(job, 1, r + split, 21 - split) == PF_OK);
     assert(pf_direct_range_end(job, NULL) == PF_OK);
 
     pf_record_stream *stream = NULL;
     assert(pf_process_records_begin(ctx, argv[3], "stream", &stream) == PF_OK);
-    assert(pf_process_record_views(stream, r, 2) == PF_OK);
-    assert(pf_process_record_views(stream, r + 2, 19) == PF_OK);
+    assert(pf_process_record_views(stream, r, split) == PF_OK);
+    assert(pf_process_record_views(stream, r + split, 21 - split) == PF_OK);
     assert(pf_process_records_end(stream, NULL) == PF_OK);
     pf_destroy(ctx);
     return 0;

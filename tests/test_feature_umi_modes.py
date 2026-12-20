@@ -90,9 +90,16 @@ def test(star, root, caller=None):
             "--crGuideCaller", "none", "--dynamicThreadInterface", "1",
             "--crAssignConsumerThreads", "-1", "--crAssignSearchThreads", "1"]
 
-    def check(mode, anchor=None, bootstrap=3, prior=None):
-        out = root / ("out-" + mode + (anchor or "") + str(bootstrap) + (prior or ""))
-        extra = ["--crAssignUmiDedup", mode] if mode == "legacy" else []
+    # The two shared UMIs have 4/3/2 and 1/2 reads. The first draws the
+    # second, third and first feature respectively at these three seeds.
+    weighted_counts = {None: {1: 2, 2: 3}, 20261220: {1: 2, 2: 2, 3: 1},
+                       2**64 - 1: {1: 3, 2: 2}}
+
+    def check(mode, anchor=None, bootstrap=3, prior=None, seed=None):
+        out = root / ("out-" + mode + (anchor or "") + str(bootstrap) + (prior or "") + str(seed))
+        extra = ["--crAssignUmiDedup", mode] if mode != "connected" else []
+        if seed is not None:
+            extra.extend(["--crAssignUmiSeed", str(seed)])
         if anchor:
             extra.extend(["--crAssignGuideAnchor", anchor])
         if prior:
@@ -105,8 +112,13 @@ def test(star, root, caller=None):
         assert {r.parent.name for r in receipts} == {x[0] for x in LIBRARIES}, receipts
         for receipt in receipts:
             fields = receipt.read_text().splitlines()
-            rule = "legacy_one_hop_max_lex_v2" if mode == "legacy" else "connected_v1"
-            assert "umiDedup=" + mode in fields
+            sampled = mode == "weighted" and receipt.parent.name in ("guide", "split")
+            effective_mode = "connected" if mode == "weighted" and not sampled else mode
+            rule = {"connected": "connected_v1", "legacy": "legacy_one_hop_max_lex_v2",
+                    "weighted": "identical_read_weighted_v1"}[effective_mode]
+            assert "umiDedup=" + effective_mode in fields, (receipt, fields)
+            seeds = [field for field in fields if field.startswith("umiSeed=")]
+            assert seeds == ([f"umiSeed={seed or 0}"] if sampled else []), (receipt, fields)
             assert "umiDedupRule=" + rule in fields, (receipt, fields)
             assert "barcodePrior=" + (prior or "matched") in fields, fields
             assert "barcodePseudocount=" + ("0.5" if prior else "1") in fields, fields
@@ -119,7 +131,9 @@ def test(star, root, caller=None):
             mex, = receipt.parent.glob("*/matrix.mtx")
             lines = [line for line in mex.read_text().splitlines() if not line.startswith("%")]
             counts = {int(r): int(v) for r, col, v in (row.split() for row in lines[1:])}
-            expected = {1: 1} if mode == "connected" else {1: 2, 2: 1}
+            expected = {1: 1} if effective_mode == "connected" else {1: 2, 2: 1}
+            if sampled:
+                expected = weighted_counts[seed]
             if guide and anchor:
                 expected = {1: 3, 2: 1, 3: 1} if anchor == "exact" else {1: 4, 2: 3}
                 effective = 0 if anchor == "exact" else bootstrap
@@ -130,6 +144,28 @@ def test(star, root, caller=None):
 
     for mode in ("connected", "legacy"):
         check(mode)
+    for seed, expected in weighted_counts.items():
+        check("weighted", seed=seed)
+        if caller:
+            standalone = root / f"caller-weighted-{seed}"
+            extra = [] if seed is None else ["--umi-seed", str(seed)]
+            run(caller, root, "--extract-only", "--skip-empty-drops",
+                "--feature-ref", root / "guide/panel.csv", "--whitelist", root / "wl.txt",
+                "--fastq-dir", root / "guide", "--output-dir", standalone,
+                "--umi-dedup", "weighted", "--threads", "2", "--search-threads", "1", *extra)
+            mex, = standalone.rglob("matrix.mtx")
+            lines = [line.split() for line in mex.read_text().splitlines() if not line.startswith("%")]
+            assert {int(r): int(v) for r, col, v in lines[1:]} == expected, lines
+            print("PASS star_feature_call weighted", seed, expected)
+    run(star, root, *args, "--outFileNamePrefix", str(root / "bad-count") + "/",
+        "--crAssignUmiDedup", "weighted", "--crAssignMinCounts", "65536", invalid="--crAssignMinCounts")
+    for mode, seed in [("weighted", str(2**64)), ("weighted", "3.5"), ("legacy", "1")]:
+        run(star, root, *args, "--outFileNamePrefix", str(root / f"bad-{seed}") + "/",
+            "--crAssignUmiDedup", mode, "--crAssignUmiSeed", seed, invalid="--crAssignUmiSeed")
+        if caller:
+            run(caller, root, "--umi-dedup", mode, "--umi-seed", seed, invalid="--umi-seed")
+    if caller:
+        run(caller, root, "--call-only", "--umi-dedup", "weighted", invalid="requires extraction")
     run(star, root, *args, "--outFileNamePrefix", str(root / "missing") + "/",
         "--crAssignGuideAnchor", "exact", invalid="Exact guide anchor")
     # The same guide with a changed flank is still a sequence match.
@@ -164,6 +200,7 @@ def test(star, root, caller=None):
             check(mode, anchor, prior="exact")
     # A different requested bootstrap size cannot change the exact search.
     check("legacy", "exact", bootstrap=5)
+    check("weighted", "exact", prior="exact", seed=20261220)
 
     # One matched R2 and nineteen misses have the same valid input cell
     # barcode. Only the all-exact prior with half-count smoothing recovers
@@ -179,7 +216,7 @@ def test(star, root, caller=None):
             for i, (cb, umi, seq) in enumerate(rows):
                 read = cb + umi if mate == 1 else seq
                 f.write(f"@read{i}\n{read}\n+\n{'I' * len(read)}\n")
-    for mode in ("connected", "legacy"):
+    for mode in ("connected", "legacy", "weighted"):
         for prior, pc, want in [("matched", "0.5", 1), ("exact", "1", 1), ("exact", "0.5", 2)]:
             out = root / f"rescue-{mode}-{prior}-{pc}"
             run(star, root, *args, "--outFileNamePrefix", str(out) + "/",

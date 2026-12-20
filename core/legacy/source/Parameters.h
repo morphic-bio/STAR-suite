@@ -819,7 +819,9 @@ class Parameters {
             int crAssignMaxHamming;         // Optional: pass --maxHammingDistance to assignBarcodes (default: unset)
             int crAssignFeatureOffset;      // Optional: pass --feature_constant_offset to assignBarcodes (default: unset)
             int crAssignLimitSearch;        // Optional: pass --limit_search to assignBarcodes; -2 means unset
-            string crAssignUmiDedup;        // Feature UMI grouping and vote (connected or legacy)
+            string crAssignUmiDedup;        // connected, legacy or weighted
+            string crAssignUmiSeedInput;
+            uint64_t crAssignUmiSeed;
             string crAssignGuideAnchor;     // Optional per-read guide pattern check
             int crAssignMinCounts;          // Optional: pass --min_counts to assignBarcodes (default: unset)
             int crAssignMaxBarcodeMismatches; // Optional: pass --max_barcode_mismatches (default: unset)

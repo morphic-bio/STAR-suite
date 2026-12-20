@@ -57,7 +57,8 @@ static void print_usage(const char *prog){
 
     fprintf(stderr, "Error Correction & Thresholds:\n");
     fprintf(stderr, "  -m, --maxHammingDistance <int>    Max Hamming distance for feature match (default 1)\n");
-    fprintf(stderr, "      --umi_dedup         <mode>    connected (default) or legacy (within-feature correction)\n");
+    fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy or weighted (exact UMIs)\n");
+    fprintf(stderr, "      --umi_seed          <N>       Weighted assignment seed (default 0)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
@@ -149,9 +150,10 @@ int main(int argc, char *argv[])
     char sample_flag=1;
     char keep_existing=0;
     uint16_t stringency=1;
-    int legacy_umi_dedup=0;
+    pf_umi_policy umi_policy = {PF_UMI_CONNECTED, 0};
     int exact_guide_anchor=0;
     uint16_t min_counts=0;
+    const char *stringency_arg = "1", *min_counts_arg = "0";
     int read_buffer_lines=READ_BUFFER_LINES;
     int average_read_length=AVERAGE_READ_LENGTH;
     int feature_constant_offset=-1;  /* sentinel: -1 means auto-detect */
@@ -212,6 +214,7 @@ int main(int argc, char *argv[])
         {"threads", required_argument, 0, 't'},
         {"search_threads", required_argument, 0, 'S'},
         {"umi_dedup", required_argument, 0, 56},
+        {"umi_seed", required_argument, 0, 60},
         {"guide_anchor", required_argument, 0, 57},
         {"barcode_prior", required_argument, 0, 58},
         {"barcode_pseudocount", required_argument, 0, 59},
@@ -347,13 +350,20 @@ int main(int argc, char *argv[])
                 else { fprintf(stderr, "--guide_anchor must be auto or exact\n"); return 1; }
                 break;
             case 56:
-                if (!strcmp(optarg, "connected")) legacy_umi_dedup = 0;
-                else if (!strcmp(optarg, "legacy")) legacy_umi_dedup = 1;
-                else { fprintf(stderr, "--umi_dedup must be connected or legacy\n"); return 1; }
+                if (pf_parse_umi_mode(optarg, &umi_policy.mode)) {
+                    fprintf(stderr, "--umi_dedup must be connected, legacy or weighted\n");
+                    return 1;
+                }
                 break;
-            case 's': stringency=(uint16_t)atoi(optarg); break;
+            case 60:
+                if (pf_parse_umi_seed(optarg, &umi_policy.seed)) {
+                    fprintf(stderr, "--umi_seed requires an unsigned 64-bit decimal integer\n");
+                    return 1;
+                }
+                break;
+            case 's': stringency_arg=optarg; break;
             case 'S': set_search_threads_per_consumer=atoi(optarg); break;
-            case 'i': min_counts=(uint16_t)atoi(optarg); break;
+            case 'i': min_counts_arg=optarg; break;
             case 'd': strcpy(directory, optarg); if (directory[strlen(directory)-1] != '/'){ strcat(directory, "/"); } break;
             case 'o': feature_constant_offset=atoi(optarg); feature_constant_offset_explicit=1; break;
             case 51:
@@ -511,6 +521,25 @@ int main(int argc, char *argv[])
             case 'h': print_usage(argv[0]); return 0;
             default: print_usage(argv[0]); return 1;
         }
+    }
+    if (umi_policy.mode != PF_UMI_WEIGHTED && umi_policy.seed) {
+        fprintf(stderr, "--umi_seed requires --umi_dedup weighted\n");
+        return 1;
+    }
+    if (umi_policy.mode == PF_UMI_WEIGHTED) {
+        uint64_t value;
+        if (pf_parse_umi_seed(stringency_arg, &value) || value != 1) {
+            fprintf(stderr, "--umi_dedup weighted requires --stringency 1\n");
+            return 1;
+        }
+        if (pf_parse_umi_seed(min_counts_arg, &value) || value > UINT16_MAX) {
+            fprintf(stderr, "--min_counts must be in [0,65535] for weighted assignment\n");
+            return 1;
+        }
+        min_counts = (uint16_t)value;
+    } else {
+        stringency = (uint16_t)atoi(stringency_arg);
+        min_counts = (uint16_t)atoi(min_counts_arg);
     }
     if (exact_barcode_prior && legacy_cb_rescue) {
         fprintf(stderr, "--barcode_prior exact cannot use --legacy-cb-rescue\n");
@@ -854,7 +883,7 @@ int main(int argc, char *argv[])
             args.stats = NULL;
             args.hashes = NULL;
             args.stringency = stringency;
-            args.legacy_umi_dedup = legacy_umi_dedup;
+            args.umi_policy = umi_policy;
             args.min_counts = min_counts;
             args.barcode_constant_offset = barcode_constant_offset;
             args.feature_constant_offset = feature_constant_offset;

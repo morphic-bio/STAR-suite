@@ -2,6 +2,7 @@
 #define COMMON_H
 
 #include "../../feature_packed.h"
+#include "pf_umi_rule.h"
 #include <ctype.h>
 #include <getopt.h>
 #include "khash_wrapper.h"
@@ -290,7 +291,7 @@ typedef struct sample_args {
     statistics *stats;
     data_structures *hashes;
     uint16_t stringency;
-    int legacy_umi_dedup;
+    pf_umi_policy umi_policy;
     uint16_t min_counts;
     int read_buffer_lines;
     int average_read_length;

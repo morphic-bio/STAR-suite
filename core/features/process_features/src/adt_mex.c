@@ -59,8 +59,10 @@ static int write_provenance(const pf_adt_mex_config *config, int n_features, int
     fprintf(fp, "  \"barcode_offset\": %d,\n", config->barcode_offset);
     fprintf(fp, "  \"feature_offset\": %d,\n", config->feature_offset);
     fprintf(fp, "  \"max_hamming_distance\": %d,\n", config->max_hamming_distance);
-    fprintf(fp, "  \"umi_dedup\": \"%s\",\n", config->legacy_umi_dedup ? "legacy" : "connected");
-    fprintf(fp, "  \"umi_dedup_rule\": \"%s\",\n", pf_umi_rule(config->legacy_umi_dedup));
+    fprintf(fp, "  \"umi_dedup\": \"%s\",\n", pf_umi_name(config->umi_policy.mode));
+    fprintf(fp, "  \"umi_dedup_rule\": \"%s\",\n", pf_umi_rule(config->umi_policy.mode));
+    if (config->umi_policy.mode == PF_UMI_WEIGHTED)
+        fprintf(fp, "  \"umi_seed\": %llu,\n", (unsigned long long)config->umi_policy.seed);
     fprintf(fp, "  \"barcode_prior\": \"%s\",\n", config->exact_barcode_prior ? "exact" : "matched");
     fprintf(fp, "  \"barcode_pseudocount\": %.17g,\n", config->barcode_pseudocount);
     fprintf(fp, "  \"umi_dedup_stringency\": %d,\n", config->stringency);

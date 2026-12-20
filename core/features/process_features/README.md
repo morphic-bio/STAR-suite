@@ -108,7 +108,8 @@ mates is used. Multiple mate-producing positions are rejected as ambiguous.
 | Flag | Argument | Description | Default |
 | :--- | :--- | :--- | :--- |
 | `-m`, `--maxHammingDistance` | `[int]` | Maximum Hamming distance for a feature sequence to be considered a match (inclusive). | `1` |
-| `--umi_dedup` | `connected` or `legacy` | Feature UMI grouping and default vote. | `connected` |
+| `--umi_dedup` | `connected`, `legacy` or `weighted` | Feature UMI grouping and vote. | `connected` |
+| `--umi_seed` | unsigned 64-bit integer | Reproducible draw for weighted assignment. | `0` |
 | `-s`, `--stringency` | `[int]` | Stringency for UMI deduplication. See [UMI de-duplication](#umi-de-duplication) section for details. | `1` |
 | `-i`, `--min_counts` | `[int]` | Minimum read count for a UMI clique to be considered for counting. | `0` |
 | `-M`, `--min_posterior` | `[float]` | Minimum posterior probability to rescue a barcode with sequencing errors. | `0.975` |
@@ -310,7 +311,7 @@ For ambiguous barcodes, `--barcode_prior matched` uses the feature-matched
 reads with valid UMIs and exact or uniquely corrected barcodes.
 `--barcode_prior exact` instead counts exact input barcodes once before
 feature and UMI validation. It cannot be combined with `--legacy-cb-rescue`.
-Both choices work with either UMI grouping rule. For example,
+Both choices work with all three UMI grouping rules. For example,
 `--barcode_prior exact --barcode_pseudocount 0.5 --max_barcode_mismatches 7`
 keeps unseen candidates in the posterior with half a count each.
 See [the weighting rule and STAR options](../../../docs/feature_barcodes.md#cell-barcode-rescue).
@@ -340,6 +341,14 @@ and UMI after read assignment and cell barcode correction.
   support by feature. A 4–3–2 split gives the first feature one molecule.
   A 4–4–2 split gives none. The one-base comparison is between UMIs.
   Feature sequence matching still uses `-m`.
+- **`--umi_dedup weighted`** keeps distinct UMI sequences separate, even
+  one substitution apart. Each corrected cell barcode and identical raw UMI
+  with more than `--min_counts` total reads yields one molecule. The probability
+  of choosing a feature is its read fraction in that group. This applies to
+  ties and unequal counts alike. A single supported feature always wins.
+  Use the default `-s 1`. Other stringency settings are rejected in this mode.
+  The standalone tool applies the rule to the whole input panel. For guide
+  analysis supply a guide panel. See [seed and reference order](../../../docs/feature_barcodes.md#weighted-guide-assignment).
 
 The legacy tie rule above is a change since v1.14.0, which kept the source
 when no single neighbor was strictly stronger than all other candidates.
@@ -349,11 +358,12 @@ priority over sequence order. The tie rule applies only within a feature.
 Routing uses the raw counts after barcode rescue. Temporary storage is
 reused for each connected component, including isolated UMIs.
 
-The `[pf-umi]` log line identifies the rule as `legacy_one_hop_max_lex_v2`
-or `connected_v1`. STAR receipts record `umiDedupRule` and ADT provenance
+The `[pf-umi]` log line identifies the rule as `legacy_one_hop_max_lex_v2`,
+`connected_v1` or `identical_read_weighted_v1`. Weighted logs also record the
+seed. STAR receipts record `umiDedupRule` and ADT provenance
 records `umi_dedup_rule`. See the [comparison on saved inputs](../../../docs/FEATURE_GUIDE_AND_UMI_DECISIONS.md).
 
-### Voting within each group
+### Voting in connected and legacy groups
 
 - At the default `-s 1`, legacy keeps the unique read leader. Connected
   also requires its fraction to exceed 0.001.

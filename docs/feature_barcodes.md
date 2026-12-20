@@ -115,7 +115,7 @@ boundary just above the cutoff, so some such reads are accepted.
 The exact prior applies the configured barcode offset and namespace
 translation and counts each original input once, including during
 bootstrap. It requires `--crAssignLegacyCbRescue 0`, which disables
-sequential updating. Either UMI mode can use it. The additional
+sequential updating. All three UMI modes can use it. The additional
 exact-count table is allocated only when used.
 
 The [A375 and MSK comparison](FEATURE_GUIDE_AND_UMI_DECISIONS.md#barcode-rescue-and-guide-search)
@@ -151,7 +151,7 @@ records `barcode_prior` and `barcode_pseudocount` in
 STAR applies `--crAssignUmiDedup connected|legacy` to every read-based
 feature library in the run. The default is `connected`. Each library's
 `assignBarcodes.api_run.txt` records `umiDedup` and `umiDedupRule`.
-The rule identifies `connected_v1` or `legacy_one_hop_max_lex_v2`.
+These two modes record `connected_v1` or `legacy_one_hop_max_lex_v2`.
 The ADT summary uses `umi_dedup` and `umi_dedup_rule`. For a Multiomics experiment
 with this STAR revision, add `--crAssignUmiDedup,legacy` under
 `[processing-options]`. Imported count tables bypass UMI processing.
@@ -161,6 +161,59 @@ for standalone extraction. For the C API call
 `pf_config_set_legacy_umi_dedup(config, 1)` before initializing the context.
 See the [counting rules](../core/features/process_features/README.md#umi-de-duplication)
 and [tie decision and evidence](FEATURE_GUIDE_AND_UMI_DECISIONS.md).
+
+### Weighted guide assignment
+
+Add the following options to a STAR run with `--pfMultiConfig` and guide reads.
+
+```sh
+--crAssignUmiDedup weighted --crAssignUmiSeed 20261220
+```
+
+STAR groups reads by corrected cell barcode and **identical raw UMI** within
+each read-based CRISPR Guide Capture library. Distinct UMIs stay separate,
+including one-base neighbors. A group with more total reads than
+`--crAssignMinCounts` (effective default 0) yields exactly one molecule.
+A single guide wins automatically. When several guides share the UMI, STAR
+draws one guide in proportion to each guide's read count. For 4, 3 and 2 reads
+the probabilities are 4/9, 3/9 and 2/9. Two guides with equal counts have an
+equal chance. Each matrix entry is an integer count of wins.
+
+Weighted assignment gives weaker guides a chance to win and awards one
+molecule even on a tie. This can increase both recovery and the number of
+additional detections. Compare several seeds if conclusions depend on
+low counts. The choice of UMI rule leaves barcode rescue, guide matching,
+RNA counting and guide calling unchanged. To inspect the count matrix before
+calling, use `--crGuideCaller none`. A positive matrix entry alone does not
+imply a downstream guide call.
+
+In a mixed STAR run, other read-based feature libraries use `connected`.
+Imported matrices bypass assignment. Check each guide library's
+`assignBarcodes.api_run.txt` for `umiDedup=weighted`,
+`umiDedupRule=identical_read_weighted_v1` and `umiSeed`.
+Standalone extraction applies the rule to the entire supplied panel.
+
+| Interface | Weighted assignment |
+|---|---|
+| STAR | `--crAssignUmiDedup weighted --crAssignUmiSeed 20261220` |
+| assignBarcodes | `--umi_dedup weighted --umi_seed 20261220` |
+| star_feature_call extraction | `--umi-dedup weighted --umi-seed 20261220` |
+| C API before `pf_init` | `pf_config_set_umi_dedup(cfg, PF_UMI_WEIGHTED, 20261220)` |
+
+Use the default stringency 1. Weighted mode includes single-read groups
+unless an explicit minimum excludes them. The seed is an unsigned decimal
+64-bit integer. Seed 0 is the reproducible default. Only weighted assignment
+accepts nonzero seeds. The standalone `[pf-umi]` line records the rule and
+seed. Standalone protein JSON includes `umi_seed` for weighted runs.
+
+The [sampler](../core/features/process_features/include/pf_umi_weighted.h)
+uses SplitMix64 mixing of the seed and the packed barcode and UMI, rejection
+sampling for a uniform read index, and cumulative read counts in feature
+reference order. With fixed counts, barcode and UMI lengths, reference order
+and seed, the draw is independent of input order and worker scheduling.
+Reordering the feature reference can change the winner. The key omits the
+library name. Use different seeds in separate runs when independent draws
+are needed across libraries with shared barcodes and UMIs.
 
 ### Selecting a mode in recipes
 

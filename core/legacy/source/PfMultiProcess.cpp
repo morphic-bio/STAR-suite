@@ -2443,7 +2443,9 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
         assignOpts.featureConstantOffset = P.pfMulti.crAssignFeatureOffset;
         assignOpts.limitSearch = P.pfMulti.crAssignLimitSearch;
         assignOpts.minCounts = P.pfMulti.crAssignMinCounts;
-        assignOpts.umiDedup = P.pfMulti.crAssignUmiDedup;
+        if (pf_parse_umi_mode(P.pfMulti.crAssignUmiDedup.c_str(), &assignOpts.umiPolicy.mode))
+            throw std::runtime_error("Invalid feature UMI mode");
+        assignOpts.umiPolicy.seed = P.pfMulti.crAssignUmiSeed;
         assignOpts.maxBarcodeMismatches = P.pfMulti.crAssignMaxBarcodeMismatches;
         assignOpts.featureN = P.pfMulti.crAssignFeatureN;
         assignOpts.barcodeN = P.pfMulti.crAssignBarcodeN;
@@ -2631,6 +2633,9 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
             const bool splitReadLayout = preparedLib.useSplitReadLayout;
             if (!tableBacked && featureRefType == "CRISPR Guide Capture") {
                 runAssignOpts.guideAnchor = P.pfMulti.crAssignGuideAnchor;
+            } else if (runAssignOpts.umiPolicy.mode == PF_UMI_WEIGHTED) {
+                // Only guide libraries opt in to sampling in a mixed experiment.
+                runAssignOpts.umiPolicy = {PF_UMI_CONNECTED, 0};
             }
             if (splitReadLayout) {
                 runAssignOpts.useSplitReadLayout = true;

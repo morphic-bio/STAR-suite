@@ -26,6 +26,15 @@ int main(void) {
 
     pf_config *config = pf_config_create();
     assert(config);
+    assert(pf_config_set_umi_dedup(config, PF_UMI_LEGACY, 1) != 0);
+    assert(pf_config_set_umi_dedup(config, PF_UMI_WEIGHTED, UINT64_MAX) == 0);
+    pf_config_set_stringency(config, 500);
+    assert(!pf_init(config));
+    pf_config_set_stringency(config, 1);
+    pf_config_set_min_counts(config, 65536);
+    assert(!pf_init(config));
+    pf_config_set_min_counts(config, 0);
+    pf_config_set_legacy_umi_dedup(config, 0);
     pf_config_set_umi_length(config, 10);
     pf_config_set_translate_nxt(config, 0);
     pf_context *a = pf_init(config);

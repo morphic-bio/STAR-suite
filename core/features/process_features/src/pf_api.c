@@ -35,7 +35,8 @@ struct pf_config {
     int umi_length;
     int max_hamming_distance;
     int stringency;
-    int legacy_umi_dedup;
+    pf_umi_policy umi_policy;
+    int min_counts_explicit;
     int min_counts;
     double min_posterior;
     double barcode_pseudocount;
@@ -397,8 +398,16 @@ void pf_config_set_max_hamming_distance(pf_config *config, int distance) {
     if (config) config->max_hamming_distance = distance;
 }
 
+int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed) {
+    if (!config || (mode != PF_UMI_CONNECTED && mode != PF_UMI_LEGACY && mode != PF_UMI_WEIGHTED) ||
+        (mode != PF_UMI_WEIGHTED && seed)) return -1;
+    config->umi_policy = (pf_umi_policy){mode, seed};
+    if (!config->min_counts_explicit) config->min_counts = mode == PF_UMI_WEIGHTED ? 0 : 1;
+    return 0;
+}
+
 void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled) {
-    if (config) config->legacy_umi_dedup = enabled != 0;
+    pf_config_set_umi_dedup(config, enabled ? PF_UMI_LEGACY : PF_UMI_CONNECTED, 0);
 }
 
 void pf_config_set_stringency(pf_config *config, int stringency) {
@@ -406,7 +415,10 @@ void pf_config_set_stringency(pf_config *config, int stringency) {
 }
 
 void pf_config_set_min_counts(pf_config *config, int min_counts) {
-    if (config) config->min_counts = min_counts;
+    if (config) {
+        config->min_counts = min_counts;
+        config->min_counts_explicit = 1;
+    }
 }
 
 void pf_config_set_min_posterior(pf_config *config, double min_posterior) {
@@ -735,6 +747,8 @@ void pf_global_init(void) {
 
 pf_context* pf_init(const pf_config *config) {
     if (!config || (config->exact_barcode_prior && config->legacy_cb_rescue)) return NULL;
+    if (config->umi_policy.mode == PF_UMI_WEIGHTED &&
+        (config->stringency != 1 || config->min_counts < 0 || config->min_counts > UINT16_MAX)) return NULL;
 
     pthread_mutex_lock(&g_pf_runtime_mutex);
 
@@ -1509,7 +1523,7 @@ static int pf_stream_initialize_queue(pf_record_stream *stream, int nreaders) {
     stream->sample_args.stats = stream->stats;
     stream->sample_args.hashes = stream->hashes;
     stream->sample_args.stringency = ctx->config->stringency;
-    stream->sample_args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
+    stream->sample_args.umi_policy = ctx->config->umi_policy;
     stream->sample_args.min_counts = ctx->config->min_counts;
     stream->sample_args.read_buffer_lines =
         pf_effective_read_buffer_lines(ctx->config, stream->lines_per_block);
@@ -1900,7 +1914,7 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
         args.maxHammingDistance = ctx->config->max_hamming_distance;
         args.nThreads = ctx->config->search_threads;
         args.stringency = ctx->config->stringency;
-        args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
+        args.umi_policy = ctx->config->umi_policy;
         args.min_counts = ctx->config->min_counts;
         args.barcode_constant_offset = ctx->config->barcode_offset;
         args.feature_constant_offset = ctx->config->feature_offset;
@@ -2173,7 +2187,7 @@ pf_error pf_process_fastqs(pf_context *ctx,
     args.maxHammingDistance = ctx->config->max_hamming_distance;
     args.nThreads = ctx->config->search_threads;
     args.stringency = ctx->config->stringency;
-    args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
+    args.umi_policy = ctx->config->umi_policy;
     args.min_counts = ctx->config->min_counts;
     args.barcode_constant_offset = ctx->config->barcode_offset;
     args.feature_constant_offset = ctx->config->feature_offset;
@@ -2483,7 +2497,7 @@ pf_error pf_direct_range_begin(pf_context *ctx,
     job->sample_args.stats = job->stats;
     job->sample_args.hashes = job->hashes;
     job->sample_args.stringency = ctx->config->stringency;
-    job->sample_args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
+    job->sample_args.umi_policy = ctx->config->umi_policy;
     job->sample_args.min_counts = ctx->config->min_counts;
     job->sample_args.read_buffer_lines =
         pf_effective_read_buffer_lines(ctx->config, 2 * nreaders);

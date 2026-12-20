@@ -2443,6 +2443,11 @@ crAssignUmiDedup           connected
     string:                 UMI deduplication for pf-multi feature libraries
                             connected ... pool one-substitution connected components (default)
                             legacy    ... correct weaker UMIs within each feature, then keep the sole read leader
+                            weighted  ... in CRISPR Guide Capture, draw one guide per cell and identical raw UMI
+                                          in proportion to read support. Other feature libraries remain connected.
+
+crAssignUmiSeed            0
+    integer:                unsigned 64-bit seed for weighted draws. Zero is a reproducible seed.
 
 crAssignGuideAnchor        auto
     string:                 guide read eligibility, independent of UMI grouping

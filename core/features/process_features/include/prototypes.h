@@ -46,7 +46,7 @@ void update_umi_counts(unsigned char *code, char *umi,  uint32_t feature_index,d
 char check_neighbor(uint64_t code64,uint32_t *counts, data_structures *hashes);
 int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_structures *hashes);
 int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts,
-                        uint16_t stringency, uint16_t min_counts, int legacy);
+                        uint16_t stringency, uint16_t min_counts, pf_umi_policy policy);
 void find_connected_component(uint64_t start_key, uint32_t *counts, data_structures *hashes);
 void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barcoded_counts, vec_u32_t **feature_hist, char *directory, data_structures *hashes, statistics *stats, khash_t(u32ptr)* barcode_to_deduped_hash, khash_t(strptr)* filtered_barcodes_hash);
 int find_closest_barcodes(unsigned char* code,unsigned char *corrected_codes, unsigned char *indices);

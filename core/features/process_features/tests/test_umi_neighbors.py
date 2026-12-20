@@ -106,6 +106,23 @@ def legacy_cases(length):
     yield "strongest neighbor", [(a, u)] * 2 + [(a, v)] + [(a, w)] * 3 + [(b, w)] * 3, {a: 2}
 
 
+def weighted_cases(length, reverse, minimum):
+    # The fixture uses fixed barcodes in generation order. With seed 20261220
+    # the same UMI with 4/3/2 reads draws 7, 1 and 5 in three different cells.
+    a, b, c = GUIDES
+    u = "TGCAGTACGATC"
+    votes = [(a, u)] * 4 + [(b, u)] * 3 + [(c, u)] * 2
+    tie = [(a, u), (b, u)]
+    if reverse:
+        votes.reverse()
+        tie.reverse()
+    yield "minority", votes, {c: 1}
+    yield "tie", tie, {b: 1} if minimum < 2 else {}
+    yield "strongest", votes, {a: 1}
+    yield "middle", votes, {b: 1}
+    yield "neighbors", [(a, u), (a, "A" + u[1:])], {a: 2} if minimum == 0 else {}
+
+
 def run(binary, root, length, cb_length=16, *, inputs_for=cases, flags=(), reverse=False):
     inputs = root / "reads"
     inputs.mkdir(parents=True)
@@ -186,6 +203,17 @@ if __name__ == "__main__":
                 errors.extend(run(binary, Path(tmp) / f"threshold-legacy-{cutoff}", 12,
                                   inputs_for=lambda n: threshold_cases(n, cutoff),
                                   flags=("--umi_dedup", "legacy", "-s", str(cutoff))))
+            for reverse, threads, minimum in [(False, 1, 0), (True, 2, 0), (False, 1, 2)]:
+                errors.extend(run(binary, Path(tmp) / f"weighted-{threads}-{minimum}", 12,
+                                  inputs_for=lambda n: weighted_cases(n, reverse, minimum),
+                                  flags=("--umi_dedup", "weighted", "--umi_seed", "20261220",
+                                         "-c", str(threads), "-S", "1", "-i", str(minimum))))
+            for option, value in [("--umi_seed", "-1"), ("--umi_seed", "18446744073709551616"),
+                                  ("--umi_seed", "5.0"), ("--stringency", "500"),
+                                  ("--stringency", "65537"), ("--min_counts", "65536")]:
+                invalid = subprocess.run([binary, "--umi_dedup", "weighted", option, value],
+                                         capture_output=True, text=True)
+                assert invalid.returncode and option in invalid.stderr, invalid.stderr
             invalid = subprocess.run([binary, "--umi_dedup", "unknown"], capture_output=True, text=True)
             assert invalid.returncode and "--umi_dedup" in invalid.stderr
     if errors:

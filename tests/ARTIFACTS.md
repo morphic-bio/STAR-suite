@@ -78,7 +78,10 @@ controls from `/tmp/round-a.*/parity/`.
 
 `tests/test_feature_umi_modes.py` builds a tiny genome and five synthetic
 libraries under `$TMPDIR/star-feature-umi-*` and removes them on exit.
-The same fixture checks guide patterns with both UMI policies. Local
+The fixture checks guide patterns with connected and legacy correction,
+seeded draws on both guide layouts, and effective modes on other libraries.
+Local build and validation logs for weighted assignment are under
+`/tmp/star-weighted-20261220/`. Local
 build and validation logs for the optional anchor check are under
 `/tmp/star-guide-anchor.*/`.
 The standalone full-depth comparisons on Pikachu are under

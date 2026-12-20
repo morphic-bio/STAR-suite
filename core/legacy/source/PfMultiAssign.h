@@ -4,6 +4,7 @@
 #include "IncludeDefine.h"
 #include "PfMultiConfig.h"
 #include "pf_split_read.h"
+#include "pf_umi_rule.h"
 #include "ThreadControl.h"
 
 /**
@@ -29,7 +30,7 @@ struct AssignOptions {
     int featureConstantOffset = -1;
     int limitSearch = -2; // -2 = unset; -1 is valid ("search entire read")
     int minCounts = -1;
-    string umiDedup = "connected";
+    pf_umi_policy umiPolicy = {PF_UMI_CONNECTED, 0};
     string guideAnchor = "not_applicable"; // Effective policy for this library
     int maxBarcodeMismatches = -1;
     int featureN = -1;

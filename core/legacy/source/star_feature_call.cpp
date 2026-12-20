@@ -54,7 +54,7 @@ struct Config {
     // Feature extraction params
     int barcode_length = 16;
     int umi_length = 12;
-    bool legacy_umi_dedup = false;
+    pf_umi_policy umi_policy = {PF_UMI_CONNECTED, 0};
     bool exact_guide_anchor = false;
     std::string barcode_prior = "matched";
     double barcode_pseudocount = 1.0;
@@ -134,7 +134,8 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "\n");
     fprintf(stderr, "  Extraction parameters:\n");
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
-    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default) or legacy\n");
+    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default), legacy or weighted\n");
+    fprintf(stderr, "    --umi-seed N           Weighted assignment seed (default 0)\n");
     fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
     fprintf(stderr, "    --barcode-prior MODE   matched (default) or exact, before feature matching\n");
     fprintf(stderr, "    --barcode-pseudocount N  Nonnegative support per candidate (default 1)\n");
@@ -188,7 +189,10 @@ static int run_extraction(const Config &cfg) {
     pf_config_set_max_barcode_mismatches(pf_cfg, cfg.barcode_candidates);
     pf_config_set_barcode_length(pf_cfg, cfg.barcode_length);
     pf_config_set_umi_length(pf_cfg, cfg.umi_length);
-    pf_config_set_legacy_umi_dedup(pf_cfg, cfg.legacy_umi_dedup);
+    if (pf_config_set_umi_dedup(pf_cfg, cfg.umi_policy.mode, cfg.umi_policy.seed)) {
+        pf_config_destroy(pf_cfg);
+        return -1;
+    }
     pf_config_set_exact_guide_anchor(pf_cfg, cfg.exact_guide_anchor);
     if (cfg.exact_guide_anchor) fprintf(stderr, "guideAnchor=exact guideAnchorRule=anchor_first_hamming_v1\n");
     pf_config_set_max_hamming_distance(pf_cfg, cfg.max_hamming);
@@ -573,6 +577,7 @@ int main(int argc, char *argv[]) {
         {"guide-caller",        required_argument, 0, 1014},
         {"barcode-length",      required_argument, 0, 1001},
         {"umi-dedup",           required_argument, 0, 1018},
+        {"umi-seed",            required_argument, 0, 1023},
         {"guide-anchor",        required_argument, 0, 1019},
         {"barcode-prior",       required_argument, 0, 1020},
         {"barcode-pseudocount", required_argument, 0, 1021},
@@ -667,9 +672,16 @@ int main(int argc, char *argv[]) {
                 else { fprintf(stderr, "--guide-anchor must be auto or exact\n"); return 1; }
                 break;
             case 1018:
-                if (!strcmp(optarg, "legacy")) cfg.legacy_umi_dedup = true;
-                else if (!strcmp(optarg, "connected")) cfg.legacy_umi_dedup = false;
-                else { fprintf(stderr, "--umi-dedup must be connected or legacy\n"); return 1; }
+                if (pf_parse_umi_mode(optarg, &cfg.umi_policy.mode)) {
+                    fprintf(stderr, "--umi-dedup must be connected, legacy or weighted\n");
+                    return 1;
+                }
+                break;
+            case 1023:
+                if (pf_parse_umi_seed(optarg, &cfg.umi_policy.seed)) {
+                    fprintf(stderr, "--umi-seed requires an unsigned 64-bit decimal integer\n");
+                    return 1;
+                }
                 break;
             case 1002: cfg.umi_length = atoi(optarg); break;
             case 1003: cfg.max_hamming = atoi(optarg); break;
@@ -704,6 +716,14 @@ int main(int argc, char *argv[]) {
     }
     
     // Validate required arguments
+    if (cfg.umi_policy.mode != PF_UMI_WEIGHTED && cfg.umi_policy.seed) {
+        fprintf(stderr, "--umi-seed requires --umi-dedup weighted\n");
+        return 1;
+    }
+    if (!cfg.extract_mode && cfg.umi_policy.mode == PF_UMI_WEIGHTED) {
+        fprintf(stderr, "--umi-dedup weighted requires extraction\n");
+        return 1;
+    }
     if (!cfg.extract_mode && cfg.barcode_options) {
         fprintf(stderr, "Barcode rescue options require read extraction\n");
         return 1;
