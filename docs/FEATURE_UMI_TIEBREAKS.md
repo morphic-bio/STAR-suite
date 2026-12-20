@@ -3,7 +3,10 @@
 Decision of 20 December 2026. The legacy rule is identified by
 `legacy_one_hop_max_lex_v2`. The default rule is `connected_v1`.
 The [mode guide](feature_barcodes.md#feature-umi-correction) describes
-how to select a rule and check it in a run receipt.
+how to select a rule and check it in a run receipt. The
+[latest comparison](#barcode-rescue-and-guide-search) uses the
+seven-candidate barcode setting. Earlier tables retain the settings
+used for each diagnostic.
 
 ## Legacy moves reads once
 
@@ -182,6 +185,132 @@ called guide sets. This diagnostic
 leaves the barcode radius and posterior threshold unchanged. It gives
 no evidence about background on other libraries. Keep barcode rescue
 independent of the guide search.
+
+## Barcode rescue and guide search
+
+### Default and compatibility settings
+
+Keep **connected UMI grouping and automatic guide search** as defaults.
+When bootstrap has learned positions, the limited search checks the
+center and one base to either side. Accept eligible guides in that
+window without another flank test. This applies to imperfect guides
+within the configured limit too. Equal-length panels can use the union
+of learned positions. Mixed-length panels use the learned window for
+each guide. Keep the existing behavior for learning and replay.
+
+For **compatibility comparisons** use **legacy grouping and exact
+flanks**. Scan complete patterns anywhere in the read, then use Hamming
+distance inside the guide. A permitted N can take the reference base
+and leaves the substitution allowance available. Allow up to one N and
+one substitution in the guide for these comparisons. Allow no indels.
+The two guide rules accept different reads in both directions. In particular a
+complete, shifted pattern can fall outside the learned window.
+
+Keep [barcode rescue](feature_barcodes.md#cell-barcode-rescue) independent
+of both choices. The test setting uses up to seven one-substitution
+candidates, all exact input cell barcodes as support, a pseudocount of
+0.5 per candidate and a strict posterior cutoff of 0.975. Counting
+barcode evidence before feature and UMI validation prevents the guide
+search from selecting the observations that set the barcode prior.
+Unseen candidates keep positive weight. Seven covered both whitelists
+in the earlier limit sweep. Eight and nine gave identical matrices.
+The existing defaults of matched support and a pseudocount of one
+remain available without flags. No general change to barcode defaults
+or chemistry recipes follows from these two guide libraries.
+
+### Evidence for retaining the limited search
+
+In a direct R2 check at the main guide starts (zero-based 63 for the
+two dominant A375 guides and 20 for all 30 MSK guides), count exact
+guide sequences before cell barcode correction or UMI grouping.
+The final column counts reads in the preceding column that also carry
+the modal 20-base prefix outside the guide and reference flank.
+
+| Library | Exact guide at fixed start | Imperfect flank | Separate prefix present |
+|---|---:|---:|---:|
+| A375 | 9,042,209 | 170,669 | 155,667 (91.2%) |
+| MSK | 86,494,781 | 2,690,554 | 2,470,823 (91.8%) |
+
+This supports preserving reads with a recognizable layout even when
+their flank differs. A second sequence in the same read cannot establish
+the biological origin of every match. The archive measures compatibility.
+
+A separate observation of the automatic search at `3849787` counted
+the selected position **before barcode rescue**, including eligible
+imperfect guides. Exclude the initial 95,957 A375 and 95,999 MSK hits
+during learning. Both instrumented runs reproduced every raw matrix
+entry of their uninstrumented controls.
+
+| Library | One base earlier | Center | One base later | Off-center share after learning |
+|---|---:|---:|---:|---:|
+| A375 | 47,491 | 9,209,708 | 47,163 | 94,654 / 9,304,362 (1.02%) |
+| MSK | 2,617,708 | 90,405,825 | 314,915 | 2,932,623 / 93,338,448 (3.14%) |
+
+These fractions describe the selected offsets. An estimate of the
+increment over a center-only search would require a separate comparison.
+The full auto versus exact contrast also changes flank eligibility,
+learning and coverage of larger shifts.
+
+### Full-depth verification with barcode rescue
+
+On A375 the earlier trace at seven candidates and one N left 96 missing
+molecules and five excess counts. The archived barcode ranked first on
+all 104 reads supporting those 96 molecules. For 81 reads all competing
+barcodes had zero observed support. At the same cutoff, reducing the
+pseudocount to 0.5 recovered 82 of the 96 with matched support and 86
+with all exact support. Removing unseen candidates altogether increased
+count distance to 46 with all exact support. The A375 sweep reached a
+distance of 12 at 0.4. We chose 0.5 as a simple common test setting
+and kept the cutoff fixed. The optimum varied with the comparison metric.
+
+With half-count smoothing and equal Phred qualities, 19 observed
+reads for one candidate and zero for the other give 19.5/20. This
+equals the cutoff and must fail. Multiplying both weights by the Q40
+error probability can round the ratio up. With exact support or a
+pseudocount other than one, cancel a common quality factor first.
+This removed 52 pending MSK reads with exact flanks and 53 with auto
+under the all-exact prior. Each MSK run lost two raw UMIs. Their
+destination barcodes were outside the fixed panel. Matched support plus one retains its earlier arithmetic.
+
+At `1a19068` we reprocessed 9,748,584 A375 and 98,744,572 MSK read
+pairs using standalone extraction and GMM calling. We held the RNA
+panels fixed and checked the reference counts against archived Cell
+Ranger 9.0.1 HDF5 matrices. The legacy and exact control reproduced
+every raw matrix entry of the previous seven-candidate, one-N run.
+All three A375 rows matched the trace predictions for all 12,760
+cell–guide entries. Distances sum absolute differences at those entries
+and the 946,995 MSK entries. Parentheses show excess and deficit counts.
+
+| Barcode support | Added count | A375 distance (+ / −) | MSK distance (+ / −) |
+|---|---:|---:|---:|
+| Matched | 1 | 101 (5 / 96) | 1,012 (237 / 775) |
+| Matched | 0.5 | 23 (9 / 14) | 998 (300 / 698) |
+| All exact | 0.5 | 16 (6 / 10) | 938 (264 / 674) |
+
+For legacy grouping with exact flanks the barcode changes alone left
+all guide sets and fitted thresholds unchanged. The following table
+holds exact barcode support and the half count fixed. Equal sets
+include jointly empty cells.
+
+| UMI | Guide anchor | A375 distance | MSK distance | A375 equal sets / 1,160 | MSK equal sets / 32,655 |
+|---|---|---:|---:|---:|---:|
+| connected | auto | 21,888 | 331,387 | 1,153 | 32,442 |
+| legacy | auto | 26,692 | 335,980 | 1,153 | 32,441 |
+| connected | exact | 4,463 | 5,881 | 1,153 | 32,508 |
+| legacy | exact | **16** | **938** | **1,153** | **32,509** |
+
+With connected grouping, auto counted a net 26,257 more A375 and
+328,166 more MSK UMIs than exact. It changed the shared guide set
+in zero A375 cells and 78 MSK cells. Of those 78, six gained agreement
+with the archive and 72 lost agreement.
+
+With legacy and exact, all 1,127 fitted A375 cells and 30,293 of
+30,305 fitted MSK cells agreed. The 12 MSK discrepancies at equal
+counts involve different thresholds. The other seven A375 and 134
+MSK discordant cells were outside the STAR fit. MSK fit all 30 guides
+and scored 29 shared guides. Retaining SIX2, labeled Custom in the
+archive, gave 31,414 equal sets. This test does not measure RNA cell
+calling, other assays or the complete pipeline.
 
 ## Why retain the feature implementation
 

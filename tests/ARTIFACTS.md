@@ -85,6 +85,11 @@ The standalone full-depth comparisons on Pikachu are under
 `~/guide-anchor-20261220-61b14c4/` (original and diagnostic replays)
 and `~/guide-anchor-20261220-16f30e7/` (anchor-first search, including
 the A375 barcode candidate limit diagnostic).
+The standalone barcode-prior regression creates and removes
+`$TMPDIR/pf-barcode-prior-*`. Local guide extraction and call comparisons
+are under `~/guide-review-20261220/` (initial build and position and
+threshold diagnostics) and `~/guide-review-20261220-strict/` (equal-quality
+boundary fix, build logs, control comparisons and fixed-panel results).
 The local 1.14.0 build and test logs are under `/tmp/star-suite-1140-<uid>/`.
 
 `test_umi_neighbors.py` writes synthetic FASTQs and feature matrices under

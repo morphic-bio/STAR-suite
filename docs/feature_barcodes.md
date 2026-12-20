@@ -35,6 +35,14 @@ UMI correction.
 | `--crAssignGuideAnchor auto` (default) | Preserve the configured search. After learning positions STAR can accept a guide without a matching flank. |
 | `--crAssignGuideAnchor exact` | Find the reference flanks anywhere on the read, then match the enclosed or adjacent guide by Hamming distance. |
 
+With bootstrap enabled, `auto` learns offsets from anchored observations.
+After learning, the limited search checks the learned positions and
+one base on either side. It applies the guide mismatch limit without
+rechecking flanks. Fixed-length panels search the union of learned
+windows. Mixed-length panels search each guide at its learned window.
+A shifted guide with complete flanks outside the windows can still
+match in `exact` mode.
+
 With `exact`, STAR skips offset learning and scans each distinct
 combination of prefix, suffix and guide length from the first read.
 Every guide needs a pattern with at least one fixed A, C, G or T.
@@ -76,6 +84,64 @@ For a standalone guide panel use `assignBarcodes --guide_anchor exact`,
 `pf_config_set_exact_guide_anchor(config, 1)`. These entry points apply
 the search to the entire supplied reference. A read-level check requires
 extracting features again from reads.
+
+## Cell barcode rescue
+
+Three choices are independent. Guide matching selects reads from the
+feature sequence. Cell barcode rescue uses the barcode read. UMI grouping
+runs after rescue. In particular, an exact **barcode prior** can be used
+with automatic **guide search**.
+
+| STAR option | Effect on ambiguous cell barcodes in read-based feature libraries |
+|---|---|
+| `--crAssignBarcodePrior matched` (default) | Count feature-matched reads with valid UMIs and exact or uniquely corrected cell barcodes. By default STAR freezes these counts before resolving pending reads. |
+| `--crAssignBarcodePrior exact` | Count every exact A/C/G/T whitelist barcode in the library input to the counter, including records without a feature match or usable UMI. Exclude corrections from this evidence. |
+| `--crAssignBarcodePseudocount 1` (default) | Add this finite nonnegative amount to each candidate, including those without observations. Use `0.5` for half-count smoothing. |
+| `--crAssignMaxBarcodeMismatches 7` | Allow up to seven candidate barcodes one substitution away. A larger candidate set fails rescue. This example overrides the counter default of three. |
+
+For competing candidates, weight each by
+`(observed reads + pseudocount) × 10^(-Q/10)`, using Phred Q at the
+differing position. Divide by the sum of all weights. The posterior
+must exceed `--crAssignMinPosterior` (default 0.975). Zero total
+weight leaves the read unresolved. A unique one-substitution candidate
+still follows the direct correction path. With the new settings, identical
+qualities cancel before weighting, so multiplying every weight by a
+common factor cannot round a boundary case up. The original matched
+prior with a pseudocount of one keeps the previous arithmetic.
+
+The exact prior applies the configured barcode offset and namespace
+translation and counts each original input once, including during
+bootstrap. It requires `--crAssignLegacyCbRescue 0`, which disables
+sequential updating. Either UMI mode can use it. The additional
+exact-count table is allocated only when used.
+
+The [A375 and MSK comparison](FEATURE_UMI_TIEBREAKS.md#barcode-rescue-and-guide-search)
+used these explicit STAR equivalents for both guide searches.
+
+```sh
+--crAssignMaxHamming 1 --crAssignFeatureN 1 --crAssignBarcodeN 1 \
+--crAssignMaxBarcodeMismatches 7 --crAssignMinPosterior 0.975 \
+--crAssignBarcodePrior exact --crAssignBarcodePseudocount 0.5 \
+--crAssignLegacyCbRescue 0
+```
+
+For the automatic search in that comparison use `--crAssignGuideAnchor auto`
+with `--crAssignUmiDedup connected`. For the closest agreement with the
+archived guide counts use `--crAssignGuideAnchor exact` with
+`--crAssignUmiDedup legacy`. Both settings require extraction from reads.
+A saved matrix cannot supply additional barcode observations.
+
+| Interface | Example arguments for cell barcode rescue |
+|---|---|
+| `assignBarcodes` | `--barcode_prior exact --barcode_pseudocount 0.5 --max_barcode_mismatches 7` |
+| `star_feature_call` extraction | `--barcode-prior exact --barcode-pseudocount 0.5 --max-barcode-mismatches 7` |
+| C API | `pf_config_set_barcode_prior(cfg, "exact", 0.5)` and `pf_config_set_max_barcode_mismatches(cfg, 7)` |
+
+Check `barcodePrior`, `barcodePseudocount`, `maxBarcodeMismatches`,
+`minPosterior` and `legacyCbRescue` in `assignBarcodes.api_run.txt`.
+The counter logs effective settings under `[pf-cb]`. ADT quantification
+records `barcode_prior` and `barcode_pseudocount` in
+`protein_quant_summary.json`.
 
 ## Feature UMI correction
 

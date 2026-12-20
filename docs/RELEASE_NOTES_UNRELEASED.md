@@ -1,5 +1,15 @@
 # Unreleased changes since v1.14.0
 
+## Optional feature-library cell barcode prior
+
+`--crAssignBarcodePrior exact` counts exact whitelist observations before
+feature and UMI filtering. `--crAssignBarcodePseudocount` controls support
+added to every candidate. Both choices are independent of UMI grouping
+and guide matching. Defaults remain `matched` and `1`. Selecting a new
+prior or pseudocount can change counts and requires reprocessing reads.
+Check `barcodePrior` and `barcodePseudocount` in the assignment receipt.
+See [the formula, controls and standalone equivalents](feature_barcodes.md#cell-barcode-rescue).
+
 ## Optional anchor-first guide search
 
 `--crAssignGuideAnchor exact` scans the read for complete reference
