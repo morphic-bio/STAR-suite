@@ -37,7 +37,7 @@ printf '%s\n' \
     --soloType CB_UMI_Simple --soloCBwhitelist "$tru" \
     --soloCBstart 1 --soloCBlen 16 --soloUMIstart 17 --soloUMIlen 12 \
     --soloBarcodeReadLength 0 --soloFeatures GeneFull \
-    --soloCellFilter EmptyDrops_CR --pfMultiConfig "$run/multi_config.csv" \
+    --soloCellFilter EmptyDrops_CR ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "$run/multi_config.csv" \
     --crMinUmi 2 --defaultCrCompat yes --dynamicThreadInterface 1 \
     --crAssignConsumerThreads -1 --crAssignSearchThreads 1 \
     > "$work/star_stdout.log" 2>&1 || {

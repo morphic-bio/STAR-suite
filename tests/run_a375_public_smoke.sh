@@ -168,7 +168,7 @@ STAR_ARGS=(
   --soloFeatures "${SOLO_FEATURE}"
   --soloCellFilter EmptyDrops_CR
   --soloCrGexFeature auto
-  --pfMultiConfig "${MULTI_CONFIG}"
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${MULTI_CONFIG}"
   --crFeatureRef "${FEATURE_REF}"
   --crWhitelist "${WHITELIST}"
 )

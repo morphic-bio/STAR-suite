@@ -56,6 +56,7 @@ static void print_usage(const char *prog){
 
     fprintf(stderr, "Error Correction & Thresholds:\n");
     fprintf(stderr, "  -m, --maxHammingDistance <int>    Max Hamming distance for feature match (default 1)\n");
+    fprintf(stderr, "      --umi_dedup         <mode>    connected (default) or legacy (within-feature correction)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
@@ -145,6 +146,7 @@ int main(int argc, char *argv[])
     char sample_flag=1;
     char keep_existing=0;
     uint16_t stringency=1;
+    int legacy_umi_dedup=0;
     uint16_t min_counts=0;
     int read_buffer_lines=READ_BUFFER_LINES;
     int average_read_length=AVERAGE_READ_LENGTH;
@@ -203,6 +205,7 @@ int main(int argc, char *argv[])
         {"barcode_constant_offset", required_argument, 0, 'B'},
         {"threads", required_argument, 0, 't'},
         {"search_threads", required_argument, 0, 'S'},
+        {"umi_dedup", required_argument, 0, 56},
         {"stringency", required_argument, 0, 's'},
         {"min_counts", required_argument, 0, 'i'},
         {"umi_length",required_argument , 0, 'u'},
@@ -314,6 +317,11 @@ int main(int argc, char *argv[])
                 }
                 break;
             case 'm': maxHammingDistance=atoi(optarg); break;
+            case 56:
+                if (!strcmp(optarg, "connected")) legacy_umi_dedup = 0;
+                else if (!strcmp(optarg, "legacy")) legacy_umi_dedup = 1;
+                else { fprintf(stderr, "--umi_dedup must be connected or legacy\n"); return 1; }
+                break;
             case 's': stringency=(uint16_t)atoi(optarg); break;
             case 'S': set_search_threads_per_consumer=atoi(optarg); break;
             case 'i': min_counts=(uint16_t)atoi(optarg); break;
@@ -803,6 +811,7 @@ int main(int argc, char *argv[])
             args.stats = NULL;
             args.hashes = NULL;
             args.stringency = stringency;
+            args.legacy_umi_dedup = legacy_umi_dedup;
             args.min_counts = min_counts;
             args.barcode_constant_offset = barcode_constant_offset;
             args.feature_constant_offset = feature_constant_offset;

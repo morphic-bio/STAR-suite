@@ -154,6 +154,8 @@ void pf_config_set_barcode_length(pf_config *config, int length);
 void pf_config_set_umi_length(pf_config *config, int length);
 void pf_config_set_max_hamming_distance(pf_config *config, int distance);
 void pf_config_set_stringency(pf_config *config, int stringency);
+/** Enable legacy feature UMI correction and a unique-maximum vote (default off). */
+void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled);
 void pf_config_set_min_counts(pf_config *config, int min_counts);
 void pf_config_set_min_posterior(pf_config *config, double min_posterior);
 void pf_config_set_legacy_cb_rescue(pf_config *config, int enable);

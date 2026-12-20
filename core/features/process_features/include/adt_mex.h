@@ -22,6 +22,7 @@ typedef struct {
     int feature_offset;
     int max_hamming_distance;
     int stringency;
+    int legacy_umi_dedup;
     const char *command_line;
 } pf_adt_mex_config;
 

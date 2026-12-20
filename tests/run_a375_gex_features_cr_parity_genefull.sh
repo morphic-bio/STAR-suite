@@ -137,7 +137,7 @@ echo ""
   --soloStrand "${SOLO_STRAND}" \
   --soloFeatures GeneFull \
   --soloCrGexFeature genefull \
-  --pfMultiConfig "${MULTI_CONFIG}" \
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${MULTI_CONFIG}" \
   --crFeatureRef "${FEATURE_REF}" \
   --crWhitelist "${WHITELIST}" \
   --crMinUmi "${A375_CR_MIN_UMI}"

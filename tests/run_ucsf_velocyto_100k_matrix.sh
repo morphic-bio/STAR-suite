@@ -119,7 +119,7 @@ run_case() {
     --soloFeatures ${features}
     --soloCrGexFeature genefull
     --soloCrMultimapRescue yes
-    --pfMultiConfig "${PF_CONFIG}"
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${PF_CONFIG}"
     --crChemistry auto
     --crOutputChemistry TRU
     --crWhitelist "${CR_WHITELIST}"

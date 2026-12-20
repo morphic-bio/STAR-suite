@@ -73,7 +73,7 @@ START_A=$(date +%s%N)
     --genomeDir "$GENOME" \
     --readFilesIn "$GEX_R2" "$GEX_R1" \
     --readFilesCommand zcat \
-    --pfMultiConfig "$RUN_A/multi_config.csv" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "$RUN_A/multi_config.csv" \
     --defaultCrCompat yes \
     --crChemistry auto \
     --outFileNamePrefix "$RUN_A/" \
@@ -245,7 +245,7 @@ echo "  Running STAR (single-lib, no feature libraries)..."
     --genomeDir "$GENOME" \
     --readFilesIn "$GEX_R2" "$GEX_R1" \
     --readFilesCommand zcat \
-    --pfMultiConfig "$RUN_B/multi_config.csv" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "$RUN_B/multi_config.csv" \
     --defaultCrCompat yes \
     --crChemistry auto \
     --outFileNamePrefix "$RUN_B/" \
@@ -298,7 +298,7 @@ echo "  Running STAR (1 thread, 1 feature library)..."
     --genomeDir "$GENOME" \
     --readFilesIn "$GEX_R2" "$GEX_R1" \
     --readFilesCommand zcat \
-    --pfMultiConfig "$RUN_C/multi_config.csv" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "$RUN_C/multi_config.csv" \
     --defaultCrCompat yes \
     --crChemistry auto \
     --outFileNamePrefix "$RUN_C/" \
@@ -349,7 +349,7 @@ echo "  Running STAR (2 threads, 2 feature libraries)..."
     --genomeDir "$GENOME" \
     --readFilesIn "$GEX_R2" "$GEX_R1" \
     --readFilesCommand zcat \
-    --pfMultiConfig "$RUN_D/multi_config.csv" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "$RUN_D/multi_config.csv" \
     --defaultCrCompat yes \
     --crChemistry auto \
     --outFileNamePrefix "$RUN_D/" \
@@ -450,7 +450,7 @@ START_H=$(date +%s%N)
     --genomeDir "$GENOME" \
     --readFilesIn "$GEX_R2" "$GEX_R1" \
     --readFilesCommand zcat \
-    --pfMultiConfig "$RUN_H/multi_config.csv" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "$RUN_H/multi_config.csv" \
     --defaultCrCompat yes \
     --crChemistry auto \
     --dynamicThreadInterface 1 \

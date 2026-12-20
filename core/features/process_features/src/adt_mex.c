@@ -58,6 +58,7 @@ static int write_provenance(const pf_adt_mex_config *config, int n_features, int
     fprintf(fp, "  \"barcode_offset\": %d,\n", config->barcode_offset);
     fprintf(fp, "  \"feature_offset\": %d,\n", config->feature_offset);
     fprintf(fp, "  \"max_hamming_distance\": %d,\n", config->max_hamming_distance);
+    fprintf(fp, "  \"umi_dedup\": \"%s\",\n", config->legacy_umi_dedup ? "legacy" : "connected");
     fprintf(fp, "  \"umi_dedup_stringency\": %d,\n", config->stringency);
     fprintf(fp, "  \"num_features\": %d,\n", n_features);
     fprintf(fp, "  \"num_barcodes\": %d,\n", n_barcodes);

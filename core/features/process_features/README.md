@@ -108,6 +108,7 @@ mates is used. Multiple mate-producing positions are rejected as ambiguous.
 | Flag | Argument | Description | Default |
 | :--- | :--- | :--- | :--- |
 | `-m`, `--maxHammingDistance` | `[int]` | Maximum Hamming distance for a feature sequence to be considered a match (inclusive). | `1` |
+| `--umi_dedup` | `connected` or `legacy` | Feature UMI grouping and default vote. | `connected` |
 | `-s`, `--stringency` | `[int]` | Stringency for UMI deduplication. See [UMI de-duplication](#umi-de-duplication) section for details. | `1` |
 | `-i`, `--min_counts` | `[int]` | Minimum read count for a UMI clique to be considered for counting. | `0` |
 | `-M`, `--min_posterior` | `[float]` | Minimum posterior probability to rescue a barcode with sequencing errors. | `0.975` |
@@ -295,19 +296,32 @@ Feature assignment now uses direct counting without probabilistic modeling. Each
 
 ## UMI de-duplication
 
-#### Introduction
-Unique Molecular Identifiers are random sequences that are included with barcodes that are used to identify groups of reads that are duplications of the same sequence. De-duping counts using gives a more accurate reflection of the relative abundance of the originating sequences.
-The de-duping algorithm depends on the methodology used.
-In scRNA-seq and bulk RNA-seq, counts assigned to a sequence barcode-umi are collapsed only if they map to the same position. This is a relatively rare event that occurs only due to the large number of reads. For CRISPR-targeted sequencing, there is a much lower number of possible mappings and it is very common for a barcode-umi to map to multiple feature sequences and requires a more complicated strategy. `assignBarcodes` gathers counts all the sequences associated with a barcode-umi, and chooses a user option to handle how the counts should be de-duped.
-#### Aggregation into connected components
-Sequencing errors of UMIs can occur and single sequence errors in UMIs are much more likely than having two random UMIs that differ by 1 base pair. To account for this, `assignBarcodes` aggregates barcode-umi sets that differ by 1 base pair in the UMI (connected-component).
+For each library, count supporting reads for each cell barcode, feature
+and UMI after read assignment and cell barcode correction.
 
-Once the connected component is formed. The counts are aggregated based on two variables, `stringency` and `minimum_counts` that are provided by the user using the `-s` and `-i` flags.
+- **`--umi_dedup connected` (default)** pools all features in a cell.
+  Join UMIs one substitution apart, including through chains of neighbors.
+  Sum read support by feature within each connected component.
+- **`--umi_dedup legacy`** compares raw UMIs within each cell and feature.
+  Move a weaker UMI's reads to its uniquely strongest one-substitution
+  neighbor if that neighbor has more reads. Use original counts and make
+  one simultaneous pass. Equal support or a tie between strongest neighbors
+  leaves the source unchanged. Regroup by cell and corrected UMI and sum
+  support by feature. A 4–3–2 split gives the first feature one molecule.
+  A 4–4–2 split gives none. The one-base comparison is between UMIs.
+  Feature sequence matching still uses `-m`.
 
-#### De-duping strategy options
-- **`--stringency 0`**: RNA-seq strategy. Any feature with at least `--min_counts` gets a single deduped count for that UMI clique. This is the only case where a UMI clique can yield counts for multiple features.
-- **`--stringency 1-999`**: Finds the feature with the highest count. If there is a unique winner, and its count is greater than `total_counts * (stringency / 1000)` and `total_counts > min_counts`, the feature gets a count of 1. Otherwise, no count is assigned.
-- **`--stringency >=1000`**: The most stringent option. A count is assigned only if a single feature is detected within the UMI clique and its raw count is greater than `min_counts`.
+### Voting within each group
+
+- At the default `-s 1`, legacy keeps the unique read leader. Connected
+  also requires its fraction to exceed 0.001.
+- At `-s 2` through `-s 999`, both modes require a unique leader with a
+  read fraction strictly above `stringency / 1000`. Use `-s 500` for a
+  strict majority.
+- At `-s 1000` and higher, only groups with one supported feature qualify.
+- For the above rules, the group's read total must exceed `--min_counts`.
+  The winner receives one count. At `-s 0`, each feature whose own read
+  count exceeds `--min_counts` receives one count.
 
 ### Parallelization
 

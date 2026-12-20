@@ -52,6 +52,7 @@ struct Config {
     // Feature extraction params
     int barcode_length = 16;
     int umi_length = 12;
+    bool legacy_umi_dedup = false;
     int max_hamming = 2;
     int threads = 8;
     int consumer_threads = 1;
@@ -126,6 +127,7 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "\n");
     fprintf(stderr, "  Extraction parameters:\n");
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
+    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default) or legacy\n");
     fprintf(stderr, "    --umi-length N          UMI length (default: 12)\n");
     fprintf(stderr, "    --max-hamming N         Max Hamming distance for matching (default: 2)\n");
     fprintf(stderr, "    --threads N             Number of threads (default: 8)\n");
@@ -170,6 +172,7 @@ static int run_extraction(const Config &cfg) {
     
     pf_config_set_barcode_length(pf_cfg, cfg.barcode_length);
     pf_config_set_umi_length(pf_cfg, cfg.umi_length);
+    pf_config_set_legacy_umi_dedup(pf_cfg, cfg.legacy_umi_dedup);
     pf_config_set_max_hamming_distance(pf_cfg, cfg.max_hamming);
     pf_config_set_threads(pf_cfg, cfg.threads);
     pf_config_set_consumer_threads(pf_cfg, cfg.consumer_threads);
@@ -551,6 +554,7 @@ int main(int argc, char *argv[]) {
         {"ratio-test",          no_argument,       0, 'R'},
         {"guide-caller",        required_argument, 0, 1014},
         {"barcode-length",      required_argument, 0, 1001},
+        {"umi-dedup",           required_argument, 0, 1018},
         {"umi-length",          required_argument, 0, 1002},
         {"max-hamming",         required_argument, 0, 1003},
         {"threads",             required_argument, 0, 't'},
@@ -605,6 +609,11 @@ int main(int argc, char *argv[]) {
                 }
                 break;
             case 1001: cfg.barcode_length = atoi(optarg); break;
+            case 1018:
+                if (!strcmp(optarg, "legacy")) cfg.legacy_umi_dedup = true;
+                else if (!strcmp(optarg, "connected")) cfg.legacy_umi_dedup = false;
+                else { fprintf(stderr, "--umi-dedup must be connected or legacy\n"); return 1; }
+                break;
             case 1002: cfg.umi_length = atoi(optarg); break;
             case 1003: cfg.max_hamming = atoi(optarg); break;
             case 1004: cfg.min_umi = atoi(optarg); break;

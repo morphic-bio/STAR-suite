@@ -1,5 +1,9 @@
 # CRISPR Feature Calling Implementation Summary
 
+For the upstream UMI correction options in STAR Suite 1.14.0 see
+[Feature UMI correction](feature_barcodes.md#feature-umi-correction).
+Changing the UMI mode does not change the guide caller threshold.
+
 > **Note:** This is a January 2026 implementation record and predates STAR Suite
 > 1.9.4; its A375 validation numbers are not current. For the current A375 and
 > MSK 30-KO results see the README section

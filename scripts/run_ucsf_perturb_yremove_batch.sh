@@ -804,7 +804,7 @@ EOF
     --soloFeatures GeneFull Velocyto
     --soloCrGexFeature genefull
     --soloCrMultimapRescue yes
-    --pfMultiConfig "${pf_config}"
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${pf_config}"
     --crChemistry auto
     --crOutputChemistry TRU
     --crWhitelist "${CR_WHITELIST}"

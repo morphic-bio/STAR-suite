@@ -1345,7 +1345,7 @@ void find_connected_component(gpointer start_key, uint32_t *counts, data_structu
         for (int i = 1; i < number_of_features + 1; i++) {
             if (clique_counts[i]) {
                 if (feature_index) { // If a feature has already been found, there's more than one.
-                    winning_feature_index = 0; // Invalidate winner
+                    feature_index = 0; // Reject the entire group, including the first feature.
                     break;
                 }
                 feature_index = i;

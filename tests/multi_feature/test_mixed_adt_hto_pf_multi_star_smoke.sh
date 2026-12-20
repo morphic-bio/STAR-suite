@@ -216,7 +216,7 @@ echo "  Output:  $OUT_DIR"
 echo ""
 
 run_gex_star "$OUT_DIR" \
-  --pfMultiConfig "$CONFIG" \
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "$CONFIG" \
   --defaultCrCompat yes \
   --crChemistry auto \
   --dynamicThreadInterface 1 \

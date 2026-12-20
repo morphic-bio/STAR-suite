@@ -1,5 +1,15 @@
 # STAR-suite MCP Server
 
+## Feature UMI correction in STAR Suite 1.14.0
+
+In `star_perturb_cr_compat` and `cr_parity_100k`, set
+`cr_assign_umi_dedup` to `legacy` to enable within-feature correction.
+The first renders a STAR argument. The second exports
+`STAR_FEATURE_UMI_DEDUP` for the feature arm. The default is `connected`.
+The official CAT-ATAC and DOGMA-HIV catalog recipes expose
+`feature_umi_dedup` and require a checkout containing the combined
+Multiomics harness. See [feature recipes](../docs/feature_barcodes.md#feature-umi-correction).
+
 A Model Context Protocol (MCP) server for agents working with the STAR-suite repository.
 Provides discovery, preflight validation, and script execution capabilities.
 

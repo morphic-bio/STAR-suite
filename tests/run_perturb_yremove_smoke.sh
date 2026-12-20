@@ -102,7 +102,7 @@ echo "Guide cDNA lanes: ${#GUIDE_R2_FILES[@]}"
   --soloStrand Forward \
   --soloFeatures GeneFull \
   --soloCrGexFeature genefull \
-  --pfMultiConfig "${PF_MULTI_CONFIG}" \
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${PF_MULTI_CONFIG}" \
   --crFeatureRef "${FEATURE_REF}" \
   --crWhitelist "${WHITELIST}" \
   --crMinUmi 10

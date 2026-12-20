@@ -171,7 +171,7 @@ if [[ "${A375_SKIP_STAR}" -eq 0 ]]; then
     --soloStrand "${SOLO_STRAND}" \
     --soloFeatures Gene \
     --soloCrGexFeature gene \
-    --pfMultiConfig "${MULTI_CONFIG}" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${MULTI_CONFIG}" \
     --crFeatureRef "${FEATURE_REF}" \
     --crWhitelist "${WHITELIST}" \
     --crMinUmi "${A375_CR_MIN_UMI}"

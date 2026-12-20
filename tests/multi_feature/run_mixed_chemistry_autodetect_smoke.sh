@@ -65,7 +65,7 @@ EOF
   --genomeDir "$GENOME" \
   --readFilesIn "$GEX_R2" "$GEX_R1" \
   --readFilesCommand zcat \
-  --pfMultiConfig "$CONFIG" \
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "$CONFIG" \
   --defaultCrCompat yes \
   --crChemistry auto \
   --outFileNamePrefix "$OUT_DIR/" \

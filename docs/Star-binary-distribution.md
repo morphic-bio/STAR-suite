@@ -4,6 +4,12 @@
 
 Ship discoverable, installable Ubuntu binaries for STAR Suite with low-friction install and clear provenance.
 
+## Prepared v1.14.0 (2026-12-20)
+
+Debian source version `1.14.0-1` adds an optional feature UMI correction mode
+and fixes exclusive counting. Existing genome indexes can be reused.
+[Release notes](RELEASE_NOTES_v1.14.0.md).
+
 ## Release v1.13.5 (2026-12-12)
 
 Tag `v1.13.5` and Debian source version `1.13.5-1` correct feature

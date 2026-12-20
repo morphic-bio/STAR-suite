@@ -171,7 +171,7 @@ CMD=(
   --soloFeatures GeneFull
   --soloCrGexFeature genefull
   --soloCrMultimapRescue yes
-  --pfMultiConfig "${PF_MULTI_CONFIG}"
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${PF_MULTI_CONFIG}"
   --crWhitelist "${CR_WHITELIST}"
   --crMinUmi 3
   --crAssignMaxHamming 1

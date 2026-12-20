@@ -127,7 +127,7 @@ CMD=(
   --soloStrand Reverse
   --soloFeatures GeneFull
   --soloCrGexFeature genefull
-  --pfMultiConfig "${PF_MULTI_CONFIG}"
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${PF_MULTI_CONFIG}"
   --crChemistry "${CR_CHEMISTRY}"
   --crFeatureRef "${CR_FEATURE_REF}"
   --crWhitelist "${WHITELIST_PATH}"

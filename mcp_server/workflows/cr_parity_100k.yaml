@@ -1,6 +1,6 @@
 # CellRanger Parity 100K Workflow Schema
 # Parsed from tests/run_cr_parity_100k.sh
-# Env-var-driven; parameters are mapped to CR_PARITY_* env vars at render time.
+# Env-var-driven; parameters are mapped to env vars at render time.
 
 id: "cr_parity_100k"
 title: "CellRanger Parity 100K"
@@ -10,7 +10,7 @@ entry_script: "tests/run_cr_parity_100k.sh"
 supported_modes:
   - "local"
 caveats:
-  - "Parameters are passed as CR_PARITY_* environment variables, not CLI flags."
+  - "Parameters are passed as environment variables, including STAR_FEATURE_UMI_DEDUP for the feature arm."
   - "Requires A375 dataset with downsampled GEX FASTQs at the specified tier."
   - "Orchestrates run_cr_multi_smoke.sh, run_a375_cr_like_gex.sh, and compare_a375_star_mex.py."
   - "Both runs are STAR Suite runs (no Cell Ranger is executed); run_cr_multi_smoke.sh also needs the CRISPR FASTQs at the same tier."
@@ -33,6 +33,9 @@ parameter_groups:
   - name: "performance"
     title: "Performance"
     parameters: ["tier", "threads"]
+  - name: "feature_counting"
+    title: "Feature counting"
+    parameters: ["cr_assign_umi_dedup"]
   - name: "paths"
     title: "Paths"
     parameters: ["genome_dir", "gex_dir", "out_root"]
@@ -44,6 +47,7 @@ parameters:
     required: false
     default: 100000
     description: "Downsample tier (read count)."
+    source: environment
     env_var: "CR_PARITY_TIER"
     skip_when_default: true
 
@@ -53,7 +57,19 @@ parameters:
     required: false
     default: 4
     description: "Thread count."
+    source: environment
     env_var: "CR_PARITY_THREADS"
+    skip_when_default: true
+
+  - name: cr_assign_umi_dedup
+    cli_flag: --crAssignUmiDedup
+    type: enum
+    choices: [connected, legacy]
+    required: false
+    default: connected
+    description: UMI correction for the feature arm only. Legacy requires STAR Suite 1.14.0 or later.
+    source: environment
+    env_var: STAR_FEATURE_UMI_DEDUP
     skip_when_default: true
 
   - name: "genome_dir"
@@ -61,6 +77,7 @@ parameters:
     type: "directory"
     required: true
     description: "Genome directory for both STAR and CellRanger."
+    source: environment
     env_var: "CR_PARITY_GENOME_DIR"
     skip_when_default: true
 
@@ -69,6 +86,7 @@ parameters:
     type: "directory"
     required: false
     description: "GEX FASTQ directory. Defaults to A375 downsampled at the specified tier."
+    source: environment
     env_var: "CR_PARITY_GEX_DIR"
 
   - name: "out_root"
@@ -77,9 +95,10 @@ parameters:
     required: false
     default: "/tmp/cr_parity_100k"
     description: "Output root for both runs and comparison."
+    source: environment
     env_var: "CR_PARITY_OUT_ROOT"
     is_output_root: true
 
 rendering:
-  flag_order: ["tier", "threads", "genome_dir", "gex_dir", "out_root"]
+  flag_order: ["tier", "threads", "cr_assign_umi_dedup", "genome_dir", "gex_dir", "out_root"]
   omit_absent_optionals: true

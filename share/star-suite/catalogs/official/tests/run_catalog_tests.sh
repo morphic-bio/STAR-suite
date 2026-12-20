@@ -5,6 +5,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
 python3 tests/test_partition_manifest.py
+bash tests/test_feature_umi.sh
 python3 tests/validate_catalog.py
 python3 tests/scan_publication.py
 bash -n scripts/*.sh scripts/docker/*.sh
