@@ -141,6 +141,7 @@ typedef struct feature_arrays {
     seq_hash_t feature_code_hash;
     seq_key_mode_t code_hash_mode;
     int code_hash_fixed_length;
+    int exact_guide_anchor; /* Validate the selected offset against its own pattern. */
 } feature_arrays;
 
 typedef struct feature_counts {

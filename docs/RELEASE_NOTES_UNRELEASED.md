@@ -1,5 +1,13 @@
 # Unreleased changes since v1.14.0
 
+## Optional guide anchor check
+
+`--crAssignGuideAnchor exact` checks the guide's adjacent reference
+pattern on each selected read before barcode rescue. The default `auto`
+preserves existing search behavior. Both choices work independently of
+`--crAssignUmiDedup`. STAR records the effective guide setting per
+library. See [scope, standalone tools and examples](feature_barcodes.md#guide-anchor-matching).
+
 ## Feature UMI correction for 1.14.1
 
 **The optional legacy mode can change counts.** When one feature has

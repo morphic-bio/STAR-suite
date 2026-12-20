@@ -78,6 +78,9 @@ controls from `/tmp/round-a.*/parity/`.
 
 `tests/test_feature_umi_modes.py` builds a tiny genome and five synthetic
 libraries under `$TMPDIR/star-feature-umi-*` and removes them on exit.
+The same fixture checks guide patterns with both UMI policies. Local
+build and validation logs for the optional anchor check are under
+`/tmp/star-guide-anchor.*/`.
 The local 1.14.0 build and test logs are under `/tmp/star-suite-1140-<uid>/`.
 
 `test_umi_neighbors.py` writes synthetic FASTQs and feature matrices under

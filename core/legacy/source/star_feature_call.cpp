@@ -53,6 +53,7 @@ struct Config {
     int barcode_length = 16;
     int umi_length = 12;
     bool legacy_umi_dedup = false;
+    bool exact_guide_anchor = false;
     int max_hamming = 2;
     int threads = 8;
     int consumer_threads = 1;
@@ -128,6 +129,7 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "  Extraction parameters:\n");
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
     fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default) or legacy\n");
+    fprintf(stderr, "    --guide-anchor MODE    Check the selected guide pattern, auto (default) or exact\n");
     fprintf(stderr, "    --umi-length N          UMI length (default: 12)\n");
     fprintf(stderr, "    --max-hamming N         Max Hamming distance for matching (default: 2)\n");
     fprintf(stderr, "    --threads N             Number of threads (default: 8)\n");
@@ -173,6 +175,8 @@ static int run_extraction(const Config &cfg) {
     pf_config_set_barcode_length(pf_cfg, cfg.barcode_length);
     pf_config_set_umi_length(pf_cfg, cfg.umi_length);
     pf_config_set_legacy_umi_dedup(pf_cfg, cfg.legacy_umi_dedup);
+    pf_config_set_exact_guide_anchor(pf_cfg, cfg.exact_guide_anchor);
+    if (cfg.exact_guide_anchor) fprintf(stderr, "guideAnchor=exact\n");
     pf_config_set_max_hamming_distance(pf_cfg, cfg.max_hamming);
     pf_config_set_threads(pf_cfg, cfg.threads);
     pf_config_set_consumer_threads(pf_cfg, cfg.consumer_threads);
@@ -555,6 +559,7 @@ int main(int argc, char *argv[]) {
         {"guide-caller",        required_argument, 0, 1014},
         {"barcode-length",      required_argument, 0, 1001},
         {"umi-dedup",           required_argument, 0, 1018},
+        {"guide-anchor",        required_argument, 0, 1019},
         {"umi-length",          required_argument, 0, 1002},
         {"max-hamming",         required_argument, 0, 1003},
         {"threads",             required_argument, 0, 't'},
@@ -609,6 +614,11 @@ int main(int argc, char *argv[]) {
                 }
                 break;
             case 1001: cfg.barcode_length = atoi(optarg); break;
+            case 1019:
+                if (!strcmp(optarg, "exact")) cfg.exact_guide_anchor = true;
+                else if (!strcmp(optarg, "auto")) cfg.exact_guide_anchor = false;
+                else { fprintf(stderr, "--guide-anchor must be auto or exact\n"); return 1; }
+                break;
             case 1018:
                 if (!strcmp(optarg, "legacy")) cfg.legacy_umi_dedup = true;
                 else if (!strcmp(optarg, "connected")) cfg.legacy_umi_dedup = false;
@@ -647,6 +657,10 @@ int main(int argc, char *argv[]) {
     }
     
     // Validate required arguments
+    if (!cfg.extract_mode && cfg.exact_guide_anchor) {
+        fprintf(stderr, "--guide-anchor exact requires read extraction\n");
+        return 1;
+    }
     if (cfg.output_dir.empty()) {
         fprintf(stderr, "Error: --output-dir is required\n");
         print_usage(argv[0]);

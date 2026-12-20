@@ -49,20 +49,20 @@ from the legacy correction.
 ## Matrix agreement with archived counts
 
 Each row uses the same saved STAR read assignments within a panel.
-Error is the sum of absolute differences across cell–guide entries
+Distance is the sum of absolute differences across cell–guide entries
 relative to Cell Ranger 9.0.1. A375 covers 1,160 cells and 11 guides.
 MSK covers 32,655 cells and 29 scored guides. All 30 MSK guides took
 part in the vote before SIX2 was excluded from scoring.
 
-| Rule | A375 molecules | A375 error | MSK molecules | MSK error |
+| Rule | A375 molecules | A375 distance | MSK molecules | MSK distance |
 |---|---:|---:|---:|---:|
 | Connected | 3,023,135 | 20,745 | 13,460,733 | 330,791 |
 | v1.14.0 legacy | 3,054,883 | 52,391 | 13,491,520 | 359,680 |
 | Legacy with depth and descending sequence | 3,028,015 | 25,527 | 13,466,999 | 335,375 |
 
-Connected has the smallest whole-matrix error on both STAR panels.
-On A375 the legacy **molecule excess** over connected falls by 26,868,
-from 31,748 to 4,880. The **error gap** falls by 26,864, from 31,646
+Connected has the smallest whole-matrix distance on both STAR panels.
+On A375 the **additional molecules** in legacy fall by 26,868,
+from 31,748 to 4,880. The **distance gap** falls by 26,864, from 31,646
 to 4,782. Counts can move toward or away from the reference in each cell.
 
 With eligible reads taken from the archived A375 BAM, the revised legacy
@@ -70,7 +70,34 @@ rule reproduced all 8,609,668 corrected destinations. This includes 19
 reads that lost the feature vote. Seven homopolymer reads lacked a
 corrected UMI and were excluded. All 3,002,492 retained molecules matched
 by cell, guide, UMI and read support. Which reads receive a feature
-assignment remains an open question. MSK lacks an equivalent saved BAM.
+assignment matters independently of UMI correction. MSK lacks an
+equivalent saved BAM.
+
+### Why the guide anchor setting is independent
+
+A read may match the guide sequence exactly and differ in the adjacent
+anchor. A molecule absent from the archived count can have direct read
+support. Keep the configured search by default. For compatibility
+experiments, the [optional exact check](feature_barcodes.md#guide-anchor-matching)
+tests each read's pattern without consulting another program's output.
+It leaves the guide substitution allowance and UMI policy unchanged.
+
+For each isolated STAR UMI with no archived scored molecule within one
+substitution, seek an isolated control with the same cell, guide and STAR
+read depth and an exact UMI in both outputs. Keep matched pairs where
+the exact raw cell barcode and UMI retrieve the STAR read depth on each
+side and every retrieved read contains the exact guide. Count groups
+with an exact guide immediately beside its exact anchor on at least one
+read. A375 uses a prefix and MSK uses a suffix.
+
+| Library | STAR-only groups | Matched controls |
+|---|---:|---:|
+| A375 | 1 / 19,378 | 19,378 / 19,378 |
+| MSK | 7 / 171,675 | 171,673 / 171,675 |
+
+This selected comparison measures association with archived output.
+It cannot establish biological accuracy or the effect of enabling the
+flag on a full run. The matrix table above uses the original STAR inputs.
 
 ## Why retain the feature implementation
 

@@ -168,6 +168,16 @@ mates is used. Multiple mate-producing positions are rejected as ambiguous.
 ```
 This command processes two samples located in separate directories. It uses 32 available threads, forking up to 8 sample-processing jobs at a time.
 
+## Per-read guide anchor check
+
+`--guide_anchor auto` preserves the configured search. Use
+`--guide_anchor exact` on a guide panel to require both supplied flanks
+at the selected guide position on every accepted read. Each reference
+pattern must contain `(BC)` and at least one fixed A, C, G or T. N is a
+wildcard. Guide substitutions and UMI grouping are configured separately.
+The check also applies after bootstrap learning, when the search can use
+learned positions. See [STAR integration and examples](../../../docs/feature_barcodes.md#guide-anchor-matching).
+
 ## Feature Offset Detection
 
 By default, `assignBarcodes` automatically detects the optimal feature offset from the pattern column in your feature reference CSV. This provides the best balance of speed and accuracy for most datasets.

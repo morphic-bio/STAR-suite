@@ -69,6 +69,7 @@ struct pf_config {
     int strict_offset_check;
     int use_feature_anchor_search;
     int require_feature_anchor_match;
+    int exact_guide_anchor;
     int feature_mode_bootstrap_reads;
     int use_hot_hash;
     int skip_heatmaps;
@@ -538,6 +539,10 @@ void pf_config_set_require_feature_anchor_match(pf_config *config, int enable) {
     if (config) config->require_feature_anchor_match = enable;
 }
 
+void pf_config_set_exact_guide_anchor(pf_config *config, int enable) {
+    if (config) config->exact_guide_anchor = enable;
+}
+
 void pf_config_set_feature_mode_bootstrap_reads(pf_config *config, int n_reads) {
     if (config) config->feature_mode_bootstrap_reads = n_reads;
 }
@@ -755,17 +760,10 @@ pf_context* pf_init(const pf_config *config) {
     return ctx;
 }
 
-void pf_destroy(pf_context *ctx) {
-    if (!ctx) return;
-
-    pthread_mutex_lock(&g_pf_runtime_mutex);
-
-    if (ctx->config) {
-        pf_config_destroy(ctx->config);
-    }
-    
+/* Caller holds g_pf_runtime_mutex. */
+static void pf_clear_features(pf_context *ctx) {
     if (ctx->features) {
-        /* Nullify global alias if it points into this instance */
+        /* Nullify global hash alias before free */
         if (feature_code_hash_mode == ctx->features->code_hash_mode) {
             if (feature_code_hash_mode == SEQ_KEY_64 &&
                 feature_code_hash.h64 == ctx->features->feature_code_hash.h64) {
@@ -787,7 +785,20 @@ void pf_destroy(pf_context *ctx) {
             feature_anchor_count = 0;
         }
         free_feature_arrays(ctx->features);
+        ctx->features = NULL;
     }
+}
+
+void pf_destroy(pf_context *ctx) {
+    if (!ctx) return;
+
+    pthread_mutex_lock(&g_pf_runtime_mutex);
+
+    if (ctx->config) {
+        pf_config_destroy(ctx->config);
+    }
+
+    pf_clear_features(ctx);
     if (feature_mode_hist) {
         free(feature_mode_hist);
         feature_mode_hist = NULL;
@@ -837,32 +848,7 @@ pf_error pf_load_feature_ref(pf_context *ctx, const char *feature_csv) {
         return PF_ERR_FILE_NOT_FOUND;
     }
     
-    /* Free existing features if any */
-    if (ctx->features) {
-        /* Nullify global hash alias before free */
-        if (feature_code_hash_mode == ctx->features->code_hash_mode) {
-            if (feature_code_hash_mode == SEQ_KEY_64 &&
-                feature_code_hash.h64 == ctx->features->feature_code_hash.h64) {
-                feature_code_hash.h64 = NULL;
-            } else if (feature_code_hash_mode == SEQ_KEY_128 &&
-                       feature_code_hash.h128 == ctx->features->feature_code_hash.h128) {
-                feature_code_hash.h128 = NULL;
-            }
-        }
-        if (feature_offsets == ctx->features->feature_offsets) {
-            feature_offsets = NULL;
-            feature_offsets_count = 0;
-        }
-        if (feature_anchors == ctx->features->feature_anchors) {
-            feature_anchors = NULL;
-            feature_anchor_lengths = NULL;
-            feature_suffix_anchors = NULL;
-            feature_suffix_anchor_lengths = NULL;
-            feature_anchor_count = 0;
-        }
-        free_feature_arrays(ctx->features);
-        ctx->features = NULL;
-    }
+    pf_clear_features(ctx);
     if (feature_mode_hist) {
         free(feature_mode_hist);
         feature_mode_hist = NULL;
@@ -907,6 +893,12 @@ pf_error pf_load_feature_ref(pf_context *ctx, const char *feature_csv) {
         return PF_ERR_PARSE_ERROR;
     }
 
+    if (ctx->config->exact_guide_anchor &&
+        !pf_enable_exact_guide_anchor(ctx->features, ctx->error_buf, PF_ERROR_BUF_SIZE)) {
+        pf_clear_features(ctx);
+        pthread_mutex_unlock(&g_pf_runtime_mutex);
+        return PF_ERR_PARSE_ERROR;
+    }
     feature_offsets = ctx->features->feature_offsets;
     feature_offsets_count = ctx->features->number_of_features;
     feature_anchors = ctx->features->feature_anchors;

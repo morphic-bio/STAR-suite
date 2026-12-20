@@ -58,6 +58,24 @@ static int run_anchor_case(const char *tmp_dir, const char *case_name, const cha
     TEST_ASSERT((int)match_position == expected_match_pos, "match position");
     TEST_ASSERT(strcmp(matching_sequence, feature_seq) == 0, "matched sequence");
 
+    char message[512];
+    TEST_ASSERT(pf_enable_exact_guide_anchor(features, message, sizeof(message)), "enable exact");
+    process_feature_sequence(read_buf, features, 0, 1, 0, 1, &feature_index, &hamming_distance, matching_sequence, &match_position, NULL);
+    TEST_ASSERT(feature_index == 1 && match_position == expected_match_pos, "exact anchor at selected guide");
+
+    /* The feature sequence stays intact. Require each supplied flank,
+     * including both flanks of a two-sided pattern. */
+    for (int side = 0; side < 2; ++side) {
+        if (!(side ? features->feature_suffix_anchor_lengths[0] : features->feature_anchor_lengths[0])) continue;
+        int pos = side ? expected_match_pos + (int)strlen(feature_seq) :
+                         expected_match_pos - (int)features->feature_anchor_lengths[0];
+        const char original = read_buf[pos];
+        read_buf[pos] = original == 'A' ? 'G' : 'A';
+        process_feature_sequence(read_buf, features, 0, 1, 0, 1, &feature_index, &hamming_distance, matching_sequence, &match_position, NULL);
+        TEST_ASSERT(feature_index == 0, "mismatched flank rejected");
+        read_buf[pos] = original;
+    }
+
     free_feature_arrays(features);
     feature_code_hash.h64 = NULL;
     unlink(csv_path);

@@ -26,6 +26,27 @@ static void parse_feature_pattern(const char *pattern, int *offset, const char *
     if (suffix_len) *suffix_len = suffix_length;
 }
 
+int pf_enable_exact_guide_anchor(feature_arrays *features, char *message, size_t size) {
+    if (!features) {
+        snprintf(message, size, "Exact guide anchor matching requires a feature reference");
+        return 0;
+    }
+    for (int i = 0; i < features->number_of_features; ++i) {
+        const char *left = features->feature_anchors ? features->feature_anchors[i] : "";
+        const char *right = features->feature_suffix_anchors ? features->feature_suffix_anchors[i] : "";
+        if (strspn(left, "ACGTNacgtn") != strlen(left) ||
+            strspn(right, "ACGTNacgtn") != strlen(right) ||
+            (!strpbrk(left, "ACGTacgt") && !strpbrk(right, "ACGTacgt"))) {
+            snprintf(message, size,
+                     "Exact guide anchor matching requires a (BC) pattern with at least one fixed "
+                     "ACGT base and optional N wildcards for feature '%s'", features->feature_names[i]);
+            return 0;
+        }
+    }
+    features->exact_guide_anchor = 1;
+    return 1;
+}
+
 static const char *feature_name_from_csv_line(char *line, int nameIndex, const char *filename, int line_number) {
     char *fields[LINE_LENGTH];
     line[strcspn(line, "\r\n")] = '\0';

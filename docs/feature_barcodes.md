@@ -23,6 +23,48 @@ make feature-barcodes-tools
 This target is a compatibility alias and builds the same
 `core/features/process_features` tools.
 
+## Guide anchor matching
+
+The pattern in a guide reference specifies sequence beside the guide
+barcode `(BC)`. A read can match the guide exactly and differ in the
+adjacent sequence. Select how STAR handles that read independently of
+UMI correction.
+
+| STAR option | Eligible reads in CRISPR Guide Capture |
+|---|---|
+| `--crAssignGuideAnchor auto` (default) | Preserve the configured search. After learning positions STAR can accept a guide without a matching flank. |
+| `--crAssignGuideAnchor exact` | Also require every specified flank to match immediately beside the selected guide on that read. |
+
+Both modes use the same search, learned positions, guide mismatch
+allowance and ambiguity rules. The extra check runs before barcode
+rescue and UMI counting, including during learning and replay. It does
+not search for a different candidate when the selected match fails.
+Only `exact` requires a pattern for every guide with at least one fixed
+A, C, G or T. N in a pattern is a wildcard. For `ACNT(BC)TAGC`, both
+flanks must match. A read truncated inside a required flank fails.
+
+For example, keep one-step UMI correction while varying the read rule.
+
+```sh
+--crAssignUmiDedup legacy --crAssignGuideAnchor auto
+--crAssignUmiDedup legacy --crAssignGuideAnchor exact
+```
+
+Both settings also work with `connected`. For a Multiomics build that
+includes this STAR revision, put `--crAssignGuideAnchor,exact` in
+`[processing-options]`. Inspect `guideAnchor` in each
+`assignBarcodes.api_run.txt`. It records `auto`, `exact` or
+`not_applicable`. STAR leaves other library types and split reads with
+`star_feature_search_mode=free` unchanged. Imported matrices have no
+reads to check. Guide libraries are identified by their configured role,
+including when a per-library reference uses Custom labels.
+
+For a standalone guide panel use `assignBarcodes --guide_anchor exact`,
+`star_feature_call --guide-anchor exact` or
+`pf_config_set_exact_guide_anchor(config, 1)`. These entry points apply
+the check to the entire supplied reference. A read-level check requires
+extracting features again from reads.
+
 ## Feature UMI correction
 
 STAR applies `--crAssignUmiDedup connected|legacy` to every read-based

@@ -2444,6 +2444,12 @@ crAssignUmiDedup           connected
                             connected ... pool one-substitution connected components (default)
                             legacy    ... correct weaker UMIs within each feature, then keep the sole read leader
 
+crAssignGuideAnchor        auto
+    string:                 guide read eligibility, independent of UMI grouping
+                            auto  ... preserve the configured feature search (default)
+                            exact ... require the selected guide's adjacent pattern on each read
+                                      in CRISPR Guide Capture libraries, except free-search split reads
+
 crAssignLegacyCbRescue     0
     int:                    pending CB rescue mode for assignBarcodes.
                             0 ... default deterministic frozen-pass rescue (order-independent).

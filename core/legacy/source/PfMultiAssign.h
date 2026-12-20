@@ -30,6 +30,7 @@ struct AssignOptions {
     int limitSearch = -2; // -2 = unset; -1 is valid ("search entire read")
     int minCounts = -1;
     string umiDedup = "connected";
+    string guideAnchor = "not_applicable"; // Effective policy for this library
     int maxBarcodeMismatches = -1;
     int featureN = -1;
     int barcodeN = -1;

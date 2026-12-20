@@ -4965,7 +4965,7 @@ static void pf_bootstrap_uniform_anchor_search(
     }
 }
 
-static void process_feature_sequence_internal(char *sequence, feature_arrays *features, int maxHammingDistance, int nThreads, int feature_constant_offset, int max_feature_n, uint32_t *feature_index, int *hamming_distance, char *matching_sequence, uint16_t *match_position, statistics *stats, seq_hash_t *hot_d0) {
+static void search_feature_sequence(char *sequence, feature_arrays *features, int maxHammingDistance, int nThreads, int feature_constant_offset, int max_feature_n, uint32_t *feature_index, int *hamming_distance, char *matching_sequence, uint16_t *match_position, statistics *stats, seq_hash_t *hot_d0) {
     const size_t read_len = strlen(sequence);
     if (feature_mode_bootstrap_reads > 0 && features && features->feature_offsets &&
         feature_mode_hist && feature_mode_offsets && pf_has_anchor_arrays(features)) {
@@ -5642,6 +5642,35 @@ static void process_feature_sequence_internal(char *sequence, feature_arrays *fe
                 features ? features->feature_hamming_le1_enabled : -1,
                 features ? features->common_length : -1,
                 features ? features->number_of_mismatched_features : -1);
+    }
+}
+
+/* Keep candidate selection, its tie rules and position learning identical.
+ * Apply the optional check before barcode rescue on every path, including
+ * failed bootstrap reads replayed at the learned offsets. */
+static void process_feature_sequence_internal(char *sequence, feature_arrays *features,
+                                              int maxHammingDistance, int nThreads,
+                                              int feature_constant_offset, int max_feature_n,
+                                              uint32_t *feature_index, int *hamming_distance,
+                                              char *matching_sequence, uint16_t *match_position,
+                                              statistics *stats, seq_hash_t *hot_d0) {
+    search_feature_sequence(sequence, features, maxHammingDistance, nThreads,
+                            feature_constant_offset, max_feature_n, feature_index,
+                            hamming_distance, matching_sequence, match_position, stats, hot_d0);
+    if (!*feature_index || !features->exact_guide_anchor) return;
+
+    const int j = (int)*feature_index - 1;
+    const int left = features->feature_anchor_lengths ? (int)features->feature_anchor_lengths[j] : 0;
+    const int right = features->feature_suffix_anchor_lengths ? (int)features->feature_suffix_anchor_lengths[j] : 0;
+    const int pos = *match_position;
+    const size_t len = strlen(sequence);
+    if ((left && !pf_anchor_matches_at(sequence, len, pos - left, features->feature_anchors[j], left)) ||
+        (right && !pf_anchor_matches_at(sequence, len, pos + features->feature_lengths[j],
+                                        features->feature_suffix_anchors[j], right))) {
+        *feature_index = 0;
+        *hamming_distance = maxHammingDistance + 1;
+        *match_position = 0;
+        matching_sequence[0] = '\0';
     }
 }
 

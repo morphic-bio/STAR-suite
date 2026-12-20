@@ -49,6 +49,7 @@ static void print_usage(const char *prog){
     fprintf(stderr, "      --strict-offset-check         Error (instead of warn) on heterogeneous feature offsets\n");
     fprintf(stderr, "      --use_feature_anchor_search   Find pattern anchor via strstr before matching features\n");
     fprintf(stderr, "      --require_feature_anchor_match Require anchor match (no fallback search)\n");
+    fprintf(stderr, "      --guide_anchor auto|exact     Require flanks at the selected guide with exact (default auto)\n");
     fprintf(stderr, "      --feature_mode_bootstrap_reads <int> Bootstrap N reads to learn per-feature offsets\n");
     fprintf(stderr, "      --use_hot_hash                Enable thread-local hot d0 hash cache\n");
     fprintf(stderr, "      --skip_heatmaps               Skip heatmap generation while keeping histograms\n");
@@ -147,6 +148,7 @@ int main(int argc, char *argv[])
     char keep_existing=0;
     uint16_t stringency=1;
     int legacy_umi_dedup=0;
+    int exact_guide_anchor=0;
     uint16_t min_counts=0;
     int read_buffer_lines=READ_BUFFER_LINES;
     int average_read_length=AVERAGE_READ_LENGTH;
@@ -206,6 +208,7 @@ int main(int argc, char *argv[])
         {"threads", required_argument, 0, 't'},
         {"search_threads", required_argument, 0, 'S'},
         {"umi_dedup", required_argument, 0, 56},
+        {"guide_anchor", required_argument, 0, 57},
         {"stringency", required_argument, 0, 's'},
         {"min_counts", required_argument, 0, 'i'},
         {"umi_length",required_argument , 0, 'u'},
@@ -317,6 +320,11 @@ int main(int argc, char *argv[])
                 }
                 break;
             case 'm': maxHammingDistance=atoi(optarg); break;
+            case 57:
+                if (!strcmp(optarg, "auto")) exact_guide_anchor = 0;
+                else if (!strcmp(optarg, "exact")) exact_guide_anchor = 1;
+                else { fprintf(stderr, "--guide_anchor must be auto or exact\n"); return 1; }
+                break;
             case 56:
                 if (!strcmp(optarg, "connected")) legacy_umi_dedup = 0;
                 else if (!strcmp(optarg, "legacy")) legacy_umi_dedup = 1;
@@ -482,6 +490,14 @@ int main(int argc, char *argv[])
             case 'h': print_usage(argv[0]); return 0;
             default: print_usage(argv[0]); return 1;
         }
+    }
+    if (exact_guide_anchor) {
+        char message[512];
+        if (!pf_enable_exact_guide_anchor(features, message, sizeof(message))) {
+            fprintf(stderr, "--guide_anchor exact: %s\n", message);
+            return 1;
+        }
+        fprintf(stderr, "guideAnchor=exact\n");
     }
     if (use_feature_offset_array_cli) {
         use_feature_offset_array = 1;
