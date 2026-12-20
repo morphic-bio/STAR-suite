@@ -122,7 +122,9 @@ pass "provenance records feature ref and mode"
 python3 - <<'PY' "${SAMPLE_OUT}/protein_quant_summary.json"
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as fh:
-    json.load(fh)
+    summary = json.load(fh)
+assert summary["umi_dedup"] == "connected"
+assert summary["umi_dedup_rule"] == "connected_v1"
 print("json ok")
 PY
 pass "protein_quant_summary.json is valid JSON"
@@ -137,6 +139,7 @@ ESCAPE_OUT="$(mktemp -d /tmp/adt_escape_test.XXXXXX)"
     -w "${INPUT}/whitelist.txt" \
     -f "${INPUT}/escape_ref.csv" \
     -d "${ESCAPE_OUT}" \
+    --umi_dedup legacy \
     --output-mode adt_mex \
     --skip_empty_drops \
     --skip_qc_outputs \
@@ -145,6 +148,8 @@ ESCAPE_OUT="$(mktemp -d /tmp/adt_escape_test.XXXXXX)"
 python3 - <<'PY' "${ESCAPE_OUT}/input/protein_quant_summary.json"
 import json, sys
 summary = json.load(open(sys.argv[1], encoding="utf-8"))
+assert summary["umi_dedup"] == "legacy"
+assert summary["umi_dedup_rule"] == "legacy_one_hop_max_lex_v2"
 keys = list(summary["per_feature_assigned_umis"])
 assert keys, "expected per-feature UMI keys"
 assert any('"' in k for k in keys), f"expected quoted feature name, got {keys!r}"

@@ -1,4 +1,5 @@
 #include "../include/adt_mex.h"
+#include "../include/pf_umi_rule.h"
 #include "../include/mex_10x.h"
 #include "../include/utils.h"
 #include "../include/globals.h"
@@ -59,6 +60,7 @@ static int write_provenance(const pf_adt_mex_config *config, int n_features, int
     fprintf(fp, "  \"feature_offset\": %d,\n", config->feature_offset);
     fprintf(fp, "  \"max_hamming_distance\": %d,\n", config->max_hamming_distance);
     fprintf(fp, "  \"umi_dedup\": \"%s\",\n", config->legacy_umi_dedup ? "legacy" : "connected");
+    fprintf(fp, "  \"umi_dedup_rule\": \"%s\",\n", pf_umi_rule(config->legacy_umi_dedup));
     fprintf(fp, "  \"umi_dedup_stringency\": %d,\n", config->stringency);
     fprintf(fp, "  \"num_features\": %d,\n", n_features);
     fprintf(fp, "  \"num_barcodes\": %d,\n", n_barcodes);

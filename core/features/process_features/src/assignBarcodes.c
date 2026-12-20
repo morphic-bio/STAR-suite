@@ -13,6 +13,7 @@
 #include "../include/heatmap.h"
 #include "../include/pf_counts.h"
 #include "../include/pf_umi_legacy.h"
+#include "../include/pf_umi_rule.h"
 #include "../include/mex_writer.h"
 #include "../include/barcode_filter.h"
 #include "adt_mex.h"
@@ -2480,8 +2481,16 @@ int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_s
 static void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
                               uint16_t stringency, uint16_t min_counts, int legacy);
 
+static void reset_umi_visits(khash_t(u64ptr) *raw) {
+    for (khint_t k = kh_begin(raw); k != kh_end(raw); ++k) {
+        if (kh_exist(raw, k)) ((feature_umi_counts *)kh_val(raw, k))->visited = 0;
+    }
+}
+
 int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts,
                         uint16_t stringency, uint16_t min_counts, int legacy) {
+    // A previous pass over the same raw counts may have used either mode.
+    reset_umi_visits(hashes->sequence_umi_hash);
     pf_umi_groups groups = {0};
     int status = 0;
     uint32_t clique_counts[number_of_features+1];
@@ -2609,13 +2618,9 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
     }
     
     if (legacy) {
-        // Legacy callers can reuse the frozen input after this pass.
-        khash_t(u64ptr) *raw = hashes->sequence_umi_hash;
-        for (k = kh_begin(raw); k != kh_end(raw); ++k) {
-            if (kh_exist(raw, k)) ((feature_umi_counts *)kh_val(raw, k))->visited = 0;
-        }
         pf_free_umi_groups(&groups);
         if (status) {
+            reset_umi_visits(hashes->sequence_umi_hash);
             kh_destroy(u32ptr, empty_candidates);
             return status;
         }
@@ -4349,8 +4354,8 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
 
     // Create and populate the deduped counts using modular pf_counts API.
     int legacy = sample && sample->legacy_umi_dedup;
-    fprintf(stderr, "[pf-umi] mode=%s stringency=%u min_counts=%u\n",
-            legacy ? "legacy" : "connected", stringency, min_counts);
+    fprintf(stderr, "[pf-umi] mode=%s stringency=%u min_counts=%u rule=%s\n",
+            legacy ? "legacy" : "connected", stringency, min_counts, pf_umi_rule(legacy));
     pf_counts_result *counts_result = pf_build_deduped_counts_mode(
         hashes, features->number_of_features, stringency, min_counts, legacy);
     phase_clock = pf_phase_report("umi_dedup", directory, phase_clock);

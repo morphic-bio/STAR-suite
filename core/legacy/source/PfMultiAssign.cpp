@@ -2,6 +2,7 @@
 #include "GlobalVariables.h"
 #include "input/CbqInputModule.h"
 #include "pf_api.h"
+#include "pf_umi_rule.h"
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
@@ -1004,6 +1005,7 @@ static void writeApiRunSummary(const string& assignOut,
     out << "featureConstantOffset=" << options.featureConstantOffset << "\n";
     out << "limitSearch=" << options.limitSearch << "\n";
     out << "umiDedup=" << options.umiDedup << "\n";
+    out << "umiDedupRule=" << pf_umi_rule(options.umiDedup == "legacy") << "\n";
     out << "minCounts=" << options.minCounts << "\n";
     out << "maxBarcodeMismatches=" << options.maxBarcodeMismatches << "\n";
     out << "featureN=" << options.featureN << "\n";

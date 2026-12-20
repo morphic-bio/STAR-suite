@@ -88,7 +88,10 @@ def test(star, root):
         receipts = list((out / "cr_assign").rglob("assignBarcodes.api_run.txt"))
         assert {r.parent.name for r in receipts} == {x[0] for x in LIBRARIES}, receipts
         for receipt in receipts:
-            assert "umiDedup=" + mode in receipt.read_text().splitlines()
+            fields = receipt.read_text().splitlines()
+            rule = "legacy_one_hop_max_lex_v2" if mode == "legacy" else "connected_v1"
+            assert "umiDedup=" + mode in fields
+            assert "umiDedupRule=" + rule in fields, (receipt, fields)
             mex, = receipt.parent.glob("*/matrix.mtx")
             lines = [line for line in mex.read_text().splitlines() if not line.startswith("%")]
             counts = {int(r): int(v) for r, col, v in (row.split() for row in lines[1:])}

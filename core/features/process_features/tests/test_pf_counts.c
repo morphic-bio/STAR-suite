@@ -176,6 +176,55 @@ static int test_pf_counts_result_with_hash(void) {
     return 1;
 }
 
+/* The middle UMI both accepts a read and moves its own two reads.
+ * Reusing a frozen hash must give one connected or two legacy molecules. */
+static int test_reuse_raw_hash(void) {
+    data_structures hashes = {0};
+    initialize_data_structures(&hashes);
+    initseq2Code();
+    initcode2seq();
+    feature_counts cell = {0};
+    feature_umi_counts nodes[3] = {0};
+    char *seq[] = {"ACGTACGTACGT", "CCGTACGTACGT", "CGGTACGTACGT"};
+    string2code("AAACCCAAGAAACCAT", barcode_length, cell.sequence_code);
+    uint32_t cb = feature_barcode_key(cell.sequence_code, barcode_code_length);
+    int ret;
+    khint_t k = kh_put(u32ptr, hashes.filtered_hash, cb, &ret);
+    assert(ret > 0);
+    kh_val(hashes.filtered_hash, k) = &cell;
+    for (int i = 0; i < 3; ++i) {
+        feature_umi_counts *node = &nodes[i];
+        memcpy(node->sequence_umi_code, cell.sequence_code, barcode_code_length);
+        string2code(seq[i], umi_length, node->sequence_umi_code + barcode_code_length);
+        node->inline_feature = 1;
+        node->inline_count = 1u << i;
+        node->visited = 1;  // Simulate a previous traversal on entry.
+        uint64_t key;
+        memcpy(&key, node->sequence_umi_code, sizeof(key));
+        k = kh_put(u64ptr, hashes.sequence_umi_hash, key, &ret);
+        assert(ret > 0);
+        kh_val(hashes.sequence_umi_hash, k) = node;
+    }
+    int ok = 1;
+    const int modes[] = {0, 1, 1, 0, 0};
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
+        int legacy = modes[i];
+        pf_counts_result *result = pf_build_deduped_counts_mode(&hashes, number_of_features, 1, 0, legacy);
+        if (!result) { ok = 0; break; }
+        khash_t(u32ptr) *by_cell = result->barcode_to_deduped_hash;
+        k = kh_get(u32ptr, by_cell, cb);
+        khash_t(u32u32) *counts = k == kh_end(by_cell) ? NULL : kh_val(by_cell, k);
+        if (!counts || kh_size(counts) != 1) ok = 0;
+        else {
+            k = kh_get(u32u32, counts, 1);
+            if (k == kh_end(counts) || kh_val(counts, k) != (legacy ? 2u : 1u)) ok = 0;
+        }
+        pf_counts_result_free(result);
+    }
+    destroy_data_structures(&hashes);
+    return ok;
+}
+
 /* ============================================================================
  * Main test runner
  * ============================================================================ */
@@ -194,6 +243,7 @@ int main(int argc, char **argv) {
     TEST(pf_counts_result_free_null);
     TEST(pf_counts_result_reset_histograms);
     TEST(pf_counts_result_with_hash);
+    TEST(reuse_raw_hash);
     
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     
