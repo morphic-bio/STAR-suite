@@ -319,6 +319,10 @@ priority over sequence order. The tie rule applies only within a feature.
 Routing uses the raw counts after barcode rescue. Temporary storage is
 reused for each connected component, including isolated UMIs.
 
+The `[pf-umi]` log line identifies the rule as `legacy_one_hop_max_lex_v2`
+or `connected_v1`. STAR receipts record `umiDedupRule` and ADT provenance
+records `umi_dedup_rule`. See the [comparison on saved inputs](../../../docs/FEATURE_UMI_TIEBREAKS.md).
+
 ### Voting within each group
 
 - At the default `-s 1`, legacy keeps the unique read leader. Connected

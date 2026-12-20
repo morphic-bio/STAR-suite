@@ -27,7 +27,9 @@ This target is a compatibility alias and builds the same
 
 STAR applies `--crAssignUmiDedup connected|legacy` to every read-based
 feature library in the run. The default is `connected`. Each library's
-`assignBarcodes.api_run.txt` records `umiDedup`. For a Multiomics experiment
+`assignBarcodes.api_run.txt` records `umiDedup` and `umiDedupRule`.
+The rule identifies `connected_v1` or `legacy_one_hop_max_lex_v2`.
+The ADT summary uses `umi_dedup` and `umi_dedup_rule`. For a Multiomics experiment
 with this STAR revision, add `--crAssignUmiDedup,legacy` under
 `[processing-options]`. Imported count tables bypass UMI processing.
 
@@ -35,7 +37,7 @@ Use `assignBarcodes --umi_dedup legacy` or `star_feature_call --umi-dedup legacy
 for standalone extraction. For the C API call
 `pf_config_set_legacy_umi_dedup(config, 1)` before initializing the context.
 See the [counting rules](../core/features/process_features/README.md#umi-de-duplication)
-and [release notes](RELEASE_NOTES_v1.14.0.md).
+and [tie decision and evidence](FEATURE_UMI_TIEBREAKS.md).
 
 ### Selecting a mode in recipes
 
@@ -50,10 +52,11 @@ and [release notes](RELEASE_NOTES_v1.14.0.md).
 Use a Multiomics checkout for the two combined catalog harnesses. The
 `star_suite_dir` field names the checkout containing the harness. Select a
 Multiomics build containing STAR Suite 1.14.0 or later. For historical
-reproduction, retain the original executable and leave the setting unset.
+reproduction, retain the original executable and the recorded mode.
+Check the build revision when a receipt lacks a rule identifier.
 
 With legacy correction, each UMI and its one-substitution neighbors
-compete within the same feature using original read support. This branch
+compete within the same feature using original read support. The revised rule
 breaks equal support by choosing the lexicographically largest sequence
 (A < C < G < T). Version 1.14.0 retained the original UMI in such ties.
 Record the build revision as well as the mode. Recompute from feature reads
