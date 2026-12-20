@@ -351,7 +351,7 @@ reused for each connected component, including isolated UMIs.
 
 The `[pf-umi]` log line identifies the rule as `legacy_one_hop_max_lex_v2`
 or `connected_v1`. STAR receipts record `umiDedupRule` and ADT provenance
-records `umi_dedup_rule`. See the [comparison on saved inputs](../../../docs/FEATURE_UMI_TIEBREAKS.md).
+records `umi_dedup_rule`. See the [comparison on saved inputs](../../../docs/FEATURE_GUIDE_AND_UMI_DECISIONS.md).
 
 ### Voting within each group
 

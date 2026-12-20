@@ -1,8 +1,12 @@
 # CRISPR Feature Calling Implementation Summary
 
-For the upstream UMI correction options in STAR Suite 1.14.0 see
+For the upstream UMI correction options in STAR Suite 1.14.1 see
 [Feature UMI correction](feature_barcodes.md#feature-umi-correction).
 Changing the UMI mode does not change the guide caller threshold.
+
+Version 1.14.1 changes the legacy UMI tie rule. Record the build and
+`umiDedupRule`. Selecting legacy alone leaves guide anchors and barcode
+evidence at their defaults. See the [separate settings](feature_barcodes.md#cell-barcode-rescue).
 
 > **Note:** This is a January 2026 implementation record and predates STAR Suite
 > 1.9.4; its A375 validation numbers are not current. For the current A375 and

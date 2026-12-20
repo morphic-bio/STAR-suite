@@ -1,9 +1,13 @@
 # Paper Benchmark Methodology
 
 The measurements below retain their historical builds. For new comparisons
-with STAR Suite 1.14.0, record the [UMI correction mode](feature_barcodes.md#feature-umi-correction)
+with STAR Suite 1.14.1, record the [UMI correction mode](feature_barcodes.md#feature-umi-correction)
 and regenerate matrices and calls from the same inputs in separate output
 directories. The parity preset alone leaves connected components enabled.
+
+Version 1.14.1 changes the legacy UMI tie rule. Record the build and
+`umiDedupRule`. Selecting legacy alone leaves guide anchors and barcode
+evidence at their defaults. See the [separate settings](feature_barcodes.md#cell-barcode-rescue).
 
 This document records how the benchmarks in the STAR Suite manuscript and in
 the top-level `README.md` were run and evaluated. **Section 1 is the current

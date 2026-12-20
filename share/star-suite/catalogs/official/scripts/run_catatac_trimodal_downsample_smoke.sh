@@ -168,6 +168,8 @@ mkdir -p "${LOG_DIR}"
   git -C "${STAR_SUITE_DIR}" status --short 2>/dev/null | sed 's/^/star_suite_status=/' || true
 } > "${RUN_RECORD}"
 
+verify_feature_umi "$STAR_RUN" "$RUN_RECORD"
+
 if [[ "${RUN_SIGNAC_PROFILE}" == "1" ]]; then
   mkdir -p "${STAR_RUN}/signac_atac"
   printf 'Signac-profile peak-MEX command:\n' | tee "${LOG_DIR}/signac_atac_peak_mex.log"

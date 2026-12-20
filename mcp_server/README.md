@@ -1,6 +1,10 @@
 # STAR-suite MCP Server
 
-## Feature UMI correction in STAR Suite 1.14.0
+## Feature UMI correction in STAR Suite 1.14.1
+
+Version 1.14.1 changes the legacy UMI tie rule. Record the build and
+`umiDedupRule`. Selecting legacy alone leaves guide anchors and barcode
+evidence at their defaults. See the [separate settings](../docs/feature_barcodes.md#cell-barcode-rescue).
 
 In `star_perturb_cr_compat` and `cr_parity_100k`, set
 `cr_assign_umi_dedup` to `legacy` to enable within-feature correction.

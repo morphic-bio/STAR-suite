@@ -9,7 +9,7 @@ esac
 feature_run=0
 for option in "$@"; do
   case "$option" in
-    --pfMultiConfig) feature_run=1 ;;
+    --pfMultiConfig|--pfMultiConfig=*) feature_run=1 ;;
     --crAssignUmiDedup|--crAssignUmiDedup=*) echo "Duplicate UMI policy" >&2; exit 2 ;;
   esac
 done

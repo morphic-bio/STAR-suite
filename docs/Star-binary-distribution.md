@@ -4,6 +4,12 @@
 
 Ship discoverable, installable Ubuntu binaries for STAR Suite with low-friction install and clear provenance.
 
+## Prepared v1.14.1 (2026-12-20)
+
+Debian source version `1.14.1-1` includes the legacy UMI tie correction,
+optional exact guide anchoring and cell barcode prior controls.
+See [the reprocessing guidance](RELEASE_NOTES_v1.14.1.md).
+
 ## Prepared v1.14.0 (2026-12-20)
 
 Debian source version `1.14.0-1` adds an optional feature UMI correction mode

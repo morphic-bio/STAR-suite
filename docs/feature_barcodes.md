@@ -107,7 +107,10 @@ weight leaves the read unresolved. A unique one-substitution candidate
 still follows the direct correction path. With the new settings, identical
 qualities cancel before weighting, so multiplying every weight by a
 common factor cannot round a boundary case up. The original matched
-prior with a pseudocount of one keeps the previous arithmetic.
+prior with a pseudocount of one keeps STAR Suite v1.14.0 arithmetic.
+For example, equal-quality candidates with 38 and zero supporting reads
+give 39/40. Floating-point rounding of the weighted ratio can put this
+boundary just above the cutoff, so some such reads are accepted.
 
 The exact prior applies the configured barcode offset and namespace
 translation and counts each original input once, including during
@@ -115,20 +118,20 @@ bootstrap. It requires `--crAssignLegacyCbRescue 0`, which disables
 sequential updating. Either UMI mode can use it. The additional
 exact-count table is allocated only when used.
 
-The [A375 and MSK comparison](FEATURE_UMI_TIEBREAKS.md#barcode-rescue-and-guide-search)
-used these explicit STAR equivalents for both guide searches.
+The [A375 and MSK comparison](FEATURE_GUIDE_AND_UMI_DECISIONS.md#barcode-rescue-and-guide-search)
+used the following STAR equivalents for the legacy and exact row.
+These are settings selected on those two libraries.
 
 ```sh
+--crAssignUmiDedup legacy --crAssignGuideAnchor exact \
 --crAssignMaxHamming 1 --crAssignFeatureN 1 --crAssignBarcodeN 1 \
 --crAssignMaxBarcodeMismatches 7 --crAssignMinPosterior 0.975 \
 --crAssignBarcodePrior exact --crAssignBarcodePseudocount 0.5 \
 --crAssignLegacyCbRescue 0
 ```
 
-For the automatic search in that comparison use `--crAssignGuideAnchor auto`
-with `--crAssignUmiDedup connected`. For the closest agreement with the
-archived guide counts use `--crAssignGuideAnchor exact` with
-`--crAssignUmiDedup legacy`. Both settings require extraction from reads.
+For the connected and automatic row replace the first two options with
+`--crAssignUmiDedup connected --crAssignGuideAnchor auto`. All rows require extraction from reads.
 A saved matrix cannot supply additional barcode observations.
 
 | Interface | Example arguments for cell barcode rescue |
@@ -157,7 +160,7 @@ Use `assignBarcodes --umi_dedup legacy` or `star_feature_call --umi-dedup legacy
 for standalone extraction. For the C API call
 `pf_config_set_legacy_umi_dedup(config, 1)` before initializing the context.
 See the [counting rules](../core/features/process_features/README.md#umi-de-duplication)
-and [tie decision and evidence](FEATURE_UMI_TIEBREAKS.md).
+and [tie decision and evidence](FEATURE_GUIDE_AND_UMI_DECISIONS.md).
 
 ### Selecting a mode in recipes
 

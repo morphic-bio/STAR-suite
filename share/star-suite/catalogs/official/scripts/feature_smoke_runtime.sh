@@ -28,3 +28,27 @@ case "${STAR_FEATURE_UMI_DEDUP:-}" in
     ;;
   *) echo "ERROR: --feature-umi-dedup expects connected or legacy" >&2; exit 2 ;;
 esac
+
+# Both smoke experiments have a read-based feature library. The HIV state
+# table has a namespace receipt, but never enters the feature counter.
+verify_feature_umi() {
+  local run=$1 record=$2 receipt mode rule
+  local -a receipts=()
+  [[ -n "${STAR_FEATURE_UMI_DEDUP:-}" ]] || return 0
+  for receipt in "$run"/cr_assign/*/*/assignBarcodes.api_run.txt; do
+    [[ -f "$receipt" ]] || continue
+    grep -qx 'mode=in_process_pf_api' "$receipt" || continue
+    mode=$(sed -n 's/^umiDedup=//p' "$receipt")
+    rule=$(sed -n 's/^umiDedupRule=//p' "$receipt")
+    if [[ "$mode" != "$STAR_FEATURE_UMI_DEDUP" ]]; then
+      echo "Unexpected feature UMI mode in $receipt" >&2
+      return 1
+    fi
+    receipts+=("feature_umi_observed=${receipt#"$run"/} $mode ${rule:-unversioned}")
+  done
+  if (( ! ${#receipts[@]} )); then
+    echo "No read-based feature UMI receipt under $run/cr_assign" >&2
+    return 1
+  fi
+  printf '%s\n' "${receipts[@]}" >> "$record"
+}

@@ -1,11 +1,15 @@
 # GEX + Feature Parity Runbook
 
-For STAR Suite 1.14.0, export `STAR_FEATURE_UMI_DEDUP=legacy` before
+For STAR Suite 1.14.1, export `STAR_FEATURE_UMI_DEDUP=legacy` before
 running feature benchmarks to select within-feature UMI correction.
 Unset the variable for the executable default. Use a new output root for
 each mode and check the [feature receipts](feature_barcodes.md#feature-umi-correction).
 Report shared RNA cells, the guide panel and treatment of empty calls alongside
 agreement. Keep precomputed count tables out of the UMI comparison.
+
+Version 1.14.1 changes the legacy UMI tie rule. Record the build and
+`umiDedupRule`. Selecting legacy alone leaves guide anchors and barcode
+evidence at their defaults. See the [separate settings](feature_barcodes.md#cell-barcode-rescue).
 
 This runbook captures the reusable parity scripts for STAR vs Cell Ranger MEX
 comparisons on:
