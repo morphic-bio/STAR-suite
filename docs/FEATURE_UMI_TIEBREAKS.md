@@ -60,7 +60,7 @@ part in the vote before SIX2 was excluded from scoring.
 | v1.14.0 legacy | 3,054,883 | 52,391 | 13,491,520 | 359,680 |
 | Legacy with depth and descending sequence | 3,028,015 | 25,527 | 13,466,999 | 335,375 |
 
-Connected has the smallest whole-matrix distance on both STAR panels.
+Connected has the smallest distance with automatic guide search.
 On A375 the **additional molecules** in legacy fall by 26,868,
 from 31,748 to 4,880. The **distance gap** falls by 26,864, from 31,646
 to 4,782. Counts can move toward or away from the reference in each cell.
@@ -96,8 +96,38 @@ read. A375 uses a prefix and MSK uses a suffix.
 | MSK | 7 / 171,675 | 171,673 / 171,675 |
 
 This selected comparison measures association with archived output.
-It cannot establish biological accuracy or the effect of enabling the
-flag on a full run. The matrix table above uses the original STAR inputs.
+A read with an exact guide and a different flank can still carry signal.
+Keep automatic search as the default.
+
+### Full-depth guide test
+
+At revision `61b14c4`, run both UMI rules with both anchor settings on
+9,748,584 A375 and 98,744,572 MSK read pairs. Keep the RNA cells, guide
+mismatch allowance of one, and GMM configuration fixed. Both automatic
+search runs reproduced the corresponding saved matrices above. The
+table uses the same count distance and scores complete called guide
+sets on those cells, including jointly empty sets.
+
+| UMI | Anchor | A375 distance | MSK distance | A375 equal sets / 1,160 | MSK equal sets / 32,655 |
+|---|---|---:|---:|---:|---:|
+| connected | auto | 20,745 | 330,791 | 1,153 | 32,442 |
+| legacy | auto | 25,527 | 335,375 | 1,153 | 32,441 |
+| connected | exact | 6,326 | 21,601 | 1,153 | 32,501 |
+| legacy | exact | 1,892 | 16,688 | 1,153 | 32,502 |
+
+Use legacy with exact flanks for the closest tested count agreement
+on these two libraries. Retain the distinction between compatibility
+and biological accuracy. The MSK fit included all 30 guides. Restricting
+the comparison to 29 shared guides accounts for the archived Custom
+label on SIX2. Including SIX2 in the STAR sets gives 31,408 matches
+with legacy and exact flanks.
+
+On shared guides, seven A375 and 134 MSK discordant cells fall outside
+STAR's saved simple-cell fit. Within that fit all 1,127 A375 cells agree.
+Of 30,305 MSK cells, 12 have a STAR-only call at equal counts and
+different thresholds, and seven have an archive-only call at lower STAR
+counts. These tests used standalone extraction and GMM calling with
+saved RNA results. Full pipeline and other assay comparisons remain open.
 
 ## Why retain the feature implementation
 
