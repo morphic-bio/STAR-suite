@@ -227,7 +227,7 @@ run_mode() {
     --soloStrand "${SOLO_STRAND}" \
     --soloFeatures GeneFull \
     --soloCrGexFeature genefull \
-    --pfMultiConfig "${multi_cfg}" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${multi_cfg}" \
     --crFeatureRef "${FEATURE_REF}" \
     --crWhitelist "${WHITELIST}" \
     --crMinUmi 3 \
@@ -444,7 +444,7 @@ run_forced_exit_probe() {
     --soloStrand "${SOLO_STRAND}" \
     --soloFeatures GeneFull \
     --soloCrGexFeature genefull \
-    --pfMultiConfig "${multi_cfg}" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${multi_cfg}" \
     --crFeatureRef "${FEATURE_REF}" \
     --crWhitelist "${WHITELIST}" \
     --crMinUmi 3 \

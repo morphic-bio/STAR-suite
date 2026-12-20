@@ -44,3 +44,24 @@ Reusable execution settings are separate from recipe identity. The profile
 index includes generic Lustre, PSC Bridges-2, and Temporal/Slurm policies under
 `profiles/`; project catalogs supply private accounts, roots, and delivery
 settings without copying the workflows.
+
+## Feature UMI correction in STAR Suite 1.14.0
+
+For CAT-ATAC trimodal and DOGMA-HIV four-arm smoke tests, set
+`star_suite_dir` (`--star-suite-dir`) to the **Multiomics** checkout that
+contains the harnesses. Use a Multiomics build containing STAR Suite 1.14.0
+or later. The recipes use its receipt-checking launcher and
+`multiomics atac-peak-mex`. Set `MULTIOMICS_BIN`, `MULTIOMICS_MANIFEST`,
+`MULTIOMICS_RECEIPT` and `MULTIOMICS_SOURCES_LOCK` for a nonstandard build.
+Historical combined checkouts still use their own executable and peak helper.
+
+Choose `feature_umi_dedup` in the catalog, pass `--feature-umi-dedup legacy`
+to the script, or export `STAR_FEATURE_UMI_DEDUP=legacy`. Omission leaves
+the executable default in place (connected components in 1.14.0).
+Use `--dry-run` to check the executable and mode. The run record stores the
+selection. Verify `umiDedup=legacy` in each read-based library's
+`assignBarcodes.api_run.txt`. Imported HIV state counts bypass UMI correction.
+
+For a Multiomics count experiment, add `--crAssignUmiDedup,legacy` under
+`[processing-options]`. This also covers read-based ADT, HTO and CellTag
+libraries in DOGMA-plex. Gene expression and ATAC-only recipes are unaffected.

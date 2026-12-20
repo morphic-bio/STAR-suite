@@ -78,7 +78,7 @@ echo "Running STAR pf-multi..."
   --outSAMtype None \
   --soloType None \
   --readMapNumber "${MAX_READS}" \
-  --pfMultiConfig "${PF_CONFIG}" \
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${PF_CONFIG}" \
   --crWhitelist "${ATAC_WHITELIST}" \
   --crAssignConsumerThreads -1 \
   --crAssignSearchThreads 1 \

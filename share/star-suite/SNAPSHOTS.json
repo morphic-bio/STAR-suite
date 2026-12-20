@@ -1,11 +1,11 @@
 {
   "schema": "starsuite.release_snapshots/v1",
-  "release": "1.9.5",
+  "release": "1.14.0",
   "recipes": {
     "repository": "https://github.com/morphic-bio/STAR-suite-recipes",
-    "revision": "1b12325117da1f979f5e0233ae04e168f7dafb13",
+    "revision": "aede3bd5a4281251a5e8a15d85da936a89c4285f",
     "catalog": "catalogs/official/catalog.yaml",
-    "catalog_sha256": "b60f91eeedc380eca500fb144fca8b7cb8fc7ec71cf80d5fa03a90f7e33592a7",
+    "catalog_sha256": "7977573c990d5d37fcdb54d1378c759fe530a121fc8b11dca69ca6e7eda47887",
     "workflow_count": 11
   },
   "provenance": {

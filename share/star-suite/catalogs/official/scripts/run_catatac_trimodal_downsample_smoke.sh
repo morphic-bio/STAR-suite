@@ -33,8 +33,9 @@ runs a standalone Signac/MACS BED-profile peak-MEX pass on the generated ATAC
 sidecar unless --skip-signac-profile is set.
 
 Options:
-  --star-suite-dir PATH      STAR-suite checkout
-  --star-bin PATH            STAR binary
+  --star-suite-dir PATH      Multiomics checkout or historical STAR Suite checkout
+  --feature-umi-dedup MODE   connected or legacy (STAR Suite 1.14.0+)
+  --star-bin PATH            STAR executable or Multiomics launcher
   --atac-peak-mex-bin PATH   standalone star_multiome_atac_peak_mex helper
   --atac-to-gex PATH         ATAC-to-GEX barcode translation table
   --output-root PATH         output root outside this repo
@@ -51,6 +52,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --star-suite-dir) STAR_SUITE_DIR="$2"; shift 2 ;;
+    --feature-umi-dedup) STAR_FEATURE_UMI_DEDUP="$2"; shift 2 ;;
     --star-bin) STAR_BIN="$2"; STAR_BIN_DEFAULTED="0"; shift 2 ;;
     --atac-peak-mex-bin) ATAC_PEAK_MEX_BIN="$2"; ATAC_PEAK_MEX_BIN_DEFAULTED="0"; shift 2 ;;
     --atac-to-gex) ATAC2GEX="$2"; shift 2 ;;
@@ -69,16 +71,9 @@ done
 [[ -n "${STAR_SUITE_DIR}" ]] || { echo "ERROR: --star-suite-dir is required" >&2; exit 1; }
 [[ -n "${OUTPUT_ROOT}" ]] || { echo "ERROR: --output-root is required" >&2; exit 1; }
 [[ -n "${ATAC2GEX}" ]] || { echo "ERROR: --atac-to-gex is required" >&2; exit 1; }
-if [[ "${STAR_BIN_DEFAULTED}" == "1" ]]; then
-  STAR_BIN="${STAR_SUITE_DIR}/core/legacy/source/STAR"
-fi
-if [[ "${ATAC_PEAK_MEX_BIN_DEFAULTED}" == "1" ]]; then
-  ATAC_PEAK_MEX_BIN="${STAR_SUITE_DIR}/core/features/libchromap_contract/star_multiome_atac_peak_mex"
-fi
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/feature_smoke_runtime.sh"
 
-STAR_SUITE_DIR="$(realpath -m "${STAR_SUITE_DIR}")"
-STAR_BIN="$(realpath -m "${STAR_BIN}")"
-ATAC_PEAK_MEX_BIN="$(realpath -m "${ATAC_PEAK_MEX_BIN}")"
 OUTPUT_ROOT="$(realpath -m "${OUTPUT_ROOT}")"
 RUN_DIR="${OUTPUT_ROOT}/${RUN_ID}"
 STAR_SMOKE="${STAR_SUITE_DIR}/tests/test_catatac_trimodal_downsample_smoke.sh"
@@ -99,7 +94,7 @@ print_cmd() {
 
 SMOKE_CMD=(bash "${STAR_SMOKE}")
 SIGNAC_CMD=(
-  "${ATAC_PEAK_MEX_BIN}"
+  "${ATAC_PEAK_MEX_BIN}" "${PEAK_SUBCOMMAND[@]}"
   --sidecar "${STAR_RUN}/atac_fragments.bin"
   --barcode-translate "${ATAC2GEX}"
   --barcode-translate-from-first
@@ -130,7 +125,7 @@ if [[ "${DRY_RUN}" == "1" ]]; then
     CATATAC_TRIMODAL_THREADS="${THREADS}" \
     CATATAC_TRIMODAL_MAX_READS="${MAX_READS}" \
     CATATAC_TRIMODAL_MACS3_QVALUE="${MACS3_QVALUE}" \
-    STAR_BIN="${STAR_BIN}" \
+    "${FEATURE_ENV[@]}" \
     "${SMOKE_CMD[@]}"
   if [[ "${RUN_SIGNAC_PROFILE}" == "1" ]]; then
     printf 'Signac-profile peak-MEX command:\n'
@@ -153,7 +148,7 @@ env \
   CATATAC_TRIMODAL_THREADS="${THREADS}" \
   CATATAC_TRIMODAL_MAX_READS="${MAX_READS}" \
   CATATAC_TRIMODAL_MACS3_QVALUE="${MACS3_QVALUE}" \
-  STAR_BIN="${STAR_BIN}" \
+  "${FEATURE_ENV[@]}" \
   "${SMOKE_CMD[@]}"
 
 mkdir -p "${LOG_DIR}"
@@ -161,6 +156,7 @@ mkdir -p "${LOG_DIR}"
   printf 'date_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf 'recipe=recipes/run_catatac_trimodal_downsample_smoke.sh\n'
   printf 'star_suite_dir=%s\n' "${STAR_SUITE_DIR}"
+  printf 'feature_umi_dedup=%s\n' "${STAR_FEATURE_UMI_DEDUP:-executable-default}"
   printf 'star_bin=%s\n' "${STAR_BIN}"
   printf 'atac_peak_mex_bin=%s\n' "${ATAC_PEAK_MEX_BIN}"
   printf 'run_dir=%s\n' "${RUN_DIR}"

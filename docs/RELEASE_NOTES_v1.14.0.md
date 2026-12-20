@@ -29,6 +29,15 @@ the first feature in reference order to receive a count. Both feature
 counters now discard the entire shared group. The default setting of 1
 was unaffected by this issue.
 
+## Recipes and validation
+
+The [feature mode guide](feature_barcodes.md#feature-umi-correction) lists
+the STAR, standalone, Multiomics, shell and MCP settings. The bundled
+catalog pins the 1.14.0 CAT-ATAC and DOGMA-HIV recipes. These accept
+the combined harnesses in a Multiomics checkout. Existing benchmark
+commands retain their default behavior when the mode is omitted.
+The CR compatibility preset alone leaves connected components enabled.
+
 ## When to reprocess
 
 Regenerate feature matrices from reads if you select legacy or previously

@@ -502,6 +502,7 @@ Key flags:
 - `--dynamicThreadConstMapPermits 32`: Start with full map-side permit budget.
 - `--crAssignConsumerThreads 32`: Provision PF worker pool to full host budget.
 - `--crAssignSearchThreads 1`: Per-consumer search-thread mode.
+- `--crAssignUmiDedup connected|legacy` selects feature UMI correction before calling. The default is `connected`, including with `--defaultCrCompat yes`. See [rules, recipes and verification](docs/feature_barcodes.md#feature-umi-correction).
 - `--crMinUmi`: Minimum UMI threshold for CRISPR feature calling (default `3`; `--defaultCrCompat yes` sets `10`; the A375 benchmark used `10` and the MSK LARRY library `2`).
 - `--soloStrand`: Must match the gene-expression library: `Forward` for 10x 3', `Reverse` for 10x 5' libraries sequenced from read 2 only (Cell Ranger chemistry `SC5P-R2*`, e.g. A375).
 - `--soloCrGexFeature`: Control merged GEX source (`auto`, `gene`, `genefull`).

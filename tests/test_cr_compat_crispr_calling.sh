@@ -173,7 +173,7 @@ echo "Running STAR with CR-compat mode..."
   --soloStrand Reverse \
   --soloFeatures GeneFull \
   --soloCrGexFeature genefull \
-  --pfMultiConfig "${MULTI_CONFIG}" \
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${MULTI_CONFIG}" \
   --crFeatureRef "${FEATURE_REF}" \
   --crWhitelist "${WHITELIST}" \
   --crMinUmi "${MIN_UMI}"

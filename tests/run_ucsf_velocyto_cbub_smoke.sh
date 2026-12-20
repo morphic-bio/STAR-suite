@@ -172,7 +172,7 @@ echo "Threads: ${THREADS}"
   --soloFeatures GeneFull Velocyto \
   --soloCrGexFeature genefull \
   --soloCrMultimapRescue yes \
-  --pfMultiConfig "${PF_CONFIG}" \
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${PF_CONFIG}" \
   --crFeatureRef "${FEATURE_REF}" \
   --crChemistry auto \
   --crOutputChemistry TRU \

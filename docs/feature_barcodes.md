@@ -37,6 +37,30 @@ for standalone extraction. For the C API call
 See the [counting rules](../core/features/process_features/README.md#umi-de-duplication)
 and [release notes](RELEASE_NOTES_v1.14.0.md).
 
+### Selecting a mode in recipes
+
+| Entry point | Explicit legacy selection |
+|---|---|
+| STAR with a feature library | `--crAssignUmiDedup legacy` |
+| Multiomics count | `--crAssignUmiDedup,legacy` in `[processing-options]` |
+| STAR Suite benchmark and smoke scripts with feature reads | `export STAR_FEATURE_UMI_DEDUP=legacy` |
+| MCP perturbation and 100k parity workflows | `cr_assign_umi_dedup: legacy` |
+| Catalog CAT-ATAC and DOGMA-HIV workflows | `feature_umi_dedup: legacy` or `--feature-umi-dedup legacy` |
+
+Use a Multiomics checkout for the two combined catalog harnesses. The
+`star_suite_dir` field names the checkout containing the harness. Select a
+Multiomics build containing STAR Suite 1.14.0 or later. For historical
+reproduction, retain the original executable and leave the setting unset.
+
+With legacy correction, a weaker UMI may move one substitution within
+the same feature. The one-base test compares UMIs. At default stringency
+a 4–3–2 split on one corrected cell and UMI gives one molecule to the
+four-read feature. A 4–4–2 split gives none. Guide sequence matching,
+`--soloUMIdedup` for RNA and `--crMinUmi` for calling are separate settings.
+Record the mode in each comparison and check each read-based library's
+receipt. Compare UMI totals separately from final guide assignments.
+Identical assignments can coexist with different molecule counts.
+
 ## Shared barcode and matrix code
 
 Both feature counters use [feature_packed.h](../core/features/feature_packed.h)

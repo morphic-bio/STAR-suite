@@ -182,7 +182,7 @@ CMD=(
   --soloCbUbRequireTogether no
   --soloCrGexFeature genefull
   --soloCrMultimapRescue yes
-  --pfMultiConfig "${MULTI_CONFIG}"
+  ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${MULTI_CONFIG}"
   --crChemistry auto
   --crMinUmi "${MIN_UMI}"
   --crAssignMaxHamming 1

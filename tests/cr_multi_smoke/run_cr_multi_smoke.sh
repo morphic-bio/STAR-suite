@@ -237,7 +237,7 @@ EOF
     --soloFeatures GeneFull \
     --soloCellFilter "${SOLO_CELL_FILTER}" \
     --soloCrGexFeature "${CR_MULTI_GEX_FEATURE}" \
-    --pfMultiConfig "${multi_config}" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "${multi_config}" \
     --crFeatureRef "${FEATURE_REF}" \
     --crWhitelist "${WHITELIST}"
   local exit_code=$?

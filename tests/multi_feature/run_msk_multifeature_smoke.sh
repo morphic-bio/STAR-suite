@@ -58,7 +58,7 @@ GEX_R1=$(ls "$FIXTURE"/mRNA/*_R1_*.fastq.gz | head -n1)
     --genomeDir "$GENOME" \
     --readFilesIn "$GEX_R2" "$GEX_R1" \
     --readFilesCommand zcat \
-    --pfMultiConfig "$OUT_DIR/multi_config.csv" \
+    ${STAR_FEATURE_UMI_DEDUP:+--crAssignUmiDedup "$STAR_FEATURE_UMI_DEDUP"} --pfMultiConfig "$OUT_DIR/multi_config.csv" \
     --defaultCrCompat yes \
     --crChemistry auto \
     --outFileNamePrefix "$OUT_DIR/" \

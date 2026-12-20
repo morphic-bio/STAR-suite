@@ -51,8 +51,9 @@ STAR-suite DOGMA table-backed smoke and an optional standalone Signac/MACS
 BED-profile peak-MEX pass on the generated ATAC sidecar.
 
 Options:
-  --star-suite-dir PATH       STAR-suite checkout
-  --star-bin PATH             STAR binary
+  --star-suite-dir PATH       Multiomics checkout or historical STAR Suite checkout
+  --feature-umi-dedup MODE   connected or legacy (STAR Suite 1.14.0+)
+  --star-bin PATH             STAR executable or Multiomics launcher
   --atac-peak-mex-bin PATH    standalone star_multiome_atac_peak_mex helper
   --atac-to-gex PATH          ATAC-to-GEX barcode translation table
   --full-root PATH            full DOGMA local STAR input root
@@ -74,6 +75,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --star-suite-dir) STAR_SUITE_DIR="$2"; shift 2 ;;
+    --feature-umi-dedup) STAR_FEATURE_UMI_DEDUP="$2"; shift 2 ;;
     --star-bin) STAR_BIN="$2"; STAR_BIN_DEFAULTED="0"; shift 2 ;;
     --atac-peak-mex-bin) ATAC_PEAK_MEX_BIN="$2"; ATAC_PEAK_MEX_BIN_DEFAULTED="0"; shift 2 ;;
     --atac-to-gex) ATAC2GEX="$2"; shift 2 ;;
@@ -99,12 +101,8 @@ done
 [[ -n "${DOWNSAMPLE_ROOT}" ]] || { echo "ERROR: --downsample-root is required" >&2; exit 1; }
 [[ -n "${OUTPUT_ROOT}" ]] || { echo "ERROR: --output-root is required" >&2; exit 1; }
 [[ -n "${ATAC2GEX}" ]] || { echo "ERROR: --atac-to-gex is required" >&2; exit 1; }
-if [[ "${STAR_BIN_DEFAULTED}" == "1" ]]; then
-  STAR_BIN="${STAR_SUITE_DIR}/core/legacy/source/STAR"
-fi
-if [[ "${ATAC_PEAK_MEX_BIN_DEFAULTED}" == "1" ]]; then
-  ATAC_PEAK_MEX_BIN="${STAR_SUITE_DIR}/core/features/libchromap_contract/star_multiome_atac_peak_mex"
-fi
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/feature_smoke_runtime.sh"
 if [[ "${PROTEIN_FEATURE_REF_DEFAULTED}" == "1" ]]; then
   PROTEIN_FEATURE_REF="${FULL_ROOT}/star_run_20260615_001327/cr_assign/Protein/adt_yw8/adt/feature_reference.csv"
 fi
@@ -115,9 +113,6 @@ if [[ "${HIV_STATE_COUNTS_DEFAULTED}" == "1" ]]; then
   HIV_STATE_COUNTS="${FULL_ROOT}/hiv_state_counts.tsv"
 fi
 
-STAR_SUITE_DIR="$(realpath -m "${STAR_SUITE_DIR}")"
-STAR_BIN="$(realpath -m "${STAR_BIN}")"
-ATAC_PEAK_MEX_BIN="$(realpath -m "${ATAC_PEAK_MEX_BIN}")"
 FULL_ROOT="$(realpath -m "${FULL_ROOT}")"
 DOWNSAMPLE_ROOT="$(realpath -m "${DOWNSAMPLE_ROOT}")"
 OUTPUT_ROOT="$(realpath -m "${OUTPUT_ROOT}")"
@@ -166,7 +161,7 @@ if [[ "${DRY_RUN}" == "1" ]]; then
     HIV_FOUR_ARM_THREADS="${THREADS}" \
     HIV_FOUR_ARM_MAX_READS="${MAX_READS}" \
     HIV_FOUR_ARM_MACS3_QVALUE="${MACS3_QVALUE}" \
-    STAR_BIN="${STAR_BIN}" \
+    "${FEATURE_ENV[@]}" \
     "${SMOKE_CMD[@]}"
   exit 0
 fi
@@ -244,6 +239,7 @@ mkdir -p "${LOG_DIR}"
   printf 'date_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf 'recipe=recipes/run_hiv_dogma_four_arm_downsample_smoke.sh\n'
   printf 'star_suite_dir=%s\n' "${STAR_SUITE_DIR}"
+  printf 'feature_umi_dedup=%s\n' "${STAR_FEATURE_UMI_DEDUP:-executable-default}"
   printf 'star_bin=%s\n' "${STAR_BIN}"
   printf 'atac_peak_mex_bin=%s\n' "${ATAC_PEAK_MEX_BIN}"
   printf 'full_root=%s\n' "${FULL_ROOT}"
@@ -273,7 +269,7 @@ env \
   HIV_FOUR_ARM_THREADS="${THREADS}" \
   HIV_FOUR_ARM_MAX_READS="${MAX_READS}" \
   HIV_FOUR_ARM_MACS3_QVALUE="${MACS3_QVALUE}" \
-  STAR_BIN="${STAR_BIN}" \
+  "${FEATURE_ENV[@]}" \
   "${SMOKE_CMD[@]}" 2>&1 | tee "${LOG_DIR}/hiv_dogma_four_arm_smoke.log"
 
 STAR_RUN="$(latest_star_run)"
@@ -286,7 +282,7 @@ if [[ "${RUN_SIGNAC_PROFILE}" == "1" ]]; then
   SIG="${STAR_RUN}/signac_atac"
   mkdir -p "${SIG}"
   SIGNAC_CMD=(
-    "${ATAC_PEAK_MEX_BIN}"
+    "${ATAC_PEAK_MEX_BIN}" "${PEAK_SUBCOMMAND[@]}"
     --sidecar "${STAR_RUN}/atac_fragments.bin"
     --barcode-translate "${ATAC2GEX}"
     --barcode-translate-from-first

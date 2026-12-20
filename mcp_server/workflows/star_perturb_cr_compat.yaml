@@ -57,6 +57,7 @@ parameter_groups:
       - solo_cr_multimap_rescue
       - cr_chemistry
       - cr_min_umi
+      - cr_assign_umi_dedup
       - cr_assign_max_hamming
       - cr_assign_feature_offset
       - cr_assign_min_counts
@@ -281,6 +282,15 @@ parameters:
     default: 10
     description: Minimum UMI threshold for CRISPR feature calling (A375 benchmark 10, MSK 30-KO benchmark 2).
     category: core
+  - name: cr_assign_umi_dedup
+    cli_flag: --crAssignUmiDedup
+    type: enum
+    choices: [connected, legacy]
+    required: false
+    default: connected
+    skip_when_default: true
+    description: UMI correction within read-based feature libraries. Legacy requires STAR Suite 1.14.0 or later.
+    category: core
   - name: cr_assign_max_hamming
     cli_flag: --crAssignMaxHamming
     type: int
@@ -420,6 +430,7 @@ rendering:
     - solo_cr_multimap_rescue
     - cr_chemistry
     - cr_min_umi
+    - cr_assign_umi_dedup
     - cr_assign_max_hamming
     - cr_assign_feature_offset
     - cr_assign_min_counts
