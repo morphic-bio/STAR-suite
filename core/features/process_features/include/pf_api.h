@@ -421,7 +421,8 @@ pf_error pf_process_record_batch(pf_record_stream *stream,
 
 /**
  * Process a batch of borrowed-span records through an open stream.
- * Required sequence spans must have non-NULL data. Both quality modes require actual\n * quality spans. In other modes missing quality spans are
+ * Required sequence spans must have non-NULL data. Both quality modes require actual
+ * quality spans. In other modes missing quality spans are
  * represented by data == NULL and are replaced with default qualities.
  */
 pf_error pf_process_record_views(pf_record_stream *stream,

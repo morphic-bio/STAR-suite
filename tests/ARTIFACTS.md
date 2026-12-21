@@ -2453,3 +2453,9 @@ products and external validation logs are untracked.
 SAM files, command/exit records and `COMPLETE.json` to the required `--out` path.
 Use a fresh `/tmp/` directory or untracked `tests/*_output*/` directory. These
 generated artifacts must not be committed.
+
+### Guide quality tie tests
+
+The identical-UMI quality tests create synthetic FASTQs, panels, MEX files
+and receipts in temporary directories with prefixes `pf-quality-`, `pf-barcode-prior-`
+and `star-feature-umi-`. The tests remove them on exit.

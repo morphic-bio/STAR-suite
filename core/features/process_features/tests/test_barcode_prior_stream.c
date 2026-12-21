@@ -9,7 +9,9 @@
 
 int main(int argc, char **argv) {
     assert(argc == 5 || argc == 6);
-    int weighted = argc == 6;
+    int weighted = argc == 6 && !strcmp(argv[5], "weighted");
+    int quality = argc == 6 && !strcmp(argv[5], "quality");
+    assert(argc == 5 || weighted || quality);
     int split = weighted ? 4 : 2;
     pf_config *cfg = pf_config_create();
     assert(cfg);
@@ -30,6 +32,7 @@ int main(int argc, char **argv) {
         assert(!strcmp(argv[5], "weighted"));
         assert(pf_config_set_umi_dedup(cfg, PF_UMI_WEIGHTED, 20261220) == 0);
     }
+    if (quality) assert(pf_config_set_umi_dedup(cfg, PF_UMI_QUALITY_DROP, 0) == 0);
     pf_config_set_search_threads(cfg, 1);
     pf_config_set_consumer_threads(cfg, 2);
     pf_config_set_skip_qc_outputs(cfg, 1);
@@ -61,7 +64,25 @@ int main(int argc, char **argv) {
             else if (i < 9) r[i].feature_sequence = VIEW("CTGTATAGTTGAC");
         }
     }
+    if (quality) {
+        /* Worker 0 has a pending observation supporting guide 1. After
+         * rescue it ties guide 2 from worker 1. Only the last UMI base
+         * favors guide 1, despite guide 2 having higher guide quality. */
+        r[0].feature_quality = VIEW("!!!!!!!!IIIII");
+        r[1].feature_sequence = VIEW("CCCCCCCCCCCCC");
+        r[2].barcode_sequence = VIEW("TGACCGTAGCACATCGTACGCATAGTTCCTT");
+        r[2].barcode_quality = VIEW("IIIIIIIIIIIIIIIIIIIIIIIIIIIIII!");
+        r[2].feature_sequence = VIEW("GCTACGTCTTGAC");
+    }
     pf_direct_range_job *job = NULL;
+    if (quality) {
+        pf_read_record_view missing = r[0];
+        missing.feature_quality = (pf_sequence_view){0};
+        assert(pf_direct_range_begin(ctx, argv[3], "missing", 2, 2, &job) == PF_OK);
+        assert(pf_direct_range_process_record_views(job, 0, &missing, 1) == PF_ERR_INVALID_ARG);
+        pf_direct_range_abort(job);
+        job = NULL;
+    }
     assert(pf_direct_range_begin(ctx, argv[3], "direct", 2, 2, &job) == PF_OK);
     assert(pf_direct_range_process_record_views(job, 0, r, split) == PF_OK);
     assert(pf_direct_range_process_record_views(job, 1, r + split, 21 - split) == PF_OK);

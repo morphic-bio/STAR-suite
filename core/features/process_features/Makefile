@@ -100,6 +100,7 @@ test-fastq-discovery: $(TEST_FASTQ_DISCOVERY_TARGET)
 .PHONY: test-umi-neighbors
 test-umi-neighbors: $(TARGET)
 	python3 tests/test_umi_neighbors.py ./$(TARGET) --legacy
+	python3 tests/test_umi_quality.py ./$(TARGET)
 
 tests/test_feature_packed: tests/test_feature_packed.c feature_packed.o ../feature_packed.h
 	$(CC) $(CFLAGS) -o $@ $< feature_packed.o

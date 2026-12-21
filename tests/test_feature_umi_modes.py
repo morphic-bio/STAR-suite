@@ -113,10 +113,12 @@ def test(star, root, caller=None):
         for receipt in receipts:
             fields = receipt.read_text().splitlines()
             guide_reads = receipt.parent.name in ("guide", "split")
-            effective_mode = "connected" if mode in ("weighted", "unique") and not guide_reads else mode
-            sampled = effective_mode == "weighted"
+            effective_mode = "connected" if mode in ("weighted", "unique", "quality", "quality-drop") and not guide_reads else mode
+            sampled = effective_mode in ("weighted", "quality")
             rule = {"connected": "connected_v1", "legacy": "legacy_one_hop_max_lex_v2",
-                    "unique": "identical_unique_max_v1", "weighted": "identical_read_weighted_v1"}[effective_mode]
+                    "unique": "identical_unique_max_v1", "weighted": "identical_read_weighted_v1",
+                    "quality": "identical_max_phred_draw_v1",
+                    "quality-drop": "identical_max_phred_drop_v1"}[effective_mode]
             assert "umiDedup=" + effective_mode in fields, (receipt, fields)
             seeds = [field for field in fields if field.startswith("umiSeed=")]
             assert seeds == ([f"umiSeed={seed or 0}"] if sampled else []), (receipt, fields)
@@ -133,9 +135,9 @@ def test(star, root, caller=None):
             lines = [line for line in mex.read_text().splitlines() if not line.startswith("%")]
             counts = {int(r): int(v) for r, col, v in (row.split() for row in lines[1:])}
             expected = {1: 1} if effective_mode == "connected" else {1: 2, 2: 1}
-            if sampled:
+            if effective_mode == "weighted":
                 expected = weighted_counts[seed]
-            elif effective_mode == "unique":
+            elif effective_mode in ("unique", "quality", "quality-drop"):
                 expected = {1: 3, 2: 2}
             if guide and anchor:
                 expected = {1: 3, 2: 1, 3: 1} if anchor == "exact" else {1: 4, 2: 3}
@@ -148,6 +150,8 @@ def test(star, root, caller=None):
     for mode in ("connected", "legacy"):
         check(mode)
     check("unique")
+    check("quality-drop")
+    check("quality", seed=2**64-1)
     for seed, expected in weighted_counts.items():
         check("weighted", seed=seed)
         if caller:
@@ -170,10 +174,10 @@ def test(star, root, caller=None):
     no_guides.write_text("\n".join(row for row in panel if "CRISPR Guide Capture" not in row) + "\n")
     nonguide_args = list(args)
     nonguide_args[nonguide_args.index("--pfMultiConfig") + 1] = no_guides
-    for mode in ("unique", "weighted"):
+    for mode in ("unique", "weighted", "quality", "quality-drop"):
         no_out = root / f"out-no-guides-{mode}"
         run(star, root, *nonguide_args, "--outFileNamePrefix", str(no_out) + "/",
-            "--crAssignUmiDedup", mode, *(["--crAssignUmiSeed", "123"] if mode == "weighted" else []))
+            "--crAssignUmiDedup", mode, *(["--crAssignUmiSeed", "123"] if mode in ("weighted", "quality") else []))
         assert (no_out / "Log.out").read_text().count(f"{mode} has no read-based CRISPR Guide Capture") == 1
         other_receipts = list((no_out / "cr_assign").rglob("assignBarcodes.api_run.txt"))
         assert {r.parent.name for r in other_receipts} == {"hto", "tag", "adt"}
@@ -182,13 +186,13 @@ def test(star, root, caller=None):
         print("PASS", mode, "warning without guide reads")
     run(star, root, *args, "--outFileNamePrefix", str(root / "bad-count") + "/",
         "--crAssignUmiDedup", "weighted", "--crAssignMinCounts", "65536", invalid="--crAssignMinCounts")
-    for mode, seed in [("weighted", str(2**64)), ("weighted", "3.5"), ("legacy", "1"), ("unique", "2")]:
+    for mode, seed in [("weighted", str(2**64)), ("weighted", "3.5"), ("legacy", "1"), ("unique", "2"), ("quality-drop", "3"), ("quality", "-1")]:
         run(star, root, *args, "--outFileNamePrefix", str(root / f"bad-{seed}") + "/",
             "--crAssignUmiDedup", mode, "--crAssignUmiSeed", seed, invalid="--crAssignUmiSeed")
         if caller:
             run(caller, root, "--umi-dedup", mode, "--umi-seed", seed, invalid="--umi-seed")
     if caller:
-        for mode in ("weighted", "unique"):
+        for mode in ("weighted", "unique", "quality", "quality-drop"):
             run(caller, root, "--call-only", "--umi-dedup", mode, invalid="requires extraction")
     run(star, root, *args, "--outFileNamePrefix", str(root / "missing") + "/",
         "--crAssignGuideAnchor", "exact", invalid="Exact guide anchor")
@@ -226,6 +230,43 @@ def test(star, root, caller=None):
     check("legacy", "exact", bootstrap=5)
     check("weighted", "exact", prior="exact", seed=20261220)
     check("unique", "exact", prior="exact")
+    check("quality", "exact", prior="exact", seed=20261220)
+    check("quality-drop", "exact", prior="exact")
+
+    # Use opposing quality preferences in the UMI and guide, plus one
+    # unresolved tie. Exercise standard pairs and split R1/R2/R3 reads.
+    for name in ("guide", "split"):
+        split = name == "split"
+        for mate in range(3 if split else 2):
+            with gzip.open(root / name / f"{name}_R{mate+1}_001.fastq.gz", "wt") as f:
+                for group, umi in enumerate(["AACAGACTGTGA", "TTCTTGCATGGT", "ACTTCCAGATAC"]):
+                    for feat in [0, 1]:
+                        uq = "!" if group == 0 and feat == 0 else "I"
+                        gq = "!" if group < 2 and feat == 1 else "I"
+                        if split:
+                            parts = [(umi + "CAAGTTGATAACGGACTAGCC", uq*12 + "I"*21),
+                                     ("ACGTACGT" + BARCODE.translate(str.maketrans("ACGT","TGCA"))[::-1], "I"*24),
+                                     (SEQUENCES[feat], gq*20)]
+                        else:
+                            parts = [(BARCODE + umi, "I"*16 + uq*12),
+                                     ("ACGT" + SEQUENCES[feat] + "TAGC", "I"*4 + gq*20 + "I"*4)]
+                        read, qual = parts[mate]
+                        f.write(f"@read{2*group+feat}\n{read}\n+\n{qual}\n")
+    for mode in ("quality", "quality-drop"):
+        out = root / ("tied-" + mode)
+        seed_args = ["--crAssignUmiSeed", "20261220"] if mode == "quality" else []
+        run(star, root, *args, "--outFileNamePrefix", str(out) + "/", "--crAssignUmiDedup", mode,
+            "--crAssignGuideAnchor", "exact", *seed_args)
+        both = []
+        for name in ("guide", "split"):
+            record, = (out / "cr_assign").rglob(name + "/assignBarcodes.api_run.txt")
+            mex, = record.parent.glob("*/matrix.mtx")
+            values = [row.split() for row in mex.read_text().splitlines() if not row.startswith("%")]
+            hits = {int(r): int(v) for r,col,v in values[1:]}
+            assert set(hits) == {1,2} and sum(hits.values()) == (3 if mode == "quality" else 2), hits
+            both.append(hits)
+        assert both[0] == both[1], both
+        print("PASS tied quality in both layouts", mode, both[0])
 
     if caller:
         # Same guide, two distant UMIs with two and one reads. Only the
@@ -236,7 +277,7 @@ def test(star, root, caller=None):
                 for i, umi in enumerate(["AACAGACTGTGA", "AACAGACTGTGA", "TTCTTGCATGGT"]):
                     seq = BARCODE + umi if mate == 1 else "ACGT" + SEQUENCES[0] + "TAGC"
                     f.write(f"@read{i}\n{seq}\n+\n{'I' * len(seq)}\n")
-        for mode in ("connected", "legacy", "unique", "weighted"):
+        for mode in ("connected", "legacy", "unique", "weighted", "quality", "quality-drop"):
             for compat in (False, True):
                 standalone = root / f"floor-{mode}-{compat}"
                 run(caller, root, "--extract-only", "--skip-empty-drops",
@@ -246,7 +287,7 @@ def test(star, root, caller=None):
                     *(["--compat-perturb"] if compat else []))
                 mex, = standalone.rglob("matrix.mtx")
                 values = [row.split() for row in mex.read_text().splitlines() if not row.startswith("%")]
-                expected = 2 if compat or mode in ("unique", "weighted") else 1
+                expected = 2 if compat or mode in ("unique", "weighted", "quality", "quality-drop") else 1
                 assert values[1:] == [["1", "1", str(expected)]], (mode, compat, values)
                 print("PASS star_feature_call read floor", mode, compat, expected)
 
@@ -264,7 +305,7 @@ def test(star, root, caller=None):
             for i, (cb, umi, seq) in enumerate(rows):
                 read = cb + umi if mate == 1 else seq
                 f.write(f"@read{i}\n{read}\n+\n{'I' * len(read)}\n")
-    for mode in ("connected", "legacy", "unique", "weighted"):
+    for mode in ("connected", "legacy", "unique", "weighted", "quality", "quality-drop"):
         for prior, pc, want in [("matched", "0.5", 1), ("exact", "1", 1), ("exact", "0.5", 2)]:
             out = root / f"rescue-{mode}-{prior}-{pc}"
             run(star, root, *args, "--outFileNamePrefix", str(out) + "/",
