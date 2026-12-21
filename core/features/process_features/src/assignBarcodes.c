@@ -2496,7 +2496,8 @@ static void reset_umi_visits(khash_t(u64ptr) *raw) {
 int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts,
                         uint16_t stringency, uint16_t min_counts, pf_umi_policy policy) {
     const int legacy = policy.mode == PF_UMI_LEGACY;
-    if (policy.mode == PF_UMI_WEIGHTED && stringency != 1) return -1;
+    if (pf_umi_uses_raw(policy.mode) && stringency != 1) return -1;
+    if (policy.mode != PF_UMI_WEIGHTED && policy.seed) return -1;
     // A previous pass over the same raw counts may have used a different mode.
     reset_umi_visits(hashes->sequence_umi_hash);
     pf_umi_groups groups = {0};
@@ -2563,7 +2564,7 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
                         const pf_umi_vote *vote = &groups.votes[j];
                         clique_counts[vote->feature] += vote->reads;
                     }
-                } else if (policy.mode == PF_UMI_WEIGHTED) {
+                } else if (pf_umi_uses_raw(policy.mode)) {
                     // Only the current raw UMI contributes, including all its guides.
                     accumulate_umi(umi_counts, clique_counts);
                 } else {
@@ -2745,11 +2746,11 @@ static void add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *cliq
     }
 
     // Exclusive groups have no support outside the winning feature. Legacy
-    // uses a pure unique maximum at the default, even for very large panels.
+    // and unique require a sole leader at stringency 1, even for large panels.
     int passes;
     if (stringency >= 1000)
         passes = total_counts == max_counts;
-    else if (policy.mode == PF_UMI_LEGACY && stringency == 1)
+    else if ((policy.mode == PF_UMI_LEGACY || policy.mode == PF_UMI_UNIQUE) && stringency == 1)
         passes = 1;
     else
         passes = (uint64_t)max_counts * 1000 > total_counts * stringency;

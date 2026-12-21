@@ -27,6 +27,10 @@ int main(void) {
     pf_config *config = pf_config_create();
     assert(config);
     assert(pf_config_set_umi_dedup(config, PF_UMI_LEGACY, 1) != 0);
+    assert(pf_config_set_umi_dedup(config, PF_UMI_UNIQUE, 1) != 0);
+    assert(pf_config_set_umi_dedup(config, PF_UMI_UNIQUE, 0) == 0);
+    pf_config_set_stringency(config, 0);
+    assert(!pf_init(config));
     assert(pf_config_set_umi_dedup(config, PF_UMI_WEIGHTED, UINT64_MAX) == 0);
     pf_config_set_stringency(config, 500);
     assert(!pf_init(config));

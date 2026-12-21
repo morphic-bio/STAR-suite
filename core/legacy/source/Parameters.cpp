@@ -2228,7 +2228,7 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
 
     pf_umi_mode umiMode = PF_UMI_CONNECTED;
     if (pf_parse_umi_mode(pfMulti.crAssignUmiDedup.c_str(), &umiMode)) {
-        exitWithError("ERROR: --crAssignUmiDedup must be connected, legacy or weighted\n",
+        exitWithError("ERROR: --crAssignUmiDedup must be connected, legacy, unique or weighted\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
     if (pf_parse_umi_seed(pfMulti.crAssignUmiSeedInput.c_str(), &pfMulti.crAssignUmiSeed) ||
@@ -2237,9 +2237,9 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
 
-    if (umiMode == PF_UMI_WEIGHTED &&
+    if (pf_umi_uses_raw(umiMode) &&
         (pfMulti.crAssignMinCounts < -1 || pfMulti.crAssignMinCounts > UINT16_MAX)) {
-        exitWithError("ERROR: --crAssignMinCounts must be -1 (default) or in [0,65535] for weighted assignment\n",
+        exitWithError("ERROR: --crAssignMinCounts must be -1 (default) or in [0,65535] for unique or weighted assignment\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
 

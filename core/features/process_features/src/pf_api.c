@@ -399,10 +399,10 @@ void pf_config_set_max_hamming_distance(pf_config *config, int distance) {
 }
 
 int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed) {
-    if (!config || (mode != PF_UMI_CONNECTED && mode != PF_UMI_LEGACY && mode != PF_UMI_WEIGHTED) ||
+    if (!config || (mode != PF_UMI_CONNECTED && mode != PF_UMI_LEGACY && !pf_umi_uses_raw(mode)) ||
         (mode != PF_UMI_WEIGHTED && seed)) return -1;
     config->umi_policy = (pf_umi_policy){mode, seed};
-    if (!config->min_counts_explicit) config->min_counts = mode == PF_UMI_WEIGHTED ? 0 : 1;
+    if (!config->min_counts_explicit) config->min_counts = pf_umi_uses_raw(mode) ? 0 : 1;
     return 0;
 }
 
@@ -747,7 +747,7 @@ void pf_global_init(void) {
 
 pf_context* pf_init(const pf_config *config) {
     if (!config || (config->exact_barcode_prior && config->legacy_cb_rescue)) return NULL;
-    if (config->umi_policy.mode == PF_UMI_WEIGHTED &&
+    if (pf_umi_uses_raw(config->umi_policy.mode) &&
         (config->stringency != 1 || config->min_counts < 0 || config->min_counts > UINT16_MAX)) return NULL;
 
     pthread_mutex_lock(&g_pf_runtime_mutex);

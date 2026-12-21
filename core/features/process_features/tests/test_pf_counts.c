@@ -178,7 +178,7 @@ static int test_pf_counts_result_with_hash(void) {
 }
 
 /* The middle UMI both accepts a read and moves its own two reads.
- * Reusing a frozen hash must give one connected, two legacy or three weighted molecules. */
+ * Reusing a frozen hash must give one connected, two legacy or three raw UMI molecules. */
 static int test_reuse_raw_hash(void) {
     data_structures hashes = {0};
     initialize_data_structures(&hashes);
@@ -207,12 +207,12 @@ static int test_reuse_raw_hash(void) {
         kh_val(hashes.sequence_umi_hash, k) = node;
     }
     int ok = 1;
-    const pf_umi_mode modes[] = {PF_UMI_CONNECTED, PF_UMI_WEIGHTED, PF_UMI_LEGACY,
+    const pf_umi_mode modes[] = {PF_UMI_CONNECTED, PF_UMI_WEIGHTED, PF_UMI_LEGACY, PF_UMI_UNIQUE,
                                  PF_UMI_LEGACY, PF_UMI_WEIGHTED, PF_UMI_CONNECTED};
     for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) {
         pf_umi_policy policy = {modes[i], 0};
-        const unsigned expected = modes[i] == PF_UMI_WEIGHTED ? 3 : modes[i] == PF_UMI_LEGACY ? 2 : 1;
-        pf_counts_result *result = modes[i] == PF_UMI_WEIGHTED ?
+        const unsigned expected = pf_umi_uses_raw(modes[i]) ? 3 : modes[i] == PF_UMI_LEGACY ? 2 : 1;
+        pf_counts_result *result = pf_umi_uses_raw(modes[i]) ?
             pf_build_deduped_counts_policy(&hashes, number_of_features, 1, 0, policy) :
             pf_build_deduped_counts_mode(&hashes, number_of_features, 1, 0, modes[i] == PF_UMI_LEGACY);
         if (!result) { ok = 0; break; }

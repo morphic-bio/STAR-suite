@@ -156,7 +156,8 @@ void pf_config_set_umi_length(pf_config *config, int length);
 void pf_config_set_max_hamming_distance(pf_config *config, int distance);
 void pf_config_set_stringency(pf_config *config, int stringency);
 /** Set the UMI mode and reproducible seed. Use seed 0 outside weighted mode.
- * Weighted requires stringency 1 and includes single reads by default.
+ * Unique and weighted require stringency 1 and include single reads by default.
+ * Unique drops ties for the highest read count per identical barcode and UMI.
  * Returns 0 on success, -1 for an invalid mode or seed. */
 int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed);
 /** Enable legacy feature UMI correction and a unique-maximum vote (default off). */

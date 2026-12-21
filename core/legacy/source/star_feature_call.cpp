@@ -134,8 +134,8 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "\n");
     fprintf(stderr, "  Extraction parameters:\n");
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
-    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default), legacy or weighted\n");
-    fprintf(stderr, "                           Minimum reads per group: 2 for connected/legacy, 1 for weighted\n");
+    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default), legacy, unique or weighted\n");
+    fprintf(stderr, "                           Minimum reads per group: 2 for connected/legacy, 1 for unique/weighted\n");
     fprintf(stderr, "                           --compat-perturb includes single reads in every mode\n");
     fprintf(stderr, "    --umi-seed N           Weighted assignment seed (default 0)\n");
     fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
@@ -675,7 +675,7 @@ int main(int argc, char *argv[]) {
                 break;
             case 1018:
                 if (pf_parse_umi_mode(optarg, &cfg.umi_policy.mode)) {
-                    fprintf(stderr, "--umi-dedup must be connected, legacy or weighted\n");
+                    fprintf(stderr, "--umi-dedup must be connected, legacy, unique or weighted\n");
                     return 1;
                 }
                 break;
@@ -722,8 +722,8 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "--umi-seed requires --umi-dedup weighted\n");
         return 1;
     }
-    if (!cfg.extract_mode && cfg.umi_policy.mode == PF_UMI_WEIGHTED) {
-        fprintf(stderr, "--umi-dedup weighted requires extraction\n");
+    if (!cfg.extract_mode && pf_umi_uses_raw(cfg.umi_policy.mode)) {
+        fprintf(stderr, "--umi-dedup %s requires extraction\n", pf_umi_name(cfg.umi_policy.mode));
         return 1;
     }
     if (!cfg.extract_mode && cfg.barcode_options) {

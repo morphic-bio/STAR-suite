@@ -316,10 +316,11 @@ static int write_stats_with_policy(
     fprintf(statsfp, "Resolve_multi_alt_ambiguous_tie %zu\n", stats->resolve_multi_alt_ambiguous_tie);
     fprintf(statsfp, "Resolve_multi_alt_ambiguous_no_feature %zu\n", stats->resolve_multi_alt_ambiguous_no_feature);
     
-    if (counts && counts->umi_policy.mode == PF_UMI_WEIGHTED) {
+    if (counts && pf_umi_uses_raw(counts->umi_policy.mode)) {
         fprintf(statsfp, "umiDedup %s\n", pf_umi_name(counts->umi_policy.mode));
         fprintf(statsfp, "umiDedupRule %s\n", pf_umi_rule(counts->umi_policy.mode));
-        fprintf(statsfp, "umiSeed %llu\n", (unsigned long long)counts->umi_policy.seed);
+        if (counts->umi_policy.mode == PF_UMI_WEIGHTED)
+            fprintf(statsfp, "umiSeed %llu\n", (unsigned long long)counts->umi_policy.seed);
         fprintf(statsfp, "umiMinCounts %u\n", (unsigned)counts->min_counts);
     }
     if (close_count_file(statsfp, stats_file)) return -1;

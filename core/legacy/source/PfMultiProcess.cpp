@@ -2446,13 +2446,13 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
         if (pf_parse_umi_mode(P.pfMulti.crAssignUmiDedup.c_str(), &assignOpts.umiPolicy.mode))
             throw std::runtime_error("Invalid feature UMI mode");
         assignOpts.umiPolicy.seed = P.pfMulti.crAssignUmiSeed;
-        if (assignOpts.umiPolicy.mode == PF_UMI_WEIGHTED &&
+        if (pf_umi_uses_raw(assignOpts.umiPolicy.mode) &&
             std::none_of(prepared.featureLibraries.begin(), prepared.featureLibraries.end(),
                          [](const PfPreparedFeatureLibrary& lib) {
                              return !lib.tableBacked && lib.featureRefType == "CRISPR Guide Capture";
                          })) {
-            const char* warning = "WARNING: --crAssignUmiDedup weighted has no read-based CRISPR Guide Capture "
-                                  "library to process. Other feature reads use connected.\n";
+            const string warning = "WARNING: --crAssignUmiDedup " + P.pfMulti.crAssignUmiDedup +
+                " has no read-based CRISPR Guide Capture library to process. Other feature reads use connected.\n";
             P.inOut->logMain << warning;
             cerr << warning;
         }
@@ -2643,8 +2643,8 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
             const bool splitReadLayout = preparedLib.useSplitReadLayout;
             if (!tableBacked && featureRefType == "CRISPR Guide Capture") {
                 runAssignOpts.guideAnchor = P.pfMulti.crAssignGuideAnchor;
-            } else if (runAssignOpts.umiPolicy.mode == PF_UMI_WEIGHTED) {
-                // Only guide libraries opt in to sampling in a mixed experiment.
+            } else if (pf_umi_uses_raw(runAssignOpts.umiPolicy.mode)) {
+                // Only guide libraries opt in to raw UMI voting in a mixed experiment.
                 runAssignOpts.umiPolicy = {PF_UMI_CONNECTED, 0};
             }
             if (splitReadLayout) {

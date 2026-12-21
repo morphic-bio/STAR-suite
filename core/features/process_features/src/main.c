@@ -57,7 +57,7 @@ static void print_usage(const char *prog){
 
     fprintf(stderr, "Error Correction & Thresholds:\n");
     fprintf(stderr, "  -m, --maxHammingDistance <int>    Max Hamming distance for feature match (default 1)\n");
-    fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy or weighted (exact UMIs)\n");
+    fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy, unique or weighted\n");
     fprintf(stderr, "      --umi_seed          <N>       Weighted assignment seed (default 0)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
@@ -351,7 +351,7 @@ int main(int argc, char *argv[])
                 break;
             case 56:
                 if (pf_parse_umi_mode(optarg, &umi_policy.mode)) {
-                    fprintf(stderr, "--umi_dedup must be connected, legacy or weighted\n");
+                    fprintf(stderr, "--umi_dedup must be connected, legacy, unique or weighted\n");
                     return 1;
                 }
                 break;
@@ -526,14 +526,14 @@ int main(int argc, char *argv[])
         fprintf(stderr, "--umi_seed requires --umi_dedup weighted\n");
         return 1;
     }
-    if (umi_policy.mode == PF_UMI_WEIGHTED) {
+    if (pf_umi_uses_raw(umi_policy.mode)) {
         uint64_t value;
         if (pf_parse_umi_seed(stringency_arg, &value) || value != 1) {
-            fprintf(stderr, "--umi_dedup weighted requires --stringency 1\n");
+            fprintf(stderr, "--umi_dedup %s requires --stringency 1\n", pf_umi_name(umi_policy.mode));
             return 1;
         }
         if (pf_parse_umi_seed(min_counts_arg, &value) || value > UINT16_MAX) {
-            fprintf(stderr, "--min_counts must be in [0,65535] for weighted assignment\n");
+            fprintf(stderr, "--min_counts must be in [0,65535] for %s assignment\n", pf_umi_name(umi_policy.mode));
             return 1;
         }
         min_counts = (uint16_t)value;
