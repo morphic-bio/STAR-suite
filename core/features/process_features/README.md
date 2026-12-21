@@ -348,7 +348,11 @@ and UMI after read assignment and cell barcode correction.
   ties and unequal counts alike. A single supported feature always wins.
   Use the default `-s 1`. Other stringency settings are rejected in this mode.
   The standalone tool applies the rule to the whole input panel. For guide
-  analysis supply a guide panel. See [seed and reference order](../../../docs/feature_barcodes.md#weighted-guide-assignment).
+  analysis supply a guide panel. In weighted mode `stats.txt` records
+  `umiDedup`, `umiDedupRule`, `umiSeed` and `umiMinCounts`. Plain
+  `star_feature_call` and the C API include single reads by default only
+  in weighted mode. STAR and assignBarcodes include them in all modes
+  at the default stringency and minimum. See [read floors, seed and reference order](../../../docs/feature_barcodes.md#weighted-guide-assignment).
 
 The legacy tie rule above is a change since v1.14.0, which kept the source
 when no single neighbor was strictly stronger than all other candidates.

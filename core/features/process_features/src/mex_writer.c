@@ -20,6 +20,11 @@
 #include <sys/stat.h>
 
 /* Forward declarations for internal helpers */
+static int write_stats_with_policy(
+    const char *output_dir, const statistics *stats, const data_structures *hashes,
+    int total_raw_counts, int total_deduped_counts, int total_barcodes,
+    int total_excluded_barcodes, const pf_counts_result *counts);
+
 static int mex_write_barcodes_matrix(
     const char *output_dir,
     feature_arrays *features,
@@ -100,14 +105,14 @@ int mex_write_all(
     }
     
     /* Write stats.txt */
-    if (mex_write_stats(
+    if (write_stats_with_policy(
             output_directory,
             config->stats,
             config->hashes,
             total_raw,
             total_deduped,
             total_barcodes,
-            total_excluded) != 0) {
+            total_excluded, counts) != 0) {
         return -1;
     }
     
@@ -232,6 +237,14 @@ int mex_write_stats(
     int total_barcodes,
     int total_excluded_barcodes
 ) {
+    return write_stats_with_policy(output_dir, stats, hashes, total_raw_counts,
+                                   total_deduped_counts, total_barcodes, total_excluded_barcodes, NULL);
+}
+
+static int write_stats_with_policy(
+    const char *output_dir, const statistics *stats, const data_structures *hashes,
+    int total_raw_counts, int total_deduped_counts, int total_barcodes,
+    int total_excluded_barcodes, const pf_counts_result *counts) {
     char stats_file[FILENAME_LENGTH];
     snprintf(stats_file, FILENAME_LENGTH, "%s/stats.txt", output_dir);
     
@@ -303,6 +316,12 @@ int mex_write_stats(
     fprintf(statsfp, "Resolve_multi_alt_ambiguous_tie %zu\n", stats->resolve_multi_alt_ambiguous_tie);
     fprintf(statsfp, "Resolve_multi_alt_ambiguous_no_feature %zu\n", stats->resolve_multi_alt_ambiguous_no_feature);
     
+    if (counts && counts->umi_policy.mode == PF_UMI_WEIGHTED) {
+        fprintf(statsfp, "umiDedup %s\n", pf_umi_name(counts->umi_policy.mode));
+        fprintf(statsfp, "umiDedupRule %s\n", pf_umi_rule(counts->umi_policy.mode));
+        fprintf(statsfp, "umiSeed %llu\n", (unsigned long long)counts->umi_policy.seed);
+        fprintf(statsfp, "umiMinCounts %u\n", (unsigned)counts->min_counts);
+    }
     if (close_count_file(statsfp, stats_file)) return -1;
     return 0;
 }

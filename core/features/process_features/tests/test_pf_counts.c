@@ -248,6 +248,22 @@ static int test_weighted_vote(void) {
     }
     for (int i = 0; i <= 4; ++i)
         if (abs((int)wins[i] - (int)counts[i] * 10000) > 600) return 0;
+
+    /* A production draw holds the seed constant and varies the sequence.
+     * Check both halves of the packed key independently. */
+    for (int offset = 0; offset <= 4; offset += 4) {
+        unsigned char key[8] = {0x13, 0x42, 0x91, 0xff, 0x6c, 0x23, 0x01, 0};
+        memset(wins, 0, sizeof(wins));
+        for (unsigned group = 0; group < 90000; ++group) {
+            key[offset] = (unsigned char)(group >> 16);
+            key[offset + 1] = (unsigned char)(group >> 8);
+            key[offset + 2] = (unsigned char)group;
+            uint64_t draw = pf_umi_draw(key, 20261220, 9);
+            ++wins[pf_umi_pick(counts, 4, draw)];
+        }
+        for (int i = 0; i <= 4; ++i)
+            if (abs((int)wins[i] - (int)counts[i] * 10000) > 600) return 0;
+    }
     return 1;
 }
 

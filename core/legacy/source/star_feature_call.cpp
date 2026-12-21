@@ -135,6 +135,8 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "  Extraction parameters:\n");
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
     fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default), legacy or weighted\n");
+    fprintf(stderr, "                           Minimum reads per group: 2 for connected/legacy, 1 for weighted\n");
+    fprintf(stderr, "                           --compat-perturb includes single reads in every mode\n");
     fprintf(stderr, "    --umi-seed N           Weighted assignment seed (default 0)\n");
     fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
     fprintf(stderr, "    --barcode-prior MODE   matched (default) or exact, before feature matching\n");

@@ -133,7 +133,7 @@ pass "protein_quant_summary.json is valid JSON"
 
 # Standalone extraction applies its policy to the supplied panel.
 "$ASSIGN" -w "$INPUT/whitelist.txt" -f "$INPUT/feature_ref.csv" \
-    -d "$WORK_DIR/weighted" --umi_dedup weighted --umi_seed 20261220 \
+    -d "$WORK_DIR/weighted" --umi_dedup weighted --umi_seed 18446744073709551615 \
     --output-mode adt_mex --skip_empty_drops --skip_qc_outputs \
     "$INPUT" -b 16 -u 12 > "$WORK_DIR/weighted.log" 2>&1
 python3 - <<'END' "$WORK_DIR/weighted/input/protein_quant_summary.json"
@@ -141,7 +141,7 @@ import json, sys
 summary = json.load(open(sys.argv[1], encoding="utf-8"))
 assert summary["umi_dedup"] == "weighted"
 assert summary["umi_dedup_rule"] == "identical_read_weighted_v1"
-assert summary["umi_seed"] == 20261220
+assert summary["umi_seed"] == "18446744073709551615"
 END
 pass "weighted provenance records rule and seed"
 

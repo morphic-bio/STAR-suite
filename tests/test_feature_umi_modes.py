@@ -156,7 +156,25 @@ def test(star, root, caller=None):
             mex, = standalone.rglob("matrix.mtx")
             lines = [line.split() for line in mex.read_text().splitlines() if not line.startswith("%")]
             assert {int(r): int(v) for r, col, v in lines[1:]} == expected, lines
+            stats = (mex.parent / "stats.txt").read_text().splitlines()
+            assert f"umiSeed {seed or 0}" in stats and "umiMinCounts 0" in stats, stats
             print("PASS star_feature_call weighted", seed, expected)
+
+    # Verify a guide-free run warns once and records the actual mode.
+    panel = (root / "multi.csv").read_text().splitlines()
+    no_guides = root / "no-guides.csv"
+    no_guides.write_text("\n".join(row for row in panel if "CRISPR Guide Capture" not in row) + "\n")
+    nonguide_args = list(args)
+    nonguide_args[nonguide_args.index("--pfMultiConfig") + 1] = no_guides
+    no_out = root / "out-no-guides"
+    run(star, root, *nonguide_args, "--outFileNamePrefix", str(no_out) + "/",
+        "--crAssignUmiDedup", "weighted", "--crAssignUmiSeed", "123")
+    assert (no_out / "Log.out").read_text().count("weighted has no read-based CRISPR Guide Capture") == 1
+    other_receipts = list((no_out / "cr_assign").rglob("assignBarcodes.api_run.txt"))
+    assert {r.parent.name for r in other_receipts} == {"hto", "tag", "adt"}
+    for receipt in other_receipts:
+        assert "umiDedup=connected" in receipt.read_text() and "umiSeed=" not in receipt.read_text()
+    print("PASS weighted warning without guide reads")
     run(star, root, *args, "--outFileNamePrefix", str(root / "bad-count") + "/",
         "--crAssignUmiDedup", "weighted", "--crAssignMinCounts", "65536", invalid="--crAssignMinCounts")
     for mode, seed in [("weighted", str(2**64)), ("weighted", "3.5"), ("legacy", "1")]:
@@ -201,6 +219,29 @@ def test(star, root, caller=None):
     # A different requested bootstrap size cannot change the exact search.
     check("legacy", "exact", bootstrap=5)
     check("weighted", "exact", prior="exact", seed=20261220)
+
+    if caller:
+        # Same guide, two distant UMIs with two and one reads. Only the
+        # read floor can change the count. Keep matching fixed in all runs.
+        panel = root / "guide"
+        for mate in (1, 2):
+            with gzip.open(panel / f"guide_R{mate}_001.fastq.gz", "wt") as f:
+                for i, umi in enumerate(["AACAGACTGTGA", "AACAGACTGTGA", "TTCTTGCATGGT"]):
+                    seq = BARCODE + umi if mate == 1 else "ACGT" + SEQUENCES[0] + "TAGC"
+                    f.write(f"@read{i}\\n{seq}\\n+\\n{'I' * len(seq)}\\n")
+        for mode in ("connected", "legacy", "weighted"):
+            for compat in (False, True):
+                standalone = root / f"floor-{mode}-{compat}"
+                run(caller, root, "--extract-only", "--skip-empty-drops",
+                    "--feature-ref", panel / "panel.csv", "--whitelist", root / "wl.txt",
+                    "--fastq-dir", panel, "--output-dir", standalone, "--guide-anchor", "exact",
+                    "--umi-dedup", mode, "--threads", "2", "--search-threads", "1",
+                    *(["--compat-perturb"] if compat else []))
+                mex, = standalone.rglob("matrix.mtx")
+                values = [row.split() for row in mex.read_text().splitlines() if not row.startswith("%")]
+                expected = 2 if compat or mode == "weighted" else 1
+                assert values[1:] == [["1", "1", str(expected)]], (mode, compat, values)
+                print("PASS star_feature_call read floor", mode, compat, expected)
 
     # One matched R2 and nineteen misses have the same valid input cell
     # barcode. Only the all-exact prior with half-count smoothing recovers

@@ -71,6 +71,8 @@ pf_counts_result* pf_build_deduped_counts_policy(data_structures *hashes, int n_
     pf_counts_result *result = pf_counts_result_init(n_features);
     if (!result) return NULL;
     
+    result->umi_policy = policy;
+    result->min_counts = min_counts;
     if (find_deduped_counts(hashes, result->barcode_to_deduped_hash, stringency, min_counts, policy)) {
         pf_counts_result_free(result);
         return NULL;

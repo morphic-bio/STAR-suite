@@ -161,6 +161,12 @@ def run(binary, root, length, cb_length=16, *, inputs_for=cases, flags=(), rever
     guides = (mex / "features.txt").read_text().splitlines()
     assert set(guides) == GUIDES.keys() and set(barcodes) <= expected.keys()
     stats = (mex / "stats.txt").read_text().splitlines()
+    if "weighted" in flags:
+        assert "umiDedup weighted" in stats and "umiDedupRule identical_read_weighted_v1" in stats
+        assert "umiSeed 20261220" in stats
+        assert "umiMinCounts " + flags[flags.index("-i") + 1] in stats
+    else:
+        assert not any(line.startswith("umiSeed ") for line in stats)
     assert f"Total feature counts {read_count}" in stats, "Reads lost before UMI correction"
     rows = [line.split() for line in (mex / "matrix.mtx").read_text().splitlines()
             if not line.startswith("%")]

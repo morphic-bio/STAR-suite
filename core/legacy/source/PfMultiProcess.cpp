@@ -2446,6 +2446,16 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
         if (pf_parse_umi_mode(P.pfMulti.crAssignUmiDedup.c_str(), &assignOpts.umiPolicy.mode))
             throw std::runtime_error("Invalid feature UMI mode");
         assignOpts.umiPolicy.seed = P.pfMulti.crAssignUmiSeed;
+        if (assignOpts.umiPolicy.mode == PF_UMI_WEIGHTED &&
+            std::none_of(prepared.featureLibraries.begin(), prepared.featureLibraries.end(),
+                         [](const PfPreparedFeatureLibrary& lib) {
+                             return !lib.tableBacked && lib.featureRefType == "CRISPR Guide Capture";
+                         })) {
+            const char* warning = "WARNING: --crAssignUmiDedup weighted has no read-based CRISPR Guide Capture "
+                                  "library to process. Other feature reads use connected.\n";
+            P.inOut->logMain << warning;
+            cerr << warning;
+        }
         assignOpts.maxBarcodeMismatches = P.pfMulti.crAssignMaxBarcodeMismatches;
         assignOpts.featureN = P.pfMulti.crAssignFeatureN;
         assignOpts.barcodeN = P.pfMulti.crAssignBarcodeN;

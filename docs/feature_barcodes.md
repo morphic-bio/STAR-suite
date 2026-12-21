@@ -188,7 +188,9 @@ calling, use `--crGuideCaller none`. A positive matrix entry alone does not
 imply a downstream guide call.
 
 In a mixed STAR run, other read-based feature libraries use `connected`.
-Imported matrices bypass assignment. Check each guide library's
+STAR warns if the feature assignment phase finds no read-based guide
+library for weighted mode. Imported matrices bypass assignment.
+Check each guide library's
 `assignBarcodes.api_run.txt` for `umiDedup=weighted`,
 `umiDedupRule=identical_read_weighted_v1` and `umiSeed`.
 Standalone extraction applies the rule to the entire supplied panel.
@@ -200,11 +202,30 @@ Standalone extraction applies the rule to the entire supplied panel.
 | star_feature_call extraction | `--umi-dedup weighted --umi-seed 20261220` |
 | C API before `pf_init` | `pf_config_set_umi_dedup(cfg, PF_UMI_WEIGHTED, 20261220)` |
 
-Use the default stringency 1. Weighted mode includes single-read groups
-unless an explicit minimum excludes them. The seed is an unsigned decimal
-64-bit integer. Seed 0 is the reproducible default. Only weighted assignment
-accepts nonzero seeds. The standalone `[pf-umi]` line records the rule and
-seed. Standalone protein JSON includes `umi_seed` for weighted runs.
+Use the default stringency 1. For a single-winner group the total read
+support must strictly exceed the configured minimum. The defaults below
+give the fewest reads needed to qualify. The voting rule still determines
+whether the group has a winner.
+
+| Extraction path | Connected or legacy | Weighted |
+|---|---:|---:|
+| STAR or assignBarcodes | 1 | 1 |
+| star_feature_call without `--compat-perturb` | 2 | 1 |
+| star_feature_call with `--compat-perturb` | 1 | 1 |
+| C API with no explicit minimum | 2 | 1 |
+
+Switching to weighted in plain `star_feature_call` changes the read floor
+as well as grouping and voting. That tool has no independent read-floor
+option. `--compat-perturb` also changes extraction settings. To control
+the floor separately use STAR `--crAssignMinCounts`, assignBarcodes
+`--min_counts` or the API's `pf_config_set_min_counts`. An explicit API
+value takes precedence regardless of setter order.
+
+The seed is an unsigned decimal 64-bit integer. Seed 0 is the reproducible
+default. Only weighted assignment accepts nonzero seeds. For weighted
+runs, the standalone `[pf-umi]` line and `stats.txt` record the rule,
+seed and effective minimum. Protein JSON records `umi_seed` as a decimal
+string so readers with floating-point numbers retain every digit.
 
 The [sampler](../core/features/process_features/include/pf_umi_weighted.h)
 uses SplitMix64 mixing of the seed and the packed barcode and UMI, rejection
