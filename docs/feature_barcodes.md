@@ -171,12 +171,47 @@ with 4 reads wins. For 4, 4 and 2 reads, the group contributes nothing.
 The total reads across all guides must exceed `--crAssignMinCounts`
 (effective default 0). Barcode rescue and worker merging precede the vote.
 
-Both `unique` and `weighted` keep distinct UMI sequences separate.
+All four identical-UMI modes keep distinct UMI sequences separate.
 For example, two UMIs one base apart with one read each for the same
-guide give two molecules under either rule. Under `legacy` these two
+guide give two molecules under each of these rules. Under `legacy` these two
 UMIs merge before voting and give one molecule. Guide matching remains
 independent. Set `--crAssignGuideAnchor` and `--crAssignMaxHamming`
 separately.
+
+### Quality tie rules
+
+Use `--crAssignUmiDedup quality-drop` to discard ties that survive
+both quality comparisons. Use `--crAssignUmiDedup quality --crAssignUmiSeed 20261220`
+to keep one of the remaining leaders. Both modes apply the same steps to
+each qualifying corrected cell barcode and identical raw UMI.
+
+1. Keep only the guides with the highest read count. A sole leader wins.
+2. Compare mean Phred across UMI bases in all reads supporting each
+   remaining guide. Retain the highest mean.
+3. If still tied, compare mean Phred across the matched guide bases in
+   those reads. Exclude flanks and barcode bases. Each guide's own
+   length supplies its denominator.
+4. A sole remaining guide receives one molecule. If several remain,
+   `quality-drop` gives no count and `quality` draws uniformly among them.
+
+For a 4–4–2 split only the two guides with four reads compete on quality.
+The [implementation](../core/features/process_features/src/pf_umi_quality.c)
+uses integer sums and cross multiplication, so equal means remain equal
+across worker merges. Quality scores describe base calls. Higher quality
+alone does not establish the source molecule of two competing guides.
+Both modes require Phred+33 quality data. They allocate additional storage
+for the observed barcode, UMI and guide combinations. In-memory callers
+must supply the quality spans.
+
+| Interface | Drop unresolved ties | Draw among unresolved leaders |
+|---|---|---|
+| STAR | `--crAssignUmiDedup quality-drop` | `--crAssignUmiDedup quality --crAssignUmiSeed 20261220` |
+| assignBarcodes | `--umi_dedup quality-drop` | `--umi_dedup quality --umi_seed 20261220` |
+| star_feature_call extraction | `--umi-dedup quality-drop` | `--umi-dedup quality --umi-seed 20261220` |
+| C API before `pf_init` | `pf_config_set_umi_dedup(cfg, PF_UMI_QUALITY_DROP, 0)` | `pf_config_set_umi_dedup(cfg, PF_UMI_QUALITY, 20261220)` |
+
+The respective receipt identifiers are `identical_max_phred_drop_v1`
+and `identical_max_phred_draw_v1`. A draw also records `umiSeed`.
 
 ### Weighted guide assignment
 
@@ -203,9 +238,11 @@ RNA counting and guide calling unchanged. To inspect the count matrix before
 calling, use `--crGuideCaller none`. A positive matrix entry alone does not
 imply a downstream guide call.
 
-### Using unique and weighted modes
+<a id="using-unique-and-weighted-modes"></a>
 
-In a mixed STAR run, both rules apply to read-based CRISPR Guide Capture
+### Using identical-UMI modes
+
+In a mixed STAR run, all four rules apply to read-based CRISPR Guide Capture
 libraries. Other read-based feature libraries use `connected`.
 STAR warns if the feature assignment phase finds no read-based guide
 library for the requested mode. Imported matrices bypass assignment.
@@ -222,19 +259,19 @@ Standalone extraction applies the rule to the entire supplied panel.
 | star_feature_call extraction | `--umi-dedup unique` | `--umi-dedup weighted --umi-seed 20261220` |
 | C API before `pf_init` | `pf_config_set_umi_dedup(cfg, PF_UMI_UNIQUE, 0)` | `pf_config_set_umi_dedup(cfg, PF_UMI_WEIGHTED, 20261220)` |
 
-Both modes require stringency 1. For a single-winner group the total read
+All four modes require stringency 1. For a single-winner group the total read
 support must strictly exceed the configured minimum. The defaults below
 give the fewest reads needed to qualify. The voting rule still determines
 whether the group has a winner.
 
-| Extraction path | Connected or legacy | Unique or weighted |
+| Extraction path | Connected or legacy | Unique, quality, quality-drop or weighted |
 |---|---:|---:|
 | STAR or assignBarcodes | 1 | 1 |
 | star_feature_call without `--compat-perturb` | 2 | 1 |
 | star_feature_call with `--compat-perturb` | 1 | 1 |
 | C API with no explicit minimum | 2 | 1 |
 
-Switching from connected or legacy to either mode in plain
+Switching from connected or legacy to an identical-UMI mode in plain
 `star_feature_call` changes the read floor
 as well as grouping and voting. That tool has no independent read-floor
 option. `--compat-perturb` also changes extraction settings. To control
@@ -243,16 +280,17 @@ the floor separately use STAR `--crAssignMinCounts`, assignBarcodes
 value takes precedence regardless of setter order.
 
 The seed is an unsigned decimal 64-bit integer. Seed 0 is the reproducible
-default. Only weighted assignment accepts nonzero seeds. Both modes
+default. Only weighted and quality accept nonzero seeds. All four modes
 record the rule and effective minimum in the standalone `[pf-umi]` line
-and `stats.txt`. Weighted runs also record the seed. Protein JSON
+and `stats.txt`. Weighted and quality runs also record the seed. Protein JSON
 records `umi_seed` as a decimal string so readers with floating-point
 numbers retain every digit.
 
 The [sampler](../core/features/process_features/include/pf_umi_weighted.h)
 uses SplitMix64 mixing of the seed and the packed barcode and UMI, rejection
-sampling for a uniform read index, and cumulative read counts in feature
-reference order. With fixed counts, barcode and UMI lengths, reference order
+sampling and feature reference order. Weighted draws select a uniform read
+index. Quality draws select a uniform index among the final tied leaders.
+With fixed counts, quality sums, barcode and UMI lengths, reference order
 and seed, the draw is independent of input order and worker scheduling.
 Reordering the feature reference can change the winner. The key omits the
 library name. Use different seeds in separate runs when independent draws

@@ -1,5 +1,26 @@
 # Guide matching, barcode rescue and feature UMI decisions
 
+## Identical raw guide UMIs in the planned 1.15.0 release
+
+When two guides share an identical UMI in one corrected cell, the UMI
+sequence and its population frequency are the same for both. Guide
+abundance depends on the experiment. Neither quantity breaks a tie here.
+
+`unique` discards every read-count tie. The two [quality modes](feature_barcodes.md#quality-tie-rules)
+give priority to stronger read support, then UMI base quality, then
+matched guide base quality. The latter two compare means across all
+supporting reads. UMI base quality comes first because the UMI identifies
+the shared group. The guide comparison excludes flanks and normalizes
+by guide length. This ordering is a heuristic. The scores cannot determine
+which guide generated a molecule with certainty.
+
+Use `quality-drop` to avoid introducing a random choice when the read
+evidence is still tied. Use `quality` with a recorded seed for an integer
+count per qualifying group. A seed controls only the last step. `weighted`
+retains its original behavior of sampling by read support even when one guide
+has more reads. These are optional guide policies. Connected and legacy
+grouping are unchanged.
+
 ## Barcode rescue and guide search
 
 **STAR Suite 1.14.1, 20 December 2026.** Keep connected grouping
