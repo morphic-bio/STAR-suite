@@ -504,7 +504,8 @@ Key flags:
 - `--dynamicThreadConstMapPermits 32`: Start with full map-side permit budget.
 - `--crAssignConsumerThreads 32`: Provision PF worker pool to full host budget.
 - `--crAssignSearchThreads 1`: Per-consumer search-thread mode.
-- `--crAssignUmiDedup connected|legacy|weighted` selects feature UMI correction before calling. The default is `connected`, including with `--defaultCrCompat yes`. See [rules, recipes and verification](docs/feature_barcodes.md#feature-umi-correction).
+- `--crAssignUmiDedup connected|legacy|unique|weighted` selects feature UMI correction before calling. The default is `connected`, including with `--defaultCrCompat yes`. See [rules, recipes and verification](docs/feature_barcodes.md#feature-umi-correction).
+- With `--crAssignUmiDedup unique`, STAR keeps distinct raw guide UMIs separate. For each corrected cell barcode and identical UMI, it gives one count to the guide with the most reads and drops ties for first. See [deterministic guide assignment](docs/feature_barcodes.md#deterministic-guide-assignment).
 - With `--crAssignUmiDedup weighted`, STAR draws one guide per corrected cell barcode and identical raw UMI in proportion to read support. `--crAssignUmiSeed` selects a reproducible draw (default `0`). See [weighted guide assignment](docs/feature_barcodes.md#weighted-guide-assignment).
 - `--crAssignGuideAnchor auto|exact` independently controls the [adjacent guide pattern check](docs/feature_barcodes.md#guide-anchor-matching). The default `auto` preserves the configured search.
 - `--crAssignBarcodePrior matched|exact` and `--crAssignBarcodePseudocount` control [feature-library cell barcode rescue](docs/feature_barcodes.md#cell-barcode-rescue). Defaults are `matched` and `1`.

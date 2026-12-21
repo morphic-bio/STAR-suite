@@ -79,7 +79,10 @@ controls from `/tmp/round-a.*/parity/`.
 `tests/test_feature_umi_modes.py` builds a tiny genome and five synthetic
 libraries under `$TMPDIR/star-feature-umi-*` and removes them on exit.
 The fixture checks guide patterns with connected and legacy correction,
-seeded draws on both guide layouts, and effective modes on other libraries.
+unique-maximum votes and seeded draws on both guide layouts, and
+effective modes on other libraries. Standalone UMI tests also check
+tie handling and reversed read and panel order in `$TMPDIR/star_feature_umi_neighbors_*`.
+These temporary fixtures are removed at exit.
 Local build and validation logs for weighted assignment are under
 `/tmp/star-weighted-20261220/`. Local
 build and validation logs for the optional anchor check are under

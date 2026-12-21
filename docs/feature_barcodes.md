@@ -162,6 +162,22 @@ for standalone extraction. For the C API call
 See the [counting rules](../core/features/process_features/README.md#umi-de-duplication)
 and [tie decision and evidence](FEATURE_GUIDE_AND_UMI_DECISIONS.md).
 
+### Deterministic guide assignment
+
+Use `--crAssignUmiDedup unique` to count one molecule for the guide with
+the unique highest read count within each corrected cell barcode and
+identical raw UMI. No seed is needed. For 4, 3 and 2 reads, the guide
+with 4 reads wins. For 4, 4 and 2 reads, the group contributes nothing.
+The total reads across all guides must exceed `--crAssignMinCounts`
+(effective default 0). Barcode rescue and worker merging precede the vote.
+
+Both `unique` and `weighted` keep distinct UMI sequences separate.
+For example, two UMIs one base apart with one read each for the same
+guide give two molecules under either rule. Under `legacy` these two
+UMIs merge before voting and give one molecule. Guide matching remains
+independent. Set `--crAssignGuideAnchor` and `--crAssignMaxHamming`
+separately.
+
 ### Weighted guide assignment
 
 Add the following options to a STAR run with `--pfMultiConfig` and guide reads.
@@ -187,34 +203,39 @@ RNA counting and guide calling unchanged. To inspect the count matrix before
 calling, use `--crGuideCaller none`. A positive matrix entry alone does not
 imply a downstream guide call.
 
-In a mixed STAR run, other read-based feature libraries use `connected`.
+### Using unique and weighted modes
+
+In a mixed STAR run, both rules apply to read-based CRISPR Guide Capture
+libraries. Other read-based feature libraries use `connected`.
 STAR warns if the feature assignment phase finds no read-based guide
-library for weighted mode. Imported matrices bypass assignment.
+library for the requested mode. Imported matrices bypass assignment.
 Check each guide library's
-`assignBarcodes.api_run.txt` for `umiDedup=weighted`,
+`assignBarcodes.api_run.txt` for `umiDedup=unique` and
+`umiDedupRule=identical_unique_max_v1`, or `umiDedup=weighted`,
 `umiDedupRule=identical_read_weighted_v1` and `umiSeed`.
 Standalone extraction applies the rule to the entire supplied panel.
 
-| Interface | Weighted assignment |
-|---|---|
-| STAR | `--crAssignUmiDedup weighted --crAssignUmiSeed 20261220` |
-| assignBarcodes | `--umi_dedup weighted --umi_seed 20261220` |
-| star_feature_call extraction | `--umi-dedup weighted --umi-seed 20261220` |
-| C API before `pf_init` | `pf_config_set_umi_dedup(cfg, PF_UMI_WEIGHTED, 20261220)` |
+| Interface | Unique maximum | Weighted assignment |
+|---|---|---|
+| STAR | `--crAssignUmiDedup unique` | `--crAssignUmiDedup weighted --crAssignUmiSeed 20261220` |
+| assignBarcodes | `--umi_dedup unique` | `--umi_dedup weighted --umi_seed 20261220` |
+| star_feature_call extraction | `--umi-dedup unique` | `--umi-dedup weighted --umi-seed 20261220` |
+| C API before `pf_init` | `pf_config_set_umi_dedup(cfg, PF_UMI_UNIQUE, 0)` | `pf_config_set_umi_dedup(cfg, PF_UMI_WEIGHTED, 20261220)` |
 
-Use the default stringency 1. For a single-winner group the total read
+Both modes require stringency 1. For a single-winner group the total read
 support must strictly exceed the configured minimum. The defaults below
 give the fewest reads needed to qualify. The voting rule still determines
 whether the group has a winner.
 
-| Extraction path | Connected or legacy | Weighted |
+| Extraction path | Connected or legacy | Unique or weighted |
 |---|---:|---:|
 | STAR or assignBarcodes | 1 | 1 |
 | star_feature_call without `--compat-perturb` | 2 | 1 |
 | star_feature_call with `--compat-perturb` | 1 | 1 |
 | C API with no explicit minimum | 2 | 1 |
 
-Switching to weighted in plain `star_feature_call` changes the read floor
+Switching from connected or legacy to either mode in plain
+`star_feature_call` changes the read floor
 as well as grouping and voting. That tool has no independent read-floor
 option. `--compat-perturb` also changes extraction settings. To control
 the floor separately use STAR `--crAssignMinCounts`, assignBarcodes
@@ -222,10 +243,11 @@ the floor separately use STAR `--crAssignMinCounts`, assignBarcodes
 value takes precedence regardless of setter order.
 
 The seed is an unsigned decimal 64-bit integer. Seed 0 is the reproducible
-default. Only weighted assignment accepts nonzero seeds. For weighted
-runs, the standalone `[pf-umi]` line and `stats.txt` record the rule,
-seed and effective minimum. Protein JSON records `umi_seed` as a decimal
-string so readers with floating-point numbers retain every digit.
+default. Only weighted assignment accepts nonzero seeds. Both modes
+record the rule and effective minimum in the standalone `[pf-umi]` line
+and `stats.txt`. Weighted runs also record the seed. Protein JSON
+records `umi_seed` as a decimal string so readers with floating-point
+numbers retain every digit.
 
 The [sampler](../core/features/process_features/include/pf_umi_weighted.h)
 uses SplitMix64 mixing of the seed and the packed barcode and UMI, rejection
