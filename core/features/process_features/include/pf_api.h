@@ -155,8 +155,8 @@ void pf_config_set_barcode_length(pf_config *config, int length);
 void pf_config_set_umi_length(pf_config *config, int length);
 void pf_config_set_max_hamming_distance(pf_config *config, int distance);
 void pf_config_set_stringency(pf_config *config, int stringency);
-/** Set the UMI mode and reproducible seed. Use seed 0 outside weighted mode.
- * Unique and weighted require stringency 1 and include single reads by default.
+/** Set the UMI mode and reproducible seed. Use seed 0 outside weighted and quality.
+ * Identical-UMI modes require stringency 1 and include single reads by default.
  * Unique drops ties for the highest read count per identical barcode and UMI.
  * Returns 0 on success, -1 for an invalid mode or seed. */
 int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed);
@@ -421,7 +421,7 @@ pf_error pf_process_record_batch(pf_record_stream *stream,
 
 /**
  * Process a batch of borrowed-span records through an open stream.
- * Required sequence spans must have non-NULL data. Missing quality spans are
+ * Required sequence spans must have non-NULL data. Both quality modes require actual\n * quality spans. In other modes missing quality spans are
  * represented by data == NULL and are replaced with default qualities.
  */
 pf_error pf_process_record_views(pf_record_stream *stream,

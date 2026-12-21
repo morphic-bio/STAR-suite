@@ -57,8 +57,8 @@ static void print_usage(const char *prog){
 
     fprintf(stderr, "Error Correction & Thresholds:\n");
     fprintf(stderr, "  -m, --maxHammingDistance <int>    Max Hamming distance for feature match (default 1)\n");
-    fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy, unique or weighted\n");
-    fprintf(stderr, "      --umi_seed          <N>       Weighted assignment seed (default 0)\n");
+    fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy, unique, quality, quality-drop or weighted\n");
+    fprintf(stderr, "      --umi_seed          <N>       Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
@@ -351,7 +351,7 @@ int main(int argc, char *argv[])
                 break;
             case 56:
                 if (pf_parse_umi_mode(optarg, &umi_policy.mode)) {
-                    fprintf(stderr, "--umi_dedup must be connected, legacy, unique or weighted\n");
+                    fprintf(stderr, "--umi_dedup must be connected, legacy, unique, quality, quality-drop or weighted\n");
                     return 1;
                 }
                 break;
@@ -522,8 +522,8 @@ int main(int argc, char *argv[])
             default: print_usage(argv[0]); return 1;
         }
     }
-    if (umi_policy.mode != PF_UMI_WEIGHTED && umi_policy.seed) {
-        fprintf(stderr, "--umi_seed requires --umi_dedup weighted\n");
+    if (!pf_umi_uses_seed(umi_policy.mode) && umi_policy.seed) {
+        fprintf(stderr, "--umi_seed requires --umi_dedup weighted or quality\n");
         return 1;
     }
     if (pf_umi_uses_raw(umi_policy.mode)) {
@@ -814,7 +814,7 @@ int main(int argc, char *argv[])
         }
     }
     int demux_nsamples = (sample_barcodes) ? sample_barcodes->number_of_features : 1;
-    initialize_unit_sizes();
+    initialize_unit_sizes_for_mode(umi_policy.mode);
     const int nSamples=fastq_files.nsamples;
     if (set_search_threads_per_consumer){
         search_threads_per_consumer=set_search_threads_per_consumer;

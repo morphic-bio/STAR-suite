@@ -27,7 +27,7 @@ DEFINES :=
 # Note: heatmap.c now uses Plotly (HTML+JSON), no external dependencies
 # pf_counts.c and mex_writer.c provide modular counts/output stages
 # nbem.c provides NB-EM feature calling (SCEPTRE-style)
-CORE_SRCS = assignBarcodes.c queue.c globals.c utils.c memory.c io.c barcode_match.c feature_packed.c pf_api.c pf_split_read.c call_features.c gmm.c nbem.c mex_10x.c adt_mex.c hash_demux.c plot_histogram.c pf_counts.c pf_umi_legacy.c mex_writer.c emptydrops_bridge.c barcode_filter.c heatmap.c
+CORE_SRCS = assignBarcodes.c queue.c globals.c utils.c memory.c io.c barcode_match.c feature_packed.c pf_api.c pf_split_read.c call_features.c gmm.c nbem.c mex_10x.c adt_mex.c hash_demux.c plot_histogram.c pf_counts.c pf_umi_legacy.c pf_umi_quality.c mex_writer.c emptydrops_bridge.c barcode_filter.c heatmap.c
 
 # CLI-specific sources
 MAIN_SRCS = main.c

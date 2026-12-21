@@ -2445,11 +2445,14 @@ crAssignUmiDedup           connected
                             legacy    ... correct weaker UMIs within each feature, then keep the sole read leader
                             unique    ... in CRISPR Guide Capture, keep the sole read leader per cell and identical
                                           raw UMI. Drop ties. Other feature libraries remain connected.
+                            quality   ... as unique, break read ties by mean UMI Phred, then mean guide Phred,
+                                          then a uniform draw among remaining leaders
+                            quality-drop ... as quality, discard groups still tied after both Phred comparisons
                             weighted  ... in CRISPR Guide Capture, draw one guide per cell and identical raw UMI
                                           in proportion to read support. Other feature libraries remain connected.
 
 crAssignUmiSeed            0
-    integer:                unsigned 64-bit seed for weighted draws. Zero is a reproducible seed.
+    integer:                unsigned 64-bit seed for quality and weighted draws. Zero is a reproducible seed.
 
 crAssignGuideAnchor        auto
     string:                 guide read eligibility, independent of UMI grouping

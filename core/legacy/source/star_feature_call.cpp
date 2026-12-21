@@ -134,10 +134,10 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "\n");
     fprintf(stderr, "  Extraction parameters:\n");
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
-    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default), legacy, unique or weighted\n");
-    fprintf(stderr, "                           Minimum reads per group: 2 for connected/legacy, 1 for unique/weighted\n");
+    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default), legacy, unique, quality, quality-drop or weighted\n");
+    fprintf(stderr, "                           Minimum reads per group: 2 for connected/legacy, 1 for unique/quality/quality-drop/weighted\n");
     fprintf(stderr, "                           --compat-perturb includes single reads in every mode\n");
-    fprintf(stderr, "    --umi-seed N           Weighted assignment seed (default 0)\n");
+    fprintf(stderr, "    --umi-seed N           Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
     fprintf(stderr, "    --barcode-prior MODE   matched (default) or exact, before feature matching\n");
     fprintf(stderr, "    --barcode-pseudocount N  Nonnegative support per candidate (default 1)\n");
@@ -675,7 +675,7 @@ int main(int argc, char *argv[]) {
                 break;
             case 1018:
                 if (pf_parse_umi_mode(optarg, &cfg.umi_policy.mode)) {
-                    fprintf(stderr, "--umi-dedup must be connected, legacy, unique or weighted\n");
+                    fprintf(stderr, "--umi-dedup must be connected, legacy, unique, quality, quality-drop or weighted\n");
                     return 1;
                 }
                 break;
@@ -718,8 +718,8 @@ int main(int argc, char *argv[]) {
     }
     
     // Validate required arguments
-    if (cfg.umi_policy.mode != PF_UMI_WEIGHTED && cfg.umi_policy.seed) {
-        fprintf(stderr, "--umi-seed requires --umi-dedup weighted\n");
+    if (!pf_umi_uses_seed(cfg.umi_policy.mode) && cfg.umi_policy.seed) {
+        fprintf(stderr, "--umi-seed requires --umi-dedup weighted or quality\n");
         return 1;
     }
     if (!cfg.extract_mode && pf_umi_uses_raw(cfg.umi_policy.mode)) {

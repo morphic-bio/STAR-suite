@@ -319,7 +319,7 @@ static int write_stats_with_policy(
     if (counts && pf_umi_uses_raw(counts->umi_policy.mode)) {
         fprintf(statsfp, "umiDedup %s\n", pf_umi_name(counts->umi_policy.mode));
         fprintf(statsfp, "umiDedupRule %s\n", pf_umi_rule(counts->umi_policy.mode));
-        if (counts->umi_policy.mode == PF_UMI_WEIGHTED)
+        if (pf_umi_uses_seed(counts->umi_policy.mode))
             fprintf(statsfp, "umiSeed %llu\n", (unsigned long long)counts->umi_policy.seed);
         fprintf(statsfp, "umiMinCounts %u\n", (unsigned)counts->min_counts);
     }

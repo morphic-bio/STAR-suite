@@ -242,6 +242,8 @@ typedef struct data_structures {
     Queue *neighbors_queue;
     khash_t(u64u64) *exact_barcodes; /* optional per-worker R1 evidence */
     int prior_failed;
+    struct pf_quality_table *quality; /* allocated only for Phred tie resolution */
+    int quality_failed;
 } data_structures;
 
 typedef struct fastq_files_collection {

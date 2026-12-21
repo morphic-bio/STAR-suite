@@ -2228,18 +2228,18 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
 
     pf_umi_mode umiMode = PF_UMI_CONNECTED;
     if (pf_parse_umi_mode(pfMulti.crAssignUmiDedup.c_str(), &umiMode)) {
-        exitWithError("ERROR: --crAssignUmiDedup must be connected, legacy, unique or weighted\n",
+        exitWithError("ERROR: --crAssignUmiDedup must be connected, legacy, unique, quality, quality-drop or weighted\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
     if (pf_parse_umi_seed(pfMulti.crAssignUmiSeedInput.c_str(), &pfMulti.crAssignUmiSeed) ||
-        (pfMulti.crAssignUmiSeed && umiMode != PF_UMI_WEIGHTED)) {
-        exitWithError("ERROR: --crAssignUmiSeed requires an unsigned 64-bit integer and a nonzero seed requires --crAssignUmiDedup weighted\n",
+        (pfMulti.crAssignUmiSeed && !pf_umi_uses_seed(umiMode))) {
+        exitWithError("ERROR: --crAssignUmiSeed requires an unsigned 64-bit integer and a nonzero seed requires --crAssignUmiDedup weighted or quality\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
 
     if (pf_umi_uses_raw(umiMode) &&
         (pfMulti.crAssignMinCounts < -1 || pfMulti.crAssignMinCounts > UINT16_MAX)) {
-        exitWithError("ERROR: --crAssignMinCounts must be -1 (default) or in [0,65535] for unique or weighted assignment\n",
+        exitWithError("ERROR: --crAssignMinCounts must be -1 (default) or in [0,65535] for identical-UMI assignment\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
 

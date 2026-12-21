@@ -1011,7 +1011,7 @@ static void writeApiRunSummary(const string& assignOut,
     out << "limitSearch=" << options.limitSearch << "\n";
     out << "umiDedup=" << pf_umi_name(options.umiPolicy.mode) << "\n";
     out << "umiDedupRule=" << pf_umi_rule(options.umiPolicy.mode) << "\n";
-    if (options.umiPolicy.mode == PF_UMI_WEIGHTED)
+    if (pf_umi_uses_seed(options.umiPolicy.mode))
         out << "umiSeed=" << options.umiPolicy.seed << "\n";
     out << "guideAnchor=" << options.guideAnchor << "\n";
     if (options.guideAnchor == "exact") out << "guideAnchorRule=anchor_first_hamming_v1\n";
