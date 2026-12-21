@@ -228,7 +228,7 @@ def test(star, root, caller=None):
             with gzip.open(panel / f"guide_R{mate}_001.fastq.gz", "wt") as f:
                 for i, umi in enumerate(["AACAGACTGTGA", "AACAGACTGTGA", "TTCTTGCATGGT"]):
                     seq = BARCODE + umi if mate == 1 else "ACGT" + SEQUENCES[0] + "TAGC"
-                    f.write(f"@read{i}\\n{seq}\\n+\\n{'I' * len(seq)}\\n")
+                    f.write(f"@read{i}\n{seq}\n+\n{'I' * len(seq)}\n")
         for mode in ("connected", "legacy", "weighted"):
             for compat in (False, True):
                 standalone = root / f"floor-{mode}-{compat}"
