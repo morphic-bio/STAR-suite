@@ -295,6 +295,7 @@ typedef struct sample_args {
     uint16_t stringency;
     pf_umi_policy umi_policy;
     uint16_t min_counts;
+    int soft_guide_matrix;
     int read_buffer_lines;
     int average_read_length;
     int barcode_constant_offset;

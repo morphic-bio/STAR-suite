@@ -161,6 +161,10 @@ void pf_config_set_stringency(pf_config *config, int stringency);
  * Returns 0 on success, -1 for an invalid mode or seed. */
 int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed);
 /** Enable legacy feature UMI correction and a unique-maximum vote (default off). */
+/* Also write fractional guide matrices in a soft/ directory beside each
+ * integer matrix. Off by default. Enable for guide libraries read from
+ * sequence only; the integer outputs do not change. */
+void pf_config_set_soft_guide_matrix(pf_config *config, int enable);
 void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled);
 void pf_config_set_min_counts(pf_config *config, int min_counts);
 void pf_config_set_min_posterior(pf_config *config, double min_posterior);

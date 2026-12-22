@@ -60,6 +60,7 @@ static void print_usage(const char *prog){
     fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy, unique, quality, quality-drop or weighted\n");
     fprintf(stderr, "      --umi_seed          <N>       Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
+    fprintf(stderr, "      --soft_guide_matrix           Also write fractional guide matrices in soft/ beside the integer matrix\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
     fprintf(stderr, "      --max_barcode_mismatches <int> Candidate limit at one substitution (default 3)\n");
@@ -151,6 +152,7 @@ int main(int argc, char *argv[])
     char keep_existing=0;
     uint16_t stringency=1;
     pf_umi_policy umi_policy = {PF_UMI_CONNECTED, 0};
+    int soft_guide_matrix = 0;
     int exact_guide_anchor=0;
     uint16_t min_counts=0;
     const char *stringency_arg = "1", *min_counts_arg = "0";
@@ -214,6 +216,7 @@ int main(int argc, char *argv[])
         {"threads", required_argument, 0, 't'},
         {"search_threads", required_argument, 0, 'S'},
         {"umi_dedup", required_argument, 0, 56},
+        {"soft_guide_matrix", no_argument, 0, 1100},
         {"umi_seed", required_argument, 0, 60},
         {"guide_anchor", required_argument, 0, 57},
         {"barcode_prior", required_argument, 0, 58},
@@ -364,6 +367,7 @@ int main(int argc, char *argv[])
             case 's': stringency_arg=optarg; break;
             case 'S': set_search_threads_per_consumer=atoi(optarg); break;
             case 'i': min_counts_arg=optarg; break;
+            case 1100: soft_guide_matrix = 1; break;
             case 'd': strcpy(directory, optarg); if (directory[strlen(directory)-1] != '/'){ strcat(directory, "/"); } break;
             case 'o': feature_constant_offset=atoi(optarg); feature_constant_offset_explicit=1; break;
             case 51:
@@ -590,6 +594,10 @@ int main(int argc, char *argv[])
     feature_limited_fallback_mode = feature_limited_fallback_mode_cli;
     if (feature_prehash_memory_budget == 0) {
         feature_prehash_memory_budget = prehash_detect_memory_budget();
+    }
+    if (soft_guide_matrix && (adt_mex_output_cli || adt_mex_output)) {
+        fprintf(stderr, "--soft_guide_matrix applies to guide libraries, not --output-mode adt_mex\n");
+        return 1;
     }
     if (adt_mex_output_cli) {
         adt_mex_output = 1;
@@ -885,6 +893,7 @@ int main(int argc, char *argv[])
             args.stringency = stringency;
             args.umi_policy = umi_policy;
             args.min_counts = min_counts;
+            args.soft_guide_matrix = soft_guide_matrix;
             args.barcode_constant_offset = barcode_constant_offset;
             args.feature_constant_offset = feature_constant_offset;
             args.read_buffer_lines = read_buffer_lines;

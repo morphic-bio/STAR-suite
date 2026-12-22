@@ -16,6 +16,7 @@
 #include "../include/pf_umi_rule.h"
 #include "../include/pf_umi_weighted.h"
 #include "../include/pf_umi_quality.h"
+#include "../include/pf_soft_guides.h"
 #include "../include/mex_writer.h"
 #include "../include/barcode_filter.h"
 #include "adt_mex.h"
@@ -4576,6 +4577,13 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
         pf_counts_result_free(counts_result);
         return;
     }
+    if (sample && sample->soft_guide_matrix &&
+        pf_write_soft_guide_matrix(directory, features, hashes, min_counts, NULL)) {
+        if (error_out) *error_out = 1;
+        if (filter_is_owned) pf_filter_free(active_filter);
+        pf_counts_result_free(counts_result);
+        return;
+    }
     
     // Write feature_sequences.txt (populates total_feature_counts)
     print_feature_sequences(features, total_feature_counts, directory, hashes);
@@ -4636,6 +4644,13 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
         config.filtered_barcodes_hash = active_filter;
         if (mex_write_all(&config, counts_result) != 0) {
             fprintf(stderr, "Error: mex_write_all failed for filtered output\n");
+            if (error_out) *error_out = 1;
+            if (filter_is_owned) pf_filter_free(active_filter);
+            pf_counts_result_free(counts_result);
+            return;
+        }
+        if (sample && sample->soft_guide_matrix &&
+            pf_write_soft_guide_matrix(adt_assign_dir, features, hashes, min_counts, active_filter)) {
             if (error_out) *error_out = 1;
             if (filter_is_owned) pf_filter_free(active_filter);
             pf_counts_result_free(counts_result);

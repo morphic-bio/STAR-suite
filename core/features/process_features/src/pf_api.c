@@ -36,6 +36,7 @@ struct pf_config {
     int max_hamming_distance;
     int stringency;
     pf_umi_policy umi_policy;
+    int soft_guide_matrix;
     int min_counts_explicit;
     int min_counts;
     double min_posterior;
@@ -404,6 +405,10 @@ int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed) 
     config->umi_policy = (pf_umi_policy){mode, seed};
     if (!config->min_counts_explicit) config->min_counts = pf_umi_uses_raw(mode) ? 0 : 1;
     return 0;
+}
+
+void pf_config_set_soft_guide_matrix(pf_config *config, int enable) {
+    if (config) config->soft_guide_matrix = enable != 0;
 }
 
 void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled) {
@@ -1525,6 +1530,7 @@ static int pf_stream_initialize_queue(pf_record_stream *stream, int nreaders) {
     stream->sample_args.stringency = ctx->config->stringency;
     stream->sample_args.umi_policy = ctx->config->umi_policy;
     stream->sample_args.min_counts = ctx->config->min_counts;
+    stream->sample_args.soft_guide_matrix = ctx->config->soft_guide_matrix;
     stream->sample_args.read_buffer_lines =
         pf_effective_read_buffer_lines(ctx->config, stream->lines_per_block);
     stream->sample_args.average_read_length = AVERAGE_READ_LENGTH;
@@ -1916,6 +1922,7 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
         args.stringency = ctx->config->stringency;
         args.umi_policy = ctx->config->umi_policy;
         args.min_counts = ctx->config->min_counts;
+        args.soft_guide_matrix = ctx->config->soft_guide_matrix;
         args.barcode_constant_offset = ctx->config->barcode_offset;
         args.feature_constant_offset = ctx->config->feature_offset;
         args.read_buffer_lines = pf_effective_read_buffer_lines(ctx->config, 6);
@@ -2189,6 +2196,7 @@ pf_error pf_process_fastqs(pf_context *ctx,
     args.stringency = ctx->config->stringency;
     args.umi_policy = ctx->config->umi_policy;
     args.min_counts = ctx->config->min_counts;
+    args.soft_guide_matrix = ctx->config->soft_guide_matrix;
     args.barcode_constant_offset = ctx->config->barcode_offset;
     args.feature_constant_offset = ctx->config->feature_offset;
     args.read_buffer_lines = pf_effective_read_buffer_lines(ctx->config, 6);
@@ -2499,6 +2507,7 @@ pf_error pf_direct_range_begin(pf_context *ctx,
     job->sample_args.stringency = ctx->config->stringency;
     job->sample_args.umi_policy = ctx->config->umi_policy;
     job->sample_args.min_counts = ctx->config->min_counts;
+    job->sample_args.soft_guide_matrix = ctx->config->soft_guide_matrix;
     job->sample_args.read_buffer_lines =
         pf_effective_read_buffer_lines(ctx->config, 2 * nreaders);
     job->sample_args.average_read_length = AVERAGE_READ_LENGTH;
