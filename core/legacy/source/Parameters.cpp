@@ -811,6 +811,7 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar<double>(-1, -1, "crAssignMinPosterior", &pfMulti.crAssignMinPosterior));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignLegacyCbRescue", &pfMulti.crAssignLegacyCbRescue));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignSkipQcOutputs", &pfMulti.crAssignSkipQcOutputs));
+    parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignSoftGuideMatrix", &pfMulti.crAssignSoftGuideMatrix));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignFilteredBarcodes", &pfMulti.crAssignFilteredBarcodes));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignAllowUnionWhitelist", &pfMulti.crAssignAllowUnionWhitelist));
     parArray.push_back(new ParameterInfoScalar<uint64>(-1, -1, "ocmCellCallMaxMemory", &pfMulti.ocmCellCallMaxMemory));
@@ -957,6 +958,10 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
         }
         if (p->nameString == "crAssignLegacyCbRescue" && p->inputLevel < 0) {
             pfMulti.crAssignLegacyCbRescue = 0;
+            p->inputLevel = 0;
+        }
+        if (p->nameString == "crAssignSoftGuideMatrix" && p->inputLevel < 0) {
+            pfMulti.crAssignSoftGuideMatrix = 0;
             p->inputLevel = 0;
         }
         if (p->nameString == "crAssignSkipQcOutputs" && p->inputLevel < 0) {
@@ -2226,6 +2231,10 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
         }
     }
 
+    if (pfMulti.crAssignSoftGuideMatrix != 0 && pfMulti.crAssignSoftGuideMatrix != 1) {
+        exitWithError("ERROR: --crAssignSoftGuideMatrix must be 0 or 1\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
     pf_umi_mode umiMode = PF_UMI_CONNECTED;
     if (pf_parse_umi_mode(pfMulti.crAssignUmiDedup.c_str(), &umiMode)) {
         exitWithError("ERROR: --crAssignUmiDedup must be connected, legacy, unique, quality, quality-drop or weighted\n",

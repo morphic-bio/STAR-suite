@@ -56,6 +56,7 @@ struct Config {
     int umi_length = 12;
     pf_umi_policy umi_policy = {PF_UMI_CONNECTED, 0};
     bool exact_guide_anchor = false;
+    bool soft_guide_matrix = false;
     std::string barcode_prior = "matched";
     double barcode_pseudocount = 1.0;
     int barcode_candidates = 3;
@@ -139,6 +140,7 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "                           --compat-perturb includes single reads in every mode\n");
     fprintf(stderr, "    --umi-seed N           Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
+    fprintf(stderr, "    --soft-guide-matrix    Also write fractional guide matrices in soft/ (default off)\n");
     fprintf(stderr, "    --barcode-prior MODE   matched (default) or exact, before feature matching\n");
     fprintf(stderr, "    --barcode-pseudocount N  Nonnegative support per candidate (default 1)\n");
     fprintf(stderr, "    --max-barcode-mismatches N  Candidate limit at one substitution (default 3)\n");
@@ -196,6 +198,7 @@ static int run_extraction(const Config &cfg) {
         return -1;
     }
     pf_config_set_exact_guide_anchor(pf_cfg, cfg.exact_guide_anchor);
+    pf_config_set_soft_guide_matrix(pf_cfg, cfg.soft_guide_matrix);
     if (cfg.exact_guide_anchor) fprintf(stderr, "guideAnchor=exact guideAnchorRule=anchor_first_hamming_v1\n");
     pf_config_set_max_hamming_distance(pf_cfg, cfg.max_hamming);
     pf_config_set_threads(pf_cfg, cfg.threads);
@@ -581,6 +584,7 @@ int main(int argc, char *argv[]) {
         {"umi-dedup",           required_argument, 0, 1018},
         {"umi-seed",            required_argument, 0, 1023},
         {"guide-anchor",        required_argument, 0, 1019},
+        {"soft-guide-matrix",   no_argument,       0, 1024},
         {"barcode-prior",       required_argument, 0, 1020},
         {"barcode-pseudocount", required_argument, 0, 1021},
         {"max-barcode-mismatches", required_argument, 0, 1022},
@@ -673,6 +677,9 @@ int main(int argc, char *argv[]) {
                 else if (!strcmp(optarg, "auto")) cfg.exact_guide_anchor = false;
                 else { fprintf(stderr, "--guide-anchor must be auto or exact\n"); return 1; }
                 break;
+            case 1024:
+                cfg.soft_guide_matrix = true;
+                break;
             case 1018:
                 if (pf_parse_umi_mode(optarg, &cfg.umi_policy.mode)) {
                     fprintf(stderr, "--umi-dedup must be connected, legacy, unique, quality, quality-drop or weighted\n");
@@ -728,6 +735,10 @@ int main(int argc, char *argv[]) {
     }
     if (!cfg.extract_mode && cfg.barcode_options) {
         fprintf(stderr, "Barcode rescue options require read extraction\n");
+        return 1;
+    }
+    if (!cfg.extract_mode && cfg.soft_guide_matrix) {
+        fprintf(stderr, "--soft-guide-matrix requires read extraction\n");
         return 1;
     }
     if (!cfg.extract_mode && cfg.exact_guide_anchor) {

@@ -51,6 +51,7 @@ struct AssignOptions {
     int autodetectChemistryMinHits = 50;
     bool probeOnly = false;
     bool skipQcOutputs = false;
+    bool softGuideMatrix = false; // fractional guide matrices; guide libraries only
     bool allowUnionWhitelist = false;
     string sourceNamespace = "UNKNOWN";
     string targetNamespace = "UNKNOWN";

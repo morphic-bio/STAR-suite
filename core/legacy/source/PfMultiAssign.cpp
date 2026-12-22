@@ -471,6 +471,9 @@ static void applyAssignOptions(pf_config* cfg, const AssignOptions& options) {
     if (options.probeOnly) {
         pf_config_set_probe_only(cfg, 1);
     }
+    if (options.softGuideMatrix) {
+        pf_config_set_soft_guide_matrix(cfg, 1);
+    }
     if (options.skipQcOutputs) {
         pf_config_set_skip_qc_outputs(cfg, 1);
     }
