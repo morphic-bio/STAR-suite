@@ -2459,7 +2459,9 @@ crAssignSoftGuideMatrix    0
                             in soft/ beside each library's raw and filtered guide matrix. Reads are shared by
                             corrected cell barcode and identical raw UMI. The integer outputs do not change.
                             0 ... do not write (default).
-                            1 ... write expected.mtx and presence.mtx.
+                            1 ... write expected.mtx, presence.mtx, reads.mtx and umis.mtx.
+                            presence.mtx is computed from read shares (identical_read_share_v1). It is not a
+                            calibrated probability and can be too high where many guides share UMIs.
 
 crAssignGuideAnchor        auto
     string:                 guide read eligibility, independent of UMI grouping

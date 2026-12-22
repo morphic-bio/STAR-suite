@@ -2255,7 +2255,8 @@ static void writeSoftGuideSubset(const string& mexDir,
 
     size_t entries = 0;
     double totalExpected = 0.0;
-    for (const string& name : {string("expected.mtx"), string("presence.mtx")}) {
+    for (const string& name : {string("expected.mtx"), string("presence.mtx"),
+                               string("reads.mtx"), string("umis.mtx")}) {
         const vector<string> lines = readSoftLines(source + "/" + name);
         vector<string> kept;
         string features;

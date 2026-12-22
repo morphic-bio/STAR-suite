@@ -70,27 +70,37 @@ static FILE *soft_open(char *path, size_t size, const char *directory, const cha
     return file;
 }
 
+typedef enum { SOFT_EXPECTED, SOFT_PRESENCE, SOFT_READS, SOFT_UMIS } soft_value;
+
 /* Entries are column major with rows in feature reference order. */
 static int soft_write_matrix(const char *directory, const char *name,
                              const soft_share *shares, size_t n_shares,
                              int n_features, size_t n_cells, size_t n_entries,
-                             int presence) {
+                             soft_value value) {
     char path[FILENAME_LENGTH];
     FILE *file = soft_open(path, sizeof(path), directory, name);
     if (!file) return -1;
-    fprintf(file, "%%%%MatrixMarket matrix coordinate real general\n");
+    fprintf(file, "%%%%MatrixMarket matrix coordinate %s general\n",
+            value == SOFT_READS || value == SOFT_UMIS ? "integer" : "real");
     fprintf(file, "%d %zu %zu\n", n_features, n_cells, n_entries);
     for (size_t a = 0; a < n_shares;) {
         double sum = 0.0, miss = 1.0;
+        uint64_t reads = 0;
         size_t b = a;
         for (; b < n_shares && shares[b].column == shares[a].column &&
                shares[b].feature == shares[a].feature; ++b) {
             const double p = (double)shares[b].reads / (double)shares[b].total;
             sum += p;
             miss *= 1.0 - p;
+            reads += shares[b].reads;
         }
-        fprintf(file, "%u %u %.17g\n", shares[a].feature, shares[a].column + 1,
-                presence ? 1.0 - miss : sum);
+        fprintf(file, "%u %u ", shares[a].feature, shares[a].column + 1);
+        if (value == SOFT_READS)
+            fprintf(file, "%llu\n", (unsigned long long)reads);
+        else if (value == SOFT_UMIS) /* one record per UMI and guide */
+            fprintf(file, "%zu\n", b - a);
+        else
+            fprintf(file, "%.17g\n", value == SOFT_PRESENCE ? 1.0 - miss : sum);
         a = b;
     }
     return soft_close(file, path);
@@ -195,11 +205,12 @@ int pf_write_soft_guide_matrix(const char *matrix_dir, const feature_arrays *fea
         if (!i || s->column != s[-1].column || s->feature != s[-1].feature) ++n_entries;
         total_expected += (double)s->reads / (double)s->total;
     }
-    if (soft_write_matrix(directory, "expected.mtx", shares.items, shares.n,
-                          features->number_of_features, n_columns, n_entries, 0) ||
-        soft_write_matrix(directory, "presence.mtx", shares.items, shares.n,
-                          features->number_of_features, n_columns, n_entries, 1))
-        goto done;
+    static const char *const names[] = {"expected.mtx", "presence.mtx", "reads.mtx", "umis.mtx"};
+    for (int value = SOFT_EXPECTED; value <= SOFT_UMIS; ++value)
+        if (soft_write_matrix(directory, names[value], shares.items, shares.n,
+                              features->number_of_features, n_columns, n_entries,
+                              (soft_value)value))
+            goto done;
 
     file = soft_open(path, sizeof(path), directory, "soft_summary.tsv");
     if (!file) goto done;

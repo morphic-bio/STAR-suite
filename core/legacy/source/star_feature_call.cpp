@@ -141,6 +141,8 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "    --umi-seed N           Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
     fprintf(stderr, "    --soft-guide-matrix    Also write fractional guide matrices in soft/ (default off)\n");
+    fprintf(stderr, "                           presence.mtx comes from read shares (identical_read_share_v1). It is not a\n");
+    fprintf(stderr, "                           calibrated probability and can be too high where many guides share UMIs.\n");
     fprintf(stderr, "    --barcode-prior MODE   matched (default) or exact, before feature matching\n");
     fprintf(stderr, "    --barcode-pseudocount N  Nonnegative support per candidate (default 1)\n");
     fprintf(stderr, "    --max-barcode-mismatches N  Candidate limit at one substitution (default 3)\n");

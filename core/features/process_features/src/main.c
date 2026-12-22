@@ -61,6 +61,8 @@ static void print_usage(const char *prog){
     fprintf(stderr, "      --umi_seed          <N>       Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
     fprintf(stderr, "      --soft_guide_matrix           Also write fractional guide matrices in soft/ beside the integer matrix\n");
+    fprintf(stderr, "                                    presence.mtx comes from read shares (identical_read_share_v1). It is not a\n");
+    fprintf(stderr, "                                    calibrated probability and can be too high where many guides share UMIs.\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
     fprintf(stderr, "      --max_barcode_mismatches <int> Candidate limit at one substitution (default 3)\n");

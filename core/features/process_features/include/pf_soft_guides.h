@@ -11,6 +11,10 @@
  * p = n / N. Per cell and guide:
  *   expected.mtx  sum of p over the cell's qualifying UMIs
  *   presence.mtx  1 - product of (1 - p) over the same UMIs
+ *   reads.mtx     reads for the guide on those UMIs
+ *   umis.mtx      those UMIs with any read for the guide
+ * Presence is computed from read shares. It is not a calibrated probability
+ * that the guide is present and can be too high where many guides share UMIs.
  */
 #define PF_SOFT_GUIDE_RULE "identical_read_share_v1"
 

@@ -136,10 +136,15 @@ def files(directory):
 def check_values(mex, cells, bars, minimum):
     columns = (mex / "soft/barcodes.txt").read_text().splitlines()
     assert columns == sorted(columns)
+    reads = matrix(mex / "soft/reads.mtx", columns)
+    umi_counts = matrix(mex / "soft/umis.mtx", columns)
+    for name, kind in (("expected", "real"), ("presence", "real"), ("reads", "integer"), ("umis", "integer")):
+        head = (mex / f"soft/{name}.mtx").read_text().split("\n", 1)[0]
+        assert head == f"%%MatrixMarket matrix coordinate {kind} general", head
     expected = matrix(mex / "soft/expected.mtx", columns)
     presence = matrix(mex / "soft/presence.mtx", columns)
     assert expected.keys() == presence.keys()
-    want, umis = {}, 0
+    want, umis, support = {}, 0, {}
     for name, (observations, hand) in cells.items():
         values = reference(observations, minimum)
         if hand and not minimum:
@@ -152,6 +157,11 @@ def check_values(mex, cells, bars, minimum):
         umis += sum(total > minimum for total in totals.values())
         for guide, pair in values.items():
             want[bars[name], guide] = pair
+        for umi, guide, n in observations:
+            if totals[umi] > minimum:
+                have = support.get((bars[name], guide), (0, 0))
+                support[bars[name], guide] = (have[0] + n, have[1] + 1)
+    assert {k: (reads[k], umi_counts[k]) for k in reads} == support
     assert {k: (expected[k], presence[k]) for k in expected} == want
     assert all(0 < v <= 1 for v in presence.values())
     summary = dict(line.split("\t") for line in (mex / "soft/soft_summary.tsv").read_text().splitlines())
@@ -196,7 +206,7 @@ def filtered(exe, tmp):
     columns = (on / "soft/barcodes.txt").read_text().splitlines()
     subset = (on / "filtered/soft/barcodes.txt").read_text().splitlines()
     assert subset == sorted(set(columns) & set(keep)) and subset
-    for name in ("expected.mtx", "presence.mtx"):
+    for name in ("expected.mtx", "presence.mtx", "reads.mtx", "umis.mtx"):
         raw = matrix(on / "soft" / name, columns)
         assert matrix(on / "filtered/soft" / name, subset) == {
             key: value for key, value in raw.items() if key[0] in set(subset)}
