@@ -8,6 +8,11 @@ Ties for first contribute nothing. Distinct UMIs stay separate even
 when one base differs. This mode is deterministic and requires no seed.
 The rule identifier is `identical_unique_max_v1`.
 
+`--crAssignUmiDedup corroborated` uses each tied read leader's
+outright wins on other qualifying UMIs in the same cell. A sole
+supported leader wins. This changes counts only. The receipt records
+`identical_max_outright_v1`.
+
 `--crAssignUmiDedup quality-drop` breaks ties for the most reads by
 mean UMI Phred, then mean Phred over the matched guide. It discards ties
 that remain. `--crAssignUmiDedup quality` instead uses a uniform seeded
@@ -25,7 +30,7 @@ Weighted and quality extraction save the seed in `stats.txt` and write it as a
 decimal string in protein JSON.
 
 In `star_feature_call` without `--compat-perturb` and in the C API,
-unique, quality-drop, quality and weighted include single-read groups by default. Connected and legacy
+unique, corroborated, quality-drop, quality and weighted include single-read groups by default. Connected and legacy
 retain their two-read minimum there. STAR, assignBarcodes and
 `star_feature_call --compat-perturb` include single reads by default
 in all six modes.

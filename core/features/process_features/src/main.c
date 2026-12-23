@@ -57,7 +57,7 @@ static void print_usage(const char *prog){
 
     fprintf(stderr, "Error Correction & Thresholds:\n");
     fprintf(stderr, "  -m, --maxHammingDistance <int>    Max Hamming distance for feature match (default 1)\n");
-    fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy, unique, quality, quality-drop or weighted\n");
+    fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy, unique, corroborated, quality, quality-drop or weighted\n");
     fprintf(stderr, "      --umi_seed          <N>       Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
     fprintf(stderr, "      --soft_guide_matrix          Fit called guide cells in filtered/soft (off by default)\n");
@@ -360,7 +360,7 @@ int main(int argc, char *argv[])
                 break;
             case 56:
                 if (pf_parse_umi_mode(optarg, &umi_policy.mode)) {
-                    fprintf(stderr, "--umi_dedup must be connected, legacy, unique, quality, quality-drop or weighted\n");
+                    fprintf(stderr, "--umi_dedup must be connected, legacy, unique, corroborated, quality, quality-drop or weighted\n");
                     return 1;
                 }
                 break;

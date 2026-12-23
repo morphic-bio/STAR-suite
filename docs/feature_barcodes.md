@@ -213,6 +213,22 @@ must supply the quality spans.
 The respective receipt identifiers are `identical_max_phred_drop_v1`
 and `identical_max_phred_draw_v1`. A draw also records `umiSeed`.
 
+### Corroborated counts
+
+Use `--crAssignUmiDedup corroborated`, `--umi_dedup corroborated`,
+`--umi-dedup corroborated` or `PF_UMI_CORROBORATED` to record
+`identical_max_outright_v1`. Start with the identical raw UMI groups
+of `unique`. Each qualifying UMI with a sole read leader gives that
+guide one outright win in the cell. Freeze this table before breaking
+any tie. Among tied read leaders, award the UMI to the one with strictly
+more outright wins than all other leaders. Equal or absent support
+leaves the UMI unassigned. A settled tie cannot support a later one.
+The same minimum applies to both passes. No seed is used.
+
+This option affects counts and thresholds such as two UMIs. It cannot
+add a new nonzero cell–guide pair relative to `unique` because the
+winner must already have a qualifying UMI in that cell.
+
 ### Weighted guide assignment
 
 Add the following options to a STAR run with `--pfMultiConfig` and guide reads.

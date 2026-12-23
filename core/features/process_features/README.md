@@ -108,7 +108,7 @@ mates is used. Multiple mate-producing positions are rejected as ambiguous.
 | Flag | Argument | Description | Default |
 | :--- | :--- | :--- | :--- |
 | `-m`, `--maxHammingDistance` | `[int]` | Maximum Hamming distance for a feature sequence to be considered a match (inclusive). | `1` |
-| `--umi_dedup` | `connected`, `legacy`, `unique`, `quality`, `quality-drop` or `weighted` | Feature UMI grouping and vote. | `connected` |
+| `--umi_dedup` | `connected`, `legacy`, `unique`, `corroborated`, `quality`, `quality-drop` or `weighted` | Feature UMI grouping and vote. | `connected` |
 | `--umi_seed` | unsigned 64-bit integer | Reproducible draw for weighted or quality assignment. | `0` |
 | `-s`, `--stringency` | `[int]` | Stringency for UMI deduplication. See [UMI de-duplication](#umi-de-duplication) section for details. | `1` |
 | `-i`, `--min_counts` | `[int]` | Minimum read count for a UMI clique to be considered for counting. | `0` |
@@ -346,6 +346,9 @@ and UMI after read assignment and cell barcode correction.
   exceed `--min_counts`. A 4–3–2 split gives one molecule to the first
   feature. A 4–4–2 split gives none. Neighboring UMIs stay separate.
   No seed is needed.
+- **`--umi_dedup corroborated`** awards a read tie to the tied leader
+  with uniquely most outright wins in other qualifying UMIs of the
+  cell. Equal or absent support leaves it unassigned.
 - **`--umi_dedup quality-drop`** retains the read leaders, then breaks
   ties by mean UMI Phred followed by mean matched guide Phred. It drops
   unresolved ties. The guide score excludes flanks and accounts for guide length.

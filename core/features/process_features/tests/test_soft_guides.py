@@ -9,7 +9,7 @@ from pathlib import Path
 # Guides 0 and 1 stand for two guides of one element.
 GUIDES = ["ACCTTACCGGTAGTCCGAC", "GGATCGAACTAGTTCCAGAC",
           "TCCATGTCATGCTAGCTGATT", "CAGTGACGTTAGCAACGGTA"]
-MODES = ["connected", "legacy", "weighted", "unique", "quality", "quality-drop"]
+MODES = ["connected", "legacy", "weighted", "unique", "quality", "quality-drop", "corroborated"]
 U1, U1_NEIGHBOR = "TGCAGTACGATC", "TGCAGTACGATG"
 U2, U3 = "GATTACAGGTCA", "CCTGAAGTTGCA"
 

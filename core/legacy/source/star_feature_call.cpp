@@ -137,8 +137,8 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "\n");
     fprintf(stderr, "  Extraction parameters:\n");
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
-    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default), legacy, unique, quality, quality-drop or weighted\n");
-    fprintf(stderr, "                           Minimum reads per group: 2 for connected/legacy, 1 for unique/quality/quality-drop/weighted\n");
+    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default), legacy, unique, corroborated, quality, quality-drop or weighted\n");
+    fprintf(stderr, "                           Minimum reads per group: 2 for connected/legacy, 1 for unique/corroborated/quality/quality-drop/weighted\n");
     fprintf(stderr, "                           --compat-perturb includes single reads in every mode\n");
     fprintf(stderr, "    --umi-seed N           Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
@@ -705,7 +705,7 @@ int main(int argc, char *argv[]) {
                 break;
             case 1018:
                 if (pf_parse_umi_mode(optarg, &cfg.umi_policy.mode)) {
-                    fprintf(stderr, "--umi-dedup must be connected, legacy, unique, quality, quality-drop or weighted\n");
+                    fprintf(stderr, "--umi-dedup must be connected, legacy, unique, corroborated, quality, quality-drop or weighted\n");
                     return 1;
                 }
                 break;

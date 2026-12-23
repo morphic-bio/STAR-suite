@@ -2467,3 +2467,9 @@ counter tests. The synthetic reads and fit matrices live in a temporary
 directory. Link `test_guide_contexts.c` with the counter and pass the
 two-guide reference, a 2,000-cell whitelist including the test barcode,
 and two fresh directories. Keep all outputs outside the source tree.
+
+## Corroborated guide counts
+
+`test_corroborated.py PATH_TO_ASSIGNBARCODES` generates paired reads,
+references and output matrices in a temporary directory and removes them
+after checking order, ties, outright wins and a positive read floor.

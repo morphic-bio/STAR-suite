@@ -2521,9 +2521,49 @@ int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_s
                                  neighbors, counts, hashes, check_neighbor);
 }
 
+/* Freeze outright victories before awarding any tied UMI. Include only
+ * groups that pass the same total read floor as the identical-UMI vote. */
+static khash_t(u64u32) *outright_wins(const khash_t(u64ptr) *raw, uint16_t minimum) {
+    khash_t(u64u32) *wins = kh_init(u64u32);
+    if (!wins) return NULL;
+    for (khint_t k = kh_begin(raw); k != kh_end(raw); ++k) {
+        if (!kh_exist(raw, k)) continue;
+        const feature_umi_counts *u = kh_val(raw, k);
+        uint32_t winner = u->inline_feature;
+        uint64_t total = u->inline_count;
+        if (u->counts) {
+            uint32_t best = 0;
+            total = winner = 0;
+            for (khint_t i = kh_begin(u->counts); i != kh_end(u->counts); ++i) {
+                if (!kh_exist(u->counts, i) || !kh_key(u->counts, i)) continue;
+                const uint32_t reads = kh_val(u->counts, i);
+                total += reads;
+                if (reads > best) {
+                    best = reads;
+                    winner = kh_key(u->counts, i);
+                } else if (reads == best) {
+                    winner = 0;
+                }
+            }
+        }
+        if (!winner || total <= minimum) continue;
+        const uint64_t cell = feature_barcode_key(u->sequence_umi_code, barcode_code_length);
+        int ret;
+        khint_t pos = kh_put(u64u32, wins, (cell << 32) | winner, &ret);
+        if (ret < 0 || (!ret && kh_val(wins, pos) == UINT32_MAX)) {
+            kh_destroy(u64u32, wins);
+            return NULL;
+        }
+        if (ret) kh_val(wins, pos) = 0;
+        ++kh_val(wins, pos);
+    }
+    return wins;
+}
+
 static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
                               uint16_t stringency, uint16_t min_counts, pf_umi_policy policy,
-                              uint64_t key, const struct pf_quality_table *quality);
+                              uint64_t key, const struct pf_quality_table *quality,
+                              const khash_t(u64u32) *wins);
 
 static void reset_umi_visits(khash_t(u64ptr) *raw) {
     for (khint_t k = kh_begin(raw); k != kh_end(raw); ++k) {
@@ -2539,6 +2579,11 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
     if (pf_umi_uses_quality(policy.mode) && hashes->quality_failed) return -1;
     // A previous pass over the same raw counts may have used a different mode.
     reset_umi_visits(hashes->sequence_umi_hash);
+    khash_t(u64u32) *wins = NULL;
+    if (policy.mode == PF_UMI_CORROBORATED) {
+        wins = outright_wins(hashes->sequence_umi_hash, min_counts);
+        if (!wins) return -1;
+    }
     pf_umi_groups groups = {0};
     int status = 0;
     uint32_t clique_counts[number_of_features+1];
@@ -2651,7 +2696,7 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
                 }
                 pf_current_dedup_barcode_key = s_key;
                 status = add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts,
-                                           policy, lookup_key, hashes->quality);
+                                           policy, lookup_key, hashes->quality, wins);
                 pf_current_dedup_barcode_key = 0;
                 if (trace) {
                     pf_trace_dedup_active = 0;
@@ -2671,6 +2716,7 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
         }
     }
     
+    kh_destroy(u64u32, wins);
     if (legacy) pf_free_umi_groups(&groups);
     if (status) {
         reset_umi_visits(hashes->sequence_umi_hash);
@@ -2736,7 +2782,8 @@ void find_connected_component(uint64_t start_key, uint32_t *counts, data_structu
  */
 static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
                               uint16_t stringency, uint16_t min_counts, pf_umi_policy policy,
-                              uint64_t key, const struct pf_quality_table *quality) {
+                              uint64_t key, const struct pf_quality_table *quality,
+                              const khash_t(u64u32) *wins) {
     uint32_t winning_feature_index = 0;
     if (!stringency) {
         // RNA-seq strategy: any feature with enough counts gets a single deduped count.
@@ -2790,7 +2837,7 @@ static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *cliqu
     int passes;
     if (stringency >= 1000)
         passes = total_counts == max_counts;
-    else if ((policy.mode == PF_UMI_LEGACY || policy.mode == PF_UMI_UNIQUE) && stringency == 1)
+    else if ((policy.mode == PF_UMI_LEGACY || policy.mode == PF_UMI_UNIQUE || wins) && stringency == 1)
         passes = 1;
     else
         passes = (uint64_t)max_counts * 1000 > total_counts * stringency;
@@ -2803,6 +2850,21 @@ static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *cliqu
                 pf_quality_pick(quality, key, clique_counts, max_counts, policy);
             if (winner < 0) return -1;
             winning_feature_index = (uint32_t)winner;
+        } else if (wins && !unique) {
+            const uint64_t cell = pf_current_dedup_barcode_key;
+            uint32_t best = 0;
+            for (int i = 1; i <= number_of_features; ++i) {
+                if (clique_counts[i] != max_counts) continue;
+                khint_t k = kh_get(u64u32, wins, (cell << 32) | (uint32_t)i);
+                if (k == kh_end(wins)) continue;
+                uint32_t n = kh_val(wins, k);
+                if (n > best) {
+                    best = n;
+                    winning_feature_index = i;
+                } else if (n == best) {
+                    winning_feature_index = 0;
+                }
+            }
         } else if (unique && passes) {
             winning_feature_index = feature_index;
         }

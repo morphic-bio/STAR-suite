@@ -2445,6 +2445,8 @@ crAssignUmiDedup           connected
                             legacy    ... correct weaker UMIs within each feature, then keep the sole read leader
                             unique    ... in CRISPR Guide Capture, keep the sole read leader per cell and identical
                                           raw UMI. Drop ties. Other feature libraries remain connected.
+                            corroborated ... as unique, settle ties by most outright wins on other qualifying
+                                          raw UMIs of this cell. Drop ties without a sole supported leader.
                             quality   ... as unique, break read ties by mean UMI Phred, then mean guide Phred,
                                           then a uniform draw among remaining leaders
                             quality-drop ... as quality, discard groups still tied after both Phred comparisons
