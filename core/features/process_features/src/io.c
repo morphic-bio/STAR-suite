@@ -1558,9 +1558,11 @@ void read_barcodes_into_hash(const char *filename, khash_t(strptr)* hash) {
     char line[LINE_LENGTH];
     while (fgets(line, LINE_LENGTH, file) != NULL) {
         line[strcspn(line, "\r\n")] = 0;
+        if (!line[strspn(line, " \t")]) continue;
         char *line_copy = strdup(line);
         int ret;
         khint_t k = kh_put(strptr, hash, line_copy, &ret);
+        if (ret == 0) free(line_copy);
         kh_val(hash, k) = (void*)1; // Store as pointer to indicate presence
     }
     fclose(file);

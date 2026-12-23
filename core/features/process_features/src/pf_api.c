@@ -1049,6 +1049,11 @@ pf_error pf_load_filtered_barcodes(pf_context *ctx, const char *filtered_path) {
     
     ctx->filtered_barcodes_hash = kh_init(strptr);
     read_barcodes_into_hash(filtered_path, ctx->filtered_barcodes_hash);
+    if (ctx->config->soft_guide_matrix && !kh_size(ctx->filtered_barcodes_hash)) {
+        snprintf(ctx->error_buf, PF_ERROR_BUF_SIZE, "Filtered barcodes contain no called cells");
+        pthread_mutex_unlock(&g_pf_runtime_mutex);
+        return PF_ERR_INVALID_ARG;
+    }
 
     /* Ingress namespace normalization: if source and target are both known
      * single-namespace (NXT vs TRU) and differ, translate every barcode. */

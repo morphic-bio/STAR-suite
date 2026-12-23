@@ -58,7 +58,7 @@ struct Config {
     bool exact_guide_anchor = false;
     pf_namespace_t source_namespace = PF_NS_UNKNOWN;
     pf_namespace_t target_namespace = PF_NS_UNKNOWN;
-    bool soft_guide_matrix = false;
+    bool soft_guide_matrix = false, fit_options = false;
     uint64_t fit_seed = 1;
     int fit_iterations = PF_GUIDE_ITERATIONS;
     std::string barcode_prior = "matched";
@@ -708,11 +708,13 @@ int main(int argc, char *argv[]) {
                 break;
             }
             case 1101:
+                cfg.fit_options = true;
                 if (pf_parse_umi_seed(optarg, &cfg.fit_seed)) {
                     fprintf(stderr, "Invalid guide fit seed\n"); return 1;
                 }
                 break;
             case 1102: {
+                cfg.fit_options = true;
                 uint64_t n;
                 if (pf_parse_umi_seed(optarg, &n) || !n || n > 100000) {
                     fprintf(stderr, "Guide fit iterations must be in [1, 100000]\n"); return 1;
@@ -780,12 +782,16 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Barcode rescue options require read extraction\n");
         return 1;
     }
+    if (cfg.fit_options && !cfg.soft_guide_matrix) {
+        fprintf(stderr, "Guide fit options require --soft-guide-matrix\n");
+        return 1;
+    }
     if (!cfg.extract_mode && cfg.soft_guide_matrix) {
         fprintf(stderr, "--soft-guide-matrix requires read extraction\n");
         return 1;
     }
     if (cfg.source_namespace != PF_NS_UNKNOWN || cfg.target_namespace != PF_NS_UNKNOWN ||
-        (cfg.soft_guide_matrix && !cfg.filtered_barcodes.empty())) {
+        cfg.soft_guide_matrix) {
         if (!cfg.extract_mode || cfg.filtered_barcodes.empty() ||
             cfg.source_namespace == PF_NS_UNKNOWN || cfg.target_namespace == PF_NS_UNKNOWN) {
             fprintf(stderr, "For filtered guide extraction specify --filtered-barcodes, "

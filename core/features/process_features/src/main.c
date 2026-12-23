@@ -154,7 +154,7 @@ int main(int argc, char *argv[])
     char keep_existing=0;
     uint16_t stringency=1;
     pf_umi_policy umi_policy = {PF_UMI_CONNECTED, 0};
-    int soft_guide_matrix = 0;
+    int soft_guide_matrix = 0, fit_options = 0;
     uint64_t fit_seed = 1;
     int fit_iterations = PF_GUIDE_ITERATIONS;
     int exact_guide_anchor=0;
@@ -308,6 +308,7 @@ int main(int argc, char *argv[])
     if (argc == 1) { print_usage(argv[0]); return 0; }
 
     while ((c = getopt_long(argc, argv, "w:b:f:m:s:S:i:t:T:o:d:u:c:vakrDB:R:L:M:h", long_options, &option_index)) != -1) {
+        if (c == 1101 || c == 1102) fit_options = 1;
         switch (c) {
             case 'w': strcpy(whitelist_filename, optarg); break;
             case 'b': barcode_length=atoi(optarg); barcode_code_length=FEATURE_PACKED_BYTES(barcode_length); break;
@@ -614,6 +615,10 @@ int main(int argc, char *argv[])
     if (feature_prehash_memory_budget == 0) {
         feature_prehash_memory_budget = prehash_detect_memory_budget();
     }
+    if (fit_options && !soft_guide_matrix) {
+        fprintf(stderr, "Guide fit options require --soft_guide_matrix\n");
+        return EXIT_FAILURE;
+    }
     if (soft_guide_matrix && (adt_mex_output_cli || adt_mex_output)) {
         fprintf(stderr, "--soft_guide_matrix applies to guide libraries, not --output-mode adt_mex\n");
         return 1;
@@ -805,6 +810,10 @@ int main(int argc, char *argv[])
                 }
             }
         }
+    }
+    if (soft_guide_matrix && (!filtered_barcodes_hash || !kh_size(filtered_barcodes_hash))) {
+        fprintf(stderr, "--soft_guide_matrix requires --filtered_barcodes with called cells\n");
+        return EXIT_FAILURE;
     }
     int positional_arg_count = argc - optind;
     if (positional_arg_count > 0 && (barcodeFastqFilesString != NULL || forwardFastqFilesString != NULL || reverseFastqFilesString != NULL)) {

@@ -115,7 +115,7 @@ boundary just above the cutoff, so some such reads are accepted.
 The exact prior applies the configured barcode offset and namespace
 translation and counts each original input once, including during
 bootstrap. It requires `--crAssignLegacyCbRescue 0`, which disables
-sequential updating. All three UMI modes can use it. The additional
+sequential updating. All seven UMI modes can use it. The additional
 exact-count table is allocated only when used.
 
 The [A375 and MSK comparison](FEATURE_GUIDE_AND_UMI_DECISIONS.md#barcode-rescue-and-guide-search)
@@ -362,10 +362,16 @@ total reads strictly above the configured minimum. They remain available
 when fewer than 2,000 cells are called or no guide is observed. In those
 cases the counter removes old fit files and records why it skipped fitting.
 The fit sizes each guide's likelihood table from the most merged UMIs
-supporting it in any one cell. It stops with a diagnostic if this exceeds
+supporting it in any one cell. The counter skips the optional fit if this exceeds
 1,024, or if the library averages more than 61.44 merged UMIs per observed
 cell–guide pair, which exceeds the capture grid. No counts are clipped.
-Use the ordinary integer caller for deep, low-multiplicity libraries.
+The integer and support matrices remain available. Check the status in
+`soft_summary.tsv` before reading probabilities. A `molecule_limit` warning
+identifies the cell and guide and records their one-based column and row.
+A `capture_grid_limit` warning applies to the library. Neither condition
+produces fitted matrices. Empty lines in a called-cell file are ignored.
+Standalone fits require a readable, nonempty list even with EmptyDrops
+enabled. Fit seed and iteration options require fitting to be enabled.
 
 A fit owns its parameters and scratch space. Barcode and UMI sorting,
 per-cell streams and 256 fixed reduction blocks give reproducible results

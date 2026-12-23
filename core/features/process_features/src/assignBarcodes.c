@@ -4628,6 +4628,14 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
     // Validate keys for tracing/debugging
     pf_trace_validate_keys(hashes, counts_result->barcode_to_deduped_hash);
 
+    if (sample && sample->soft_guide_matrix && !sample->soft_deferred &&
+        (!filtered_barcodes_hash || !kh_size(filtered_barcodes_hash))) {
+        fprintf(stderr, "Error: fitted guides require an explicit list of called cells\n");
+        if (error_out) *error_out = 1;
+        pf_counts_result_free(counts_result);
+        return;
+    }
+
     // Stage 3: Filter stage
     // If no external filter is provided, run EmptyDrops to determine filtered barcodes.
     // If external filter is provided, use it directly.

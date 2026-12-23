@@ -311,7 +311,7 @@ For ambiguous barcodes, `--barcode_prior matched` uses the feature-matched
 reads with valid UMIs and exact or uniquely corrected barcodes.
 `--barcode_prior exact` instead counts exact input barcodes once before
 feature and UMI validation. It cannot be combined with `--legacy-cb-rescue`.
-Both choices work with all three UMI grouping rules. For example,
+Both choices work with all seven UMI grouping rules. For example,
 `--barcode_prior exact --barcode_pseudocount 0.5 --max_barcode_mismatches 7`
 keeps unseen candidates in the posterior with half a count each.
 See [the weighting rule and STAR options](../../../docs/feature_barcodes.md#cell-barcode-rescue).

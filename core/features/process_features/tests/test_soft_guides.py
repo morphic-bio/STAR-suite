@@ -72,7 +72,7 @@ def fixture():
     return cells, bars, records
 
 
-def run(exe, root, bars, records, threads, mode, soft=True, minimum=0, seed=0, shuffle=0, keep=None):
+def run(exe, root, bars, records, threads, mode, soft=True, minimum=0, seed=0, shuffle=0, keep=None, invalid=None):
     fq = root / "fq"
     fq.mkdir(parents=True, exist_ok=True)
     (root / "panel.csv").write_text("name,sequence,pattern\n" + "".join(
@@ -96,8 +96,19 @@ def run(exe, root, bars, records, threads, mode, soft=True, minimum=0, seed=0, s
         (root / "keep").write_text("\n".join(keep) + "\n")
         cmd += ["--filtered_barcodes", root / "keep", "--source_namespace", "TRU",
                 "--target_namespace", "TRU"]
+    if invalid:
+        cmd.remove("--skip_empty_drops")
+        if invalid == "missing":
+            (root / "keep").unlink()
+        elif invalid == "empty":
+            (root / "keep").write_text(" \n\n")
+        elif invalid == "disabled":
+            cmd.remove("--soft_guide_matrix")
     proc = subprocess.run(cmd + [fq], capture_output=True, text=True, timeout=120)
-    if soft and not keep:
+    if invalid == "disabled":
+        assert proc.returncode and "require --soft_guide_matrix" in proc.stderr, proc.stderr
+        return
+    if soft and (not keep or invalid):
         assert proc.returncode and "called cells" in proc.stderr, proc.stderr
         return
     assert proc.returncode == 0, proc.stderr
@@ -122,12 +133,14 @@ def main(exe, tmp):
     cells, bars, records = fixture()
     columns = sorted(bars.values())
     run(exe, tmp / "missing", bars, records, 1, "connected")
+    for invalid in ("missing", "empty", "disabled"):
+        run(exe, tmp / ("bad-" + invalid), bars, records, 1, "unique", keep=columns, invalid=invalid)
     baseline = None
     for j, mode in enumerate(MODES):
         floor = int(mode == "unique")
         path = tmp / mode
         mex = run(exe, path, bars, records, [1, 2, 6][j % 3], mode,
-                  keep=columns, shuffle=j, minimum=floor)
+                  keep=columns + [""], shuffle=j, minimum=floor)
         assert not (mex / "soft").exists()
         soft = mex / "filtered/soft"
         assert (soft / "barcodes.txt").read_text().splitlines() == columns
@@ -186,13 +199,17 @@ def deep_counts(exe, tmp):
         assert matrix(out / "umis.mtx", columns)[bars[0], 0] == n
         q = matrix(out / "probability.mtx", columns)
         assert len(q) == 101 and all(0 <= p <= 1 for p in q.values())
-    for n, extra, message in [(1025, 100, "1024 merged UMIs"), (161, 0, "61.44")]:
-        try:
-            deep(f"outside{n}", n, extra)
-        except AssertionError as error:
-            assert message in str(error), error
-        else:
-            raise AssertionError("fit should have reported " + message)
+    for n, extra, status in [(1025, 100, "molecule_limit"), (161, 0, "capture_grid_limit")]:
+        mex = deep(f"outside{n}", n, extra)
+        out = mex / "filtered/soft"
+        meta = dict(x.split("\t") for x in (out / "soft_summary.tsv").read_text().splitlines())
+        assert meta["status"] == status and int(meta["raw_umis"]) == n + extra
+        if status == "molecule_limit":
+            assert int(meta["cell_column"]) == columns.index(bars[0]) + 1 and meta["guide_row"] == "1"
+        assert (mex / "matrix.mtx").is_file() and (mex / "filtered/matrix.mtx").is_file()
+        assert matrix(out / "umis.mtx", columns)[bars[0], 0] == n
+        assert not any((out / f).exists() for f in ("presence.mtx", "probability.mtx", "guide_model.tsv"))
+        assert not (mex / ".pf-guide-votes.tmp").exists()
     print("PASS per-guide table bounds, absent guides and capture limit")
 
 

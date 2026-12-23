@@ -73,6 +73,12 @@ struct Rng {
 };
 
 // Parameters, tables and scratch belong to one fit. Never use signgam.
+// Only limits of the optional model may skip a fit. Invalid input, numerical
+// failures and I/O errors still propagate to the caller.
+struct FitLimit {
+    const char *status;
+    int cell = -1, guide = -1;
+};
 class GuideFit {
     const int G, threads;
     static double log_gamma(double v) {
@@ -159,10 +165,13 @@ class GuideFit {
                 V po(length);
                 po[0] = exp(-l);
                 for (int n = 1; n < length; ++n)
-                    po[n] = po[n - 1] * l / n;
+                    po[n] = l > 700 ? exp(-l + n * log(l) - log_gamma(n + 1.))
+                                    : po[n - 1] * l / n;
                 for (int n = 0; n < length; ++n) {
                     double t = 0, e = 0;
-                    for (int i = 0; i <= n && i <= 30; ++i) {
+                    // The background cannot contribute more than the observed
+                    // total. Sum its entire conditional support even for deep guides.
+                    for (int i = 0; i <= n; ++i) {
                         t += nb[n - i] * po[i];
                         e += i * nb[n - i] * po[i];
                     }
@@ -449,7 +458,7 @@ class GuideFit {
                     sort(touched.begin(), touched.end());
                     for (int g : touched) {
                         if (++mentions[g] > MAX_MOLECULES)
-                            throw range_error("more than 1024 merged UMIs support one guide in a cell");
+                            throw FitLimit{"molecule_limit", c, g};
                         starts[g + 1] = max(starts[g + 1], size_t(mentions[g]) + 2);
                         molecule_max = max(molecule_max, mentions[g]);
                         E.push_back({g, count[g], 1});
@@ -475,8 +484,7 @@ class GuideFit {
         // Even assigning a distinct origin to every observed cell/guide pair
         // would require capture beyond the fitted grid in this library.
         if (L.size() > 61.44 * supported)
-            throw range_error(
-                "mean molecules per observed cell/guide exceed the fitted capture grid (61.44)");
+            throw FitLimit{"capture_grid_limit"};
         if (p != size)
             throw range_error("guide cell index outside cell list");
         for (int g = 0; g < G; ++g)
@@ -767,9 +775,10 @@ double presence(const GuideFit::Row &r) {
     return max(0., (r.q - r.u) / (1 - r.u));
 }
 } // namespace
-extern "C" int pf_fit_guides(const char *directory, int cells, int guides,
+static int fit_guides(const char *directory, int cells, int guides,
                              pf_guide_observation *data, size_t size,
-                             const pf_guide_options *options, uint16_t min_counts) {
+                             const pf_guide_options *options, uint16_t min_counts,
+                             const vector<string> *labels, const char *const *names) {
     try {
         if (!directory || !options || cells <= 0 || guides <= 0 || guides > INT_MAX / M ||
             (!data && size) || options->iterations < 1 || options->iterations > 100000 ||
@@ -786,8 +795,27 @@ extern "C" int pf_fit_guides(const char *directory, int cells, int guides,
                              : !size                    ? "no_guide_reads"
                                                         : "fitted";
         size_t entries = 0, kept = 0;
+        int limit_cell = -1, limit_guide = -1;
         if (cells >= PF_GUIDE_MIN_CELLS && size) {
-            fit.run(data, size, cells, o);
+            try {
+                fit.run(data, size, cells, o);
+            } catch (const FitLimit &limit) {
+                status = limit.status;
+                limit_cell = limit.cell;
+                limit_guide = limit.guide;
+                fprintf(stderr, "[pf-soft] WARNING: %s fit skipped (%s)", directory, status);
+                if (limit_cell >= 0) {
+                    fprintf(stderr, " cell %d guide %d exceed 1024 merged UMIs",
+                            limit_cell + 1, limit_guide + 1);
+                    if (labels && names)
+                        fprintf(stderr, " (%s, %s)", labels->at(limit_cell).c_str(), names[limit_guide]);
+                } else {
+                    fprintf(stderr, " mean exceeds 61.44 merged UMIs per observed cell/guide");
+                }
+                fprintf(stderr, "\n");
+            }
+        }
+        if (strcmp(status, "fitted") == 0) {
             for (const auto &cell : fit.rows)
                 for (const auto &r : cell) {
                     ++entries;
@@ -809,14 +837,16 @@ extern "C" int pf_fit_guides(const char *directory, int cells, int guides,
         } else {
             // write_support has grouped these votes, but this entry point can
             // also be called directly with unsorted observations.
+            fit.raw = 0;
             if (size)
                 sort(data, data + size, [](const auto &a, const auto &b) {
                     return tie(a.cell, a.umi) < tie(b.cell, b.umi);
                 });
             for (size_t i = 0; i < size; ++i)
                 fit.raw += !i || data[i].cell != data[i - 1].cell || data[i].umi != data[i - 1].umi;
-            fprintf(stderr, "[pf-soft] fit skipped (%s), %d called cells, minimum %d\n", status,
-                    cells, PF_GUIDE_MIN_CELLS);
+            if (!size || cells < PF_GUIDE_MIN_CELLS)
+                fprintf(stderr, "[pf-soft] fit skipped (%s), %d called cells, minimum %d\n", status,
+                        cells, PF_GUIDE_MIN_CELLS);
         }
         write_file(dir + "soft_summary.tsv", [&](FILE *fp) {
             fprintf(fp,
@@ -825,6 +855,8 @@ extern "C" int pf_fit_guides(const char *directory, int cells, int guides,
                     PF_SOFT_GUIDE_RULE, status, (unsigned long long)o.seed, o.iterations,
                     PF_GUIDE_SWEEPS, cells, guides, min_counts);
             fprintf(fp, "raw_umis\t%zu\nminimum_cells\t%d\n", fit.raw, PF_GUIDE_MIN_CELLS);
+            if (limit_cell >= 0)
+                fprintf(fp, "cell_column\t%d\nguide_row\t%d\n", limit_cell + 1, limit_guide + 1);
             if (!fit.rows.empty())
                 fprintf(
                     fp,
@@ -891,6 +923,12 @@ void write_support(const string &dir, int cells, int guides, vector<pf_guide_obs
     }
 }
 } // namespace
+extern "C" int pf_fit_guides(const char *directory, int cells, int guides,
+                             pf_guide_observation *data, size_t size,
+                             const pf_guide_options *options, uint16_t min_counts) {
+    return fit_guides(directory, cells, guides, data, size, options, min_counts, nullptr, nullptr);
+}
+
 extern "C" int pf_finish_guides(const char *source, const char *directory,
                                 const char *const *labels, size_t nc, const char *const *names,
                                 int guides) {
@@ -938,8 +976,8 @@ extern "C" int pf_finish_guides(const char *source, const char *directory,
                 fprintf(fp, "%s\n", names[i]);
         });
         write_support(dir, nc, guides, obs, e.min_counts);
-        if (pf_fit_guides(directory, int(nc), guides, obs.data(), obs.size(), &e.options,
-                          e.min_counts))
+        if (fit_guides(directory, int(nc), guides, obs.data(), obs.size(), &e.options,
+                       e.min_counts, &cells, names))
             return -1;
         if (remove(source))
             throw runtime_error("cannot remove temporary guide votes");

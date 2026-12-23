@@ -17,6 +17,9 @@ def check(counter, caller, root):
                "--threads", "2", "--consumer-threads", "2", "--search-threads", "1",
                "--umi-dedup", "corroborated", "--soft-guide-matrix",
                "--guide-fit-iterations", "2", "--guide-fit-seed", "29"]
+    absent = [a for a in command if a not in ("--filtered-barcodes", root / "keep", "--skip-empty-drops")]
+    p = subprocess.run(absent, capture_output=True, text=True, timeout=30)
+    assert p.returncode and "--filtered-barcodes" in p.stderr, p.stderr
     for args in [[], ["--source-namespace", "TRU"], ["--target-namespace", "bad"]]:
         p = subprocess.run(command + args, capture_output=True, text=True, timeout=30)
         assert p.returncode and "namespace" in p.stderr, p.stderr

@@ -2242,6 +2242,13 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
         exitWithError("ERROR: --crAssignSoftGuideMatrix must be 0 or 1\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
+    if (!pfMulti.crAssignSoftGuideMatrix) {
+        for (const auto *p : parArray)
+            if (p->inputLevel > 0 && (p->nameString == "crAssignGuideFitSeed" ||
+                                      p->nameString == "crAssignGuideFitIterations"))
+                exitWithError("ERROR: guide fit options require --crAssignSoftGuideMatrix 1\n",
+                              std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
     pf_umi_mode umiMode = PF_UMI_CONNECTED;
     if (pf_parse_umi_mode(pfMulti.crAssignUmiDedup.c_str(), &umiMode)) {
         exitWithError("ERROR: --crAssignUmiDedup must be connected, legacy, unique, corroborated, quality, quality-drop or weighted\n",
