@@ -33,7 +33,7 @@ In `star_feature_call` without `--compat-perturb` and in the C API,
 unique, corroborated, quality-drop, quality and weighted include single-read groups by default. Connected and legacy
 retain their two-read minimum there. STAR, assignBarcodes and
 `star_feature_call --compat-perturb` include single reads by default
-in all six modes.
+in all seven modes.
 
 See [guide assignment](feature_barcodes.md#deterministic-guide-assignment)
 for mixed libraries, standalone commands, C API and reproducibility.
@@ -44,7 +44,9 @@ Enable `--crAssignSoftGuideMatrix 1`, `--soft_guide_matrix` or
 `--soft-guide-matrix` to fit called cells separately in each guide
 library. The [guide](feature_barcodes.md#fractional-guide-matrices)
 covers the probability and exposure matrices in `filtered/soft/`,
-the seed, iterations and small-library behaviour. Integer counts
+the seed, iterations and small-library behaviour. In `star_feature_call`,
+set `--source-namespace` and `--target-namespace` for an explicit
+list of called cells with fitted extraction. Integer counts
 and defaults are unchanged.
 
 ### Large feature libraries

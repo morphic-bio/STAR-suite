@@ -327,6 +327,13 @@ The complete sorted cell list includes cells without guide reads.
 | star_feature_call | --soft-guide-matrix | --guide-fit-seed | --guide-fit-iterations |
 | C API before pf_init | pf_config_set_soft_guide_matrix(cfg, 1) | pf_config_set_guide_fit(cfg, seed, iterations) | same call |
 
+For an explicit called-cell list in star_feature_call, pass
+`--filtered-barcodes FILE --source-namespace TRU --target-namespace TRU`
+when both the list and the output use TRU. Set either namespace to NXT
+when appropriate. The counter translates the list at input if the two
+namespaces differ. Fitted extraction requires both settings for an
+explicit list. In assignBarcodes use the corresponding underscore options.
+
 The default seed is 1. The fit uses 50 Monte Carlo EM iterations (allowed
 range 1 to 100,000) and averages 100 final Gibbs sweeps after burn-in.
 The model combines guide abundance and cell uptake, negative binomial
