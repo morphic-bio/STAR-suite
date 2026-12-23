@@ -473,6 +473,9 @@ static void applyAssignOptions(pf_config* cfg, const AssignOptions& options) {
     }
     if (options.softGuideMatrix) {
         pf_config_set_soft_guide_matrix(cfg, 1);
+        if (pf_config_set_guide_fit(cfg, options.guideFitSeed, options.guideFitIterations))
+            throw runtime_error("Invalid guide fit settings");
+        if (options.filteredBarcodesPath.empty()) pf_config_defer_guide_fit(cfg);
     }
     if (options.skipQcOutputs) {
         pf_config_set_skip_qc_outputs(cfg, 1);
@@ -1012,6 +1015,11 @@ static void writeApiRunSummary(const string& assignOut,
     out << "maxHammingDistance=" << options.maxHammingDistance << "\n";
     out << "featureConstantOffset=" << options.featureConstantOffset << "\n";
     out << "limitSearch=" << options.limitSearch << "\n";
+    if (options.softGuideMatrix) {
+        out << "guideFitRule=" << PF_SOFT_GUIDE_RULE << "\n";
+        out << "guideFitSeed=" << options.guideFitSeed << "\n";
+        out << "guideFitIterations=" << options.guideFitIterations << "\n";
+    }
     out << "umiDedup=" << pf_umi_name(options.umiPolicy.mode) << "\n";
     out << "umiDedupRule=" << pf_umi_rule(options.umiPolicy.mode) << "\n";
     if (pf_umi_uses_seed(options.umiPolicy.mode))

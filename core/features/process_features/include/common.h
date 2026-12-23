@@ -3,6 +3,7 @@
 
 #include "../../feature_packed.h"
 #include "pf_umi_rule.h"
+#include "pf_guide_fit.h"
 #include <ctype.h>
 #include <getopt.h>
 #include "khash_wrapper.h"
@@ -295,7 +296,8 @@ typedef struct sample_args {
     uint16_t stringency;
     pf_umi_policy umi_policy;
     uint16_t min_counts;
-    int soft_guide_matrix;
+    int soft_guide_matrix, soft_deferred;
+    pf_guide_options guide_options;
     int read_buffer_lines;
     int average_read_length;
     int barcode_constant_offset;

@@ -19,39 +19,21 @@ def case(*groups):
     return [(umi, guide, n) for umi, guides in groups for guide, n in guides.items()]
 
 
-# name: (observations, {guide: (expected, presence)})
 CASES = {
-    "four_three_two": (case((U1, {0: 4, 1: 3, 2: 2})),
-                       {0: (4 / 9, 4 / 9), 1: (3 / 9, 1 - (1 - 3 / 9)), 2: (2 / 9, 1 - (1 - 2 / 9))}),
-    "tie": (case((U1, {0: 4, 2: 4})), {0: (0.5, 0.5), 2: (0.5, 0.5)}),
-    "alone": (case((U1, {2: 3})), {2: (1.0, 1.0)}),
-    "neighbors_one_guide": (case((U1, {2: 1}), (U1_NEIGHBOR, {2: 1})), {2: (2.0, 1.0)}),
-    "neighbors_two_guides": (case((U1, {2: 1}), (U1_NEIGHBOR, {3: 5})),
-                             {2: (1.0, 1.0), 3: (1.0, 1.0)}),
-    "two_half_umis": (case((U1, {0: 1, 2: 1}), (U2, {0: 2, 3: 2})),
-                      {0: (1.0, 0.75), 2: (0.5, 0.5), 3: (0.5, 0.5)}),
-    "three_thirds": (case((U1, {0: 1, 1: 1, 2: 1}), (U2, {0: 1, 1: 2}), (U3, {0: 2, 3: 4})),
-                     None),
-    "one_element_one_umi": (case((U1, {0: 3, 1: 3})), {0: (0.5, 0.5), 1: (0.5, 0.5)}),
+    "shared": (case((U1, {0: 4, 1: 3, 2: 2})), None),
+    "tie": (case((U1, {0: 4, 2: 4})), None),
+    "neighbors": (case((U1, {2: 1}), (U1_NEIGHBOR, {2: 1})), None),
+    "empty": ([], None),
 }
 
 
 def reference(observations, minimum):
-    """The definition, adding and multiplying by group size and then reads."""
-    totals, shares = {}, {}
-    for umi, _, n in observations:
-        totals[umi] = totals.get(umi, 0) + n
-    for umi, guide, n in observations:
-        if totals[umi] > minimum:
-            shares.setdefault(guide, []).append((totals[umi], n))
-    result = {}
-    for guide, values in shares.items():
-        total, miss = 0.0, 1.0
-        for size, n in sorted(values):
-            total += n / size
-            miss *= 1.0 - n / size
-        result[guide] = (total, 1.0 - miss)
-    return result
+    expected = {}
+    for umi, guide, reads in observations:
+        total = sum(n for u, _, n in observations if u == umi)
+        if total > minimum:
+            expected[guide] = expected.get(guide, 0.0) + reads / total
+    return expected
 
 
 def barcodes(n):
@@ -68,10 +50,10 @@ def barcodes(n):
 def fixture():
     cells = dict(CASES)
     # A read whose barcode carries one error joins the listed cell.
-    cells["rescued_barcode"] = (case((U1, {2: 1, 3: 1})), {2: (0.5, 0.5), 3: (0.5, 0.5)})
+    cells["rescued_barcode"] = (case((U1, {2: 1, 3: 1})), None)
     # Filler cells give several workers something to interleave.
     rng = random.Random(11)
-    for i in range(1500):
+    for i in range(2000):
         groups = []
         for _ in range(rng.randint(1, 6)):
             umi = "".join(rng.choices("ACGT", k=12))
@@ -92,7 +74,7 @@ def fixture():
 
 def run(exe, root, bars, records, threads, mode, soft=True, minimum=0, seed=0, shuffle=0, keep=None):
     fq = root / "fq"
-    fq.mkdir(parents=True)
+    fq.mkdir(parents=True, exist_ok=True)
     (root / "panel.csv").write_text("name,sequence,pattern\n" + "".join(
         f"g{i},{s},ACGT(BC)TAGC\n" for i, s in enumerate(GUIDES)))
     (root / "wl").write_text("\n".join(bars.values()) + "\n")
@@ -109,12 +91,15 @@ def run(exe, root, bars, records, threads, mode, soft=True, minimum=0, seed=0, s
            "--guide_anchor", "exact", "--skip_empty_drops", "--skip_heatmaps",
            "--skip_qc_outputs", "--umi_dedup", mode, "--umi_seed", str(seed)]
     if soft:
-        cmd.append("--soft_guide_matrix")
+        cmd += ["--soft_guide_matrix", "--guide_fit_iterations", "2", "--guide_fit_seed", "29"]
     if keep:
         (root / "keep").write_text("\n".join(keep) + "\n")
         cmd += ["--filtered_barcodes", root / "keep", "--source_namespace", "TRU",
                 "--target_namespace", "TRU"]
     proc = subprocess.run(cmd + [fq], capture_output=True, text=True, timeout=120)
+    if soft and not keep:
+        assert proc.returncode and "called cells" in proc.stderr, proc.stderr
+        return
     assert proc.returncode == 0, proc.stderr
     return root / "out/fq"
 
@@ -133,84 +118,54 @@ def files(directory):
     return {p.name: p.read_bytes() for p in sorted(directory.iterdir())}
 
 
-def check_values(mex, cells, bars, minimum):
-    columns = (mex / "soft/barcodes.txt").read_text().splitlines()
-    assert columns == sorted(columns)
-    reads = matrix(mex / "soft/reads.mtx", columns)
-    umi_counts = matrix(mex / "soft/umis.mtx", columns)
-    for name, kind in (("expected", "real"), ("presence", "real"), ("reads", "integer"), ("umis", "integer")):
-        head = (mex / f"soft/{name}.mtx").read_text().split("\n", 1)[0]
-        assert head == f"%%MatrixMarket matrix coordinate {kind} general", head
-    expected = matrix(mex / "soft/expected.mtx", columns)
-    presence = matrix(mex / "soft/presence.mtx", columns)
-    assert expected.keys() == presence.keys()
-    want, umis, support = {}, 0, {}
-    for name, (observations, hand) in cells.items():
-        values = reference(observations, minimum)
-        if hand and not minimum:
-            assert values.keys() == hand.keys(), name
-            for guide, pair in hand.items():
-                assert all(abs(a - b) < 1e-15 for a, b in zip(values[guide], pair)), (name, guide)
-        totals = {}
-        for umi, _, n in observations:
-            totals[umi] = totals.get(umi, 0) + n
-        umis += sum(total > minimum for total in totals.values())
-        for guide, pair in values.items():
-            want[bars[name], guide] = pair
-        for umi, guide, n in observations:
-            if totals[umi] > minimum:
-                have = support.get((bars[name], guide), (0, 0))
-                support[bars[name], guide] = (have[0] + n, have[1] + 1)
-    assert {k: (reads[k], umi_counts[k]) for k in reads} == support
-    assert {k: (expected[k], presence[k]) for k in expected} == want
-    assert all(0 < v <= 1 for v in presence.values())
-    summary = dict(line.split("\t") for line in (mex / "soft/soft_summary.tsv").read_text().splitlines())
-    assert summary["rule"] == "identical_read_share_v1" and int(summary["min_counts"]) == minimum
-    assert int(summary["qualified_umis"]) == umis
-    assert int(summary["entries"]) == len(want) and int(summary["cells"]) == len(columns)
-    assert abs(float(summary["total_expected"]) - umis) < 1e-7 * umis
-    return len(want), umis
-
-
 def main(exe, tmp):
     cells, bars, records = fixture()
-    reference_soft = None
-    for mode in MODES:
-        on = run(exe, tmp / f"{mode}-on", bars, records, 2, mode)
-        off = run(exe, tmp / f"{mode}-off", bars, records, 2, mode, soft=False)
-        assert not (off / "soft").exists()
-        names = {p.name for p in off.iterdir()}
-        assert names == {p.name for p in on.iterdir()} - {"soft"}
-        entries, umis = check_values(on, cells, bars, 0)
-        reference_soft = reference_soft or files(on / "soft")
-        assert files(on / "soft") == reference_soft, mode
-    print(f"PASS hand-made and {len(cells)} cells: {entries} entries, {umis} UMIs, same in all six modes")
-    for threads in (1, 2, 6):
-        for shuffle in (0, 3, 4):
-            mex = run(exe, tmp / f"order-{threads}-{shuffle}", bars, records, threads,
-                      "connected", shuffle=shuffle)
-            assert files(mex / "soft") == reference_soft, (threads, shuffle)
-    print("PASS identical bytes for 1, 2 and 6 workers and shuffled reads")
-    for minimum in (1, 4):
-        mex = run(exe, tmp / f"min-{minimum}", bars, records, 2, "unique", minimum=minimum)
-        entries, umis = check_values(mex, cells, bars, minimum)
-        print(f"PASS minimum read support {minimum}: {entries} entries, {umis} UMIs")
-
-
-def filtered(exe, tmp):
-    cells, bars, records = fixture()
-    keep = list(bars.values())[::2]
-    on = run(exe, tmp / "filtered-on", bars, records, 2, "unique", keep=keep)
-    off = run(exe, tmp / "filtered-off", bars, records, 2, "unique", soft=False, keep=keep)
-    assert not (off / "filtered/soft").exists()
-    columns = (on / "soft/barcodes.txt").read_text().splitlines()
-    subset = (on / "filtered/soft/barcodes.txt").read_text().splitlines()
-    assert subset == sorted(set(columns) & set(keep)) and subset
-    for name in ("expected.mtx", "presence.mtx", "reads.mtx", "umis.mtx"):
-        raw = matrix(on / "soft" / name, columns)
-        assert matrix(on / "filtered/soft" / name, subset) == {
-            key: value for key, value in raw.items() if key[0] in set(subset)}
-    print(f"PASS filtered matrices hold {len(subset)} of {len(columns)} cells with the raw values")
+    columns = sorted(bars.values())
+    run(exe, tmp / "missing", bars, records, 1, "connected")
+    baseline = None
+    for j, mode in enumerate(MODES):
+        floor = int(mode == "unique")
+        path = tmp / mode
+        mex = run(exe, path, bars, records, [1, 2, 6][j % 3], mode,
+                  keep=columns, shuffle=j, minimum=floor)
+        assert not (mex / "soft").exists()
+        soft = mex / "filtered/soft"
+        assert (soft / "barcodes.txt").read_text().splitlines() == columns
+        meta = dict(x.split("\t") for x in (soft / "soft_summary.tsv").read_text().splitlines())
+        assert meta["rule"] == "fitted_presence_v1" and meta["status"] == "fitted"
+        assert meta["iterations"] == "2" and meta["seed"] == "29" and meta["sweeps"] == "100"
+        assert int(meta["merged_umis"]) > 0
+        keep = ("guide_model.tsv", "probability.mtx", "presence.mtx")
+        actual = {k: (soft / k).read_bytes() for k in keep}
+        baseline = baseline or actual
+        assert actual == baseline
+        q = matrix(soft / "probability.mtx", columns)
+        adjusted = matrix(soft / "presence.mtx", columns)
+        assert all(0 <= x <= 1 for x in q.values())
+        assert adjusted and all(.01 < x <= 1 for x in adjusted.values())
+        assert q.keys() == {(bars[name], g) for name, (obs, _) in cells.items() for _, g, _ in obs}
+        expected = matrix(soft / "expected.mtx", columns)
+        reads = matrix(soft / "reads.mtx", columns)
+        umis = matrix(soft / "umis.mtx", columns)
+        want = {}
+        for name, (obs, _) in cells.items():
+            for g, v in reference(obs, floor).items():
+                key = bars[name], g
+                want[key] = v
+                counts = [n for u, h, n in obs if h == g and
+                          sum(r for t, _, r in obs if t == u) > floor]
+                assert (reads[key], umis[key]) == (sum(counts), len(counts))
+        assert expected.keys() == reads.keys() == umis.keys() == want.keys()
+        assert all(abs(expected[k] - v) < 1e-12 for k, v in want.items())
+        if j == 0:
+            off = run(exe, tmp / "off", bars, records, 1, mode, soft=False, keep=columns)
+            for m in (Path("matrix.mtx"), Path("filtered/matrix.mtx")):
+                assert (mex / m).read_bytes() == (off / m).read_bytes()
+            run(exe, path, bars, records, 1, mode, keep=columns[:1999])
+            assert not any((soft / k).exists() for k in keep)
+            assert "too_few_cells" in (soft / "soft_summary.tsv").read_text()
+            assert (soft / "reads.mtx").is_file()
+    print("PASS fitted guide outputs, empty cells, integer isolation, support and stale cleanup")
 
 
 def draws(exe, tmp):
@@ -222,11 +177,11 @@ def draws(exe, tmp):
     expected = reference(observations, 0)
     total = [0] * len(GUIDES)
     for seed in range(1, 201):
-        mex = run(exe, tmp / f"draw-{seed}", bars, records, 1, "weighted", seed=seed)
+        mex = run(exe, tmp / f"draw-{seed}", bars, records, 1, "weighted", seed=seed, soft=False)
         columns = (mex / "barcodes.txt").read_text().splitlines()
         for (_, guide), value in matrix(mex / "matrix.mtx", columns, ordered=False).items():
             total[guide] += value
-    for guide, (want, _) in sorted(expected.items()):
+    for guide, want in sorted(expected.items()):
         mean = total[guide] / 200
         shares = []
         for umi in (U1, U2, U3):
@@ -243,5 +198,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pf-soft-") as folder:
         exe, tmp = Path(sys.argv[1]).resolve(), Path(folder)
         main(exe, tmp)
-        filtered(exe, tmp)
         draws(exe, tmp)

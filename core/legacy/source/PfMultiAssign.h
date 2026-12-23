@@ -5,6 +5,7 @@
 #include "PfMultiConfig.h"
 #include "pf_split_read.h"
 #include "pf_umi_rule.h"
+#include "pf_guide_fit.h"
 #include "ThreadControl.h"
 
 /**
@@ -51,6 +52,8 @@ struct AssignOptions {
     int autodetectChemistryMinHits = 50;
     bool probeOnly = false;
     bool skipQcOutputs = false;
+    uint64_t guideFitSeed = 1;
+    int guideFitIterations = PF_GUIDE_ITERATIONS;
     bool softGuideMatrix = false; // fractional guide matrices; guide libraries only
     bool allowUnionWhitelist = false;
     string sourceNamespace = "UNKNOWN";

@@ -2210,7 +2210,7 @@ static void writeSoftLines(const string& path, const vector<string>& lines) {
 // The counter writes text axes. Add the barcodes.tsv and features.tsv that
 // sit beside the integer matrix, in the same barcode namespace.
 static void writeSoftGuideStubs(const string& mexDir, const string& whitelistPath) {
-    for (const string& dir : {mexDir, mexDir + "/filtered"}) {
+    for (const string& dir : {mexDir + "/filtered"}) {
         const string softDir = dir + "/soft";
         struct stat st;
         if (stat((softDir + "/barcodes.txt").c_str(), &st) != 0) {
@@ -2221,94 +2221,38 @@ static void writeSoftGuideStubs(const string& mexDir, const string& whitelistPat
                                              true, whitelistPath)) {
             throw runtime_error("Failed to write soft guide barcodes.tsv: " + softDir);
         }
-        writeSoftLines(softDir + "/features.tsv", readSoftLines(dir + "/features.tsv"));
+        writeSoftLines(softDir + "/features.tsv", readSoftLines(mexDir + "/features.tsv"));
     }
 }
 
-// Cell subset of a soft matrix directory. Values are copied as text.
-static void writeSoftGuideSubset(const string& mexDir,
-                                 const std::function<bool(const string&, const string&)>& keep,
-                                 ofstream& logStream) {
-    const string source = mexDir + "/soft";
-    const string target = mexDir + "/filtered/soft";
-    const vector<string> native = readSoftLines(source + "/barcodes.txt");
-    const vector<string> mex = readSoftLines(source + "/barcodes.tsv");
-    if (native.size() != mex.size()) {
-        throw runtime_error("Soft guide barcode files differ in length: " + source);
+// Fit after Solo. Use the complete RNA axis, including barcodes with zero guide reads.
+static void fitDeferredGuides(const string& mexDir, const vector<string>& called,
+                              const string& featureNamespace, const string& whitelistPath) {
+    const string dir = mexDir + "/filtered/soft";
+    if (mkdir(dir.c_str(), 0777) && errno != EEXIST)
+        throw runtime_error("Cannot create " + dir);
+    vector<string> cells;
+    std::unordered_map<string, string> mapped, reverse;
+    if (PfMultiMexStub::parseWhitelistOutputMap(whitelistPath, mapped)) {
+        for (const auto& kv : mapped)
+            if (!reverse.emplace(kv.second, kv.first).second)
+                throw runtime_error("Nonunique output barcode for guide fitting");
     }
-    vector<size_t> column(native.size(), 0);
-    vector<string> keptNative, keptMex;
-    for (size_t i = 0; i < native.size(); ++i) {
-        if (keep(native[i], mex[i])) {
-            keptNative.push_back(native[i]);
-            keptMex.push_back(mex[i]);
-            column[i] = keptNative.size();
-        }
+    for (const auto& value : called) {
+        const string bc = stripBarcodeSuffix(upperCopy(value));
+        const auto it = reverse.find(bc);
+        // Complementing the two namespace bases is its own inverse.
+        cells.push_back(it == reverse.end() ? normalizeBarcodeToTru(bc, featureNamespace) : it->second);
     }
-    if (mkdir(target.c_str(), 0777) != 0 && errno != EEXIST) {
-        throw runtime_error("Failed to create " + target);
-    }
-    writeSoftLines(target + "/barcodes.txt", keptNative);
-    writeSoftLines(target + "/barcodes.tsv", keptMex);
-    writeSoftLines(target + "/features.txt", readSoftLines(source + "/features.txt"));
-    writeSoftLines(target + "/features.tsv", readSoftLines(source + "/features.tsv"));
-
-    size_t entries = 0;
-    double totalExpected = 0.0;
-    for (const string& name : {string("expected.mtx"), string("presence.mtx"),
-                               string("reads.mtx"), string("umis.mtx")}) {
-        const vector<string> lines = readSoftLines(source + "/" + name);
-        vector<string> kept;
-        string features;
-        size_t i = 0;
-        for (; i < lines.size() && !lines[i].empty() && lines[i][0] == '%'; ++i) {
-        }
-        const vector<string> header(lines.begin(), lines.begin() + i);
-        std::istringstream(lines.at(i)) >> features;
-        for (++i; i < lines.size(); ++i) {
-            std::istringstream fields(lines[i]);
-            string row, value;
-            size_t col = 0;
-            if (!(fields >> row >> col >> value) || col < 1 || col > column.size()) {
-                throw runtime_error("Malformed soft guide matrix: " + source + "/" + name);
-            }
-            if (!column[col - 1]) {
-                continue;
-            }
-            kept.push_back(row + " " + std::to_string(column[col - 1]) + " " + value);
-            if (name == "expected.mtx") {
-                totalExpected += std::strtod(value.c_str(), nullptr);
-            }
-        }
-        entries = kept.size();
-        vector<string> out = header;
-        out.push_back(features + " " + std::to_string(keptNative.size()) + " " + std::to_string(entries));
-        out.insert(out.end(), kept.begin(), kept.end());
-        writeSoftLines(target + "/" + name, out);
-    }
-
-    vector<string> summary = readSoftLines(source + "/soft_summary.tsv");
-    for (auto& line : summary) {
-        const string key = line.substr(0, line.find('\t'));
-        std::ostringstream value;
-        value.precision(17);
-        if (key == "cells") {
-            value << keptNative.size();
-        } else if (key == "entries") {
-            value << entries;
-        } else if (key == "qualified_umis") {
-            // The shares of one UMI add to one.
-            value << std::llround(totalExpected);
-        } else if (key == "total_expected") {
-            value << totalExpected;
-        } else {
-            continue;
-        }
-        line = key + "\t" + value.str();
-    }
-    writeSoftLines(target + "/soft_summary.tsv", summary);
-    logStream << "NOTICE: wrote filtered soft guide matrices for " << mexDir
-              << " (barcodes=" << keptNative.size() << ", entries=" << entries << ")\n";
+    vector<const char*> barcodes, names;
+    auto features = readSoftLines(mexDir + "/features.txt");
+    for (const auto& x : cells) barcodes.push_back(x.c_str());
+    for (const auto& x : features) names.push_back(x.c_str());
+    const string votes = mexDir + "/" PF_GUIDE_TEMP;
+    if (pf_finish_guides(votes.c_str(), dir.c_str(), barcodes.data(), barcodes.size(),
+                         names.data(), (int)names.size()))
+        throw runtime_error("Failed to fit guides in " + mexDir);
+    writeSoftGuideStubs(mexDir, whitelistPath);
 }
 
 static void writeDeferredFilteredAssignOutputForMexDir(const string& mexDir,
@@ -2367,15 +2311,8 @@ static void writeDeferredFilteredAssignOutputForMexDir(const string& mexDir,
     if (system(resetCmd.c_str()) != 0) {
         throw runtime_error("Failed to reset deferred filtered assign output dir: " + filteredDir);
     }
-    if (softGuideMatrix) {
-        // Select by the cell list: a cell can have shares and no integer count.
-        writeSoftGuideSubset(mexDir, [&](const string& native, const string& mex) {
-            const string nativeBarcode = stripBarcodeSuffix(upperCopy(native));
-            const string mexBarcode = stripBarcodeSuffix(upperCopy(mex));
-            return filteredSet.count(nativeBarcode) || filteredSet.count(mexBarcode)
-                || filteredSet.count(normalizeBarcodeToTru(mexBarcode, featureBarcodeNamespace));
-        }, logStream);
-    }
+    if (softGuideMatrix)
+        fitDeferredGuides(mexDir, filteredGexBarcodes, featureBarcodeNamespace, whitelistPath);
     if (subsetBarcodes.empty()) {
         logStream << "WARNING: deferred filtered assign output for " << mexDir
                   << " matched zero GEX barcodes\n";
@@ -2588,6 +2525,8 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
         if (pf_parse_umi_mode(P.pfMulti.crAssignUmiDedup.c_str(), &assignOpts.umiPolicy.mode))
             throw std::runtime_error("Invalid feature UMI mode");
         assignOpts.umiPolicy.seed = P.pfMulti.crAssignUmiSeed;
+        assignOpts.guideFitSeed = P.pfMulti.crAssignGuideFitSeed;
+        assignOpts.guideFitIterations = P.pfMulti.crAssignGuideFitIterations;
         if (pf_umi_uses_raw(assignOpts.umiPolicy.mode) &&
             std::none_of(prepared.featureLibraries.begin(), prepared.featureLibraries.end(),
                          [](const PfPreparedFeatureLibrary& lib) {
@@ -3620,7 +3559,7 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
                         + ", assign_out=" + source.mexDir);
                 }
             }
-            if (run.softGuideMatrix) {
+            if (run.softGuideMatrix && phase->usedExplicitAssignFilteredBarcodes) {
                 for (const auto& source : mexSources) {
                     writeSoftGuideStubs(source.mexDir, whitelistPath);
                 }
@@ -4087,6 +4026,8 @@ int finalizePfMultiConfig(Parameters& P,
 
         if (!assignPhase->usedExplicitAssignFilteredBarcodes) {
             for (const auto& run : featureRuns) {
+                if (run.softGuideMatrix && (!useFilteredGex || filteredGexBarcodes.empty()))
+                    throw runtime_error("Fitted guides require called RNA cells or explicit filtered barcodes");
                 writeDeferredFilteredAssignOutput(
                     run.assignOut, filteredGexBarcodes, run.featureMexOutputNamespace,
                     run.barcodeOutputMapPath.empty()

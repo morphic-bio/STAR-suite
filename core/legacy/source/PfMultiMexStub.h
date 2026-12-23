@@ -2,6 +2,7 @@
 #define PF_MULTI_MEX_STUB_H
 
 #include "IncludeDefine.h"
+#include <unordered_map>
 
 /**
  * @file PfMultiMexStub.h
@@ -15,6 +16,7 @@
  */
 
 namespace PfMultiMexStub {
+bool parseWhitelistOutputMap(const string& whitelistPath, std::unordered_map<string, string>& outMap);
 
 /**
  * @struct FeatureRow

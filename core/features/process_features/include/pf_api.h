@@ -19,6 +19,7 @@
 
 #include "pf_bgzf_input.h"
 #include "pf_umi_rule.h"
+#include "pf_guide_fit.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -161,12 +162,11 @@ void pf_config_set_stringency(pf_config *config, int stringency);
  * Returns 0 on success, -1 for an invalid mode or seed. */
 int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed);
 /** Enable legacy feature UMI correction and a unique-maximum vote (default off). */
-/* Also write fractional guide matrices in a soft/ directory beside each
- * integer matrix. Off by default. Enable for guide libraries read from
- * sequence only; the integer outputs do not change. presence.mtx is computed
- * from read shares (identical_read_share_v1). It is not a calibrated
- * probability and can be too high where many guides share UMIs. */
+/* Optional per-library fit on called guide cells. The integer matrices are unchanged. */
 void pf_config_set_soft_guide_matrix(pf_config *config, int enable);
+int pf_config_set_guide_fit(pf_config *config, uint64_t seed, int iterations);
+/* STAR supplies the final RNA cells later via pf_finish_guides. */
+void pf_config_defer_guide_fit(pf_config *config);
 void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled);
 void pf_config_set_min_counts(pf_config *config, int min_counts);
 void pf_config_set_min_posterior(pf_config *config, double min_posterior);

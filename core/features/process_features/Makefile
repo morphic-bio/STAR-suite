@@ -48,7 +48,7 @@ LDFLAGS=-lm -lpthread -lz -fopenmp -lstdc++ $(HTS_LIBS)
 
 # Object files
 OBJS=$(SRCS:.c=.o)
-CORE_OBJS=$(CORE_SRCS:.c=.o) pf_bgzf_input.o pf_BgzfRangeReader.o pf_BgzfBlockReader.o
+CORE_OBJS=$(CORE_SRCS:.c=.o) pf_guide_fit.o pf_bgzf_input.o pf_BgzfRangeReader.o pf_BgzfBlockReader.o
 INTEGRATED_CORE_OBJS=$(filter-out pf_BgzfRangeReader.o pf_BgzfBlockReader.o,$(CORE_OBJS))
 BGZF_SOURCE = ../../legacy/source
 BGZF_CXXFLAGS = $(CFLAGS) -std=c++17 -I$(BGZF_SOURCE) -pthread
@@ -180,6 +180,10 @@ $(CALL_FEATURES_TARGET): call_features_main.o $(LIB_TARGET) $(LIBSCRNA)
 # plot_histogram.o is needed by assignBarcodes but not in core lib
 plot_histogram.o: plot_histogram.c
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# Fixed arithmetic for the seeded guide fit, including combined host builds.
+pf_guide_fit.o: src/pf_guide_fit.cpp include/pf_guide_fit.h
+	$(filter-out -march=native -ffast-math -Ofast,$(CXX) $(CFLAGS)) -std=c++17 -pthread -fno-fast-math -ffp-contract=off -MMD -MP -c $< -o $@
 
 pf_bgzf_input.o: src/pf_bgzf_input.cpp include/pf_bgzf_input.h $(BGZF_SOURCE)/input/BgzfRangeReader.h
 	$(CXX) $(BGZF_CXXFLAGS) -MMD -MP -c $< -o $@

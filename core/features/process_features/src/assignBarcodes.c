@@ -4577,14 +4577,6 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
         pf_counts_result_free(counts_result);
         return;
     }
-    if (sample && sample->soft_guide_matrix &&
-        pf_write_soft_guide_matrix(directory, features, hashes, min_counts, NULL)) {
-        if (error_out) *error_out = 1;
-        if (filter_is_owned) pf_filter_free(active_filter);
-        pf_counts_result_free(counts_result);
-        return;
-    }
-    
     // Write feature_sequences.txt (populates total_feature_counts)
     print_feature_sequences(features, total_feature_counts, directory, hashes);
     
@@ -4649,13 +4641,13 @@ void finalize_processing(feature_arrays *features, data_structures *hashes, char
             pf_counts_result_free(counts_result);
             return;
         }
-        if (sample && sample->soft_guide_matrix &&
-            pf_write_soft_guide_matrix(adt_assign_dir, features, hashes, min_counts, active_filter)) {
-            if (error_out) *error_out = 1;
-            if (filter_is_owned) pf_filter_free(active_filter);
-            pf_counts_result_free(counts_result);
-            return;
-        }
+    }
+    if (sample && sample->soft_guide_matrix &&
+        pf_write_soft_guide_matrix(directory, features, hashes, sample, min_counts, active_filter)) {
+        if (error_out) *error_out = 1;
+        if (filter_is_owned) pf_filter_free(active_filter);
+        pf_counts_result_free(counts_result);
+        return;
     }
 
     // Clean up the filter if we created it (EmptyDrops case)

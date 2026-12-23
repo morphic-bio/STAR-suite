@@ -837,6 +837,9 @@ class Parameters {
             double crAssignBarcodePseudocount;
             double crAssignMinPosterior;    // Optional: pass --min_posterior (default: unset)
             int crAssignLegacyCbRescue;     // Optional: pass legacy order-dependent pending CB rescue mode
+            string crAssignGuideFitSeedInput;
+            uint64_t crAssignGuideFitSeed;
+            int crAssignGuideFitIterations;
             int crAssignSoftGuideMatrix;    // Fractional guide matrices beside CRISPR guide matrices
             int crAssignSkipQcOutputs;      // Skip feature histograms/heatmaps in assignBarcodes outputs
             string crAssignFilteredBarcodes;// Optional filtered barcode file for assignBarcodes

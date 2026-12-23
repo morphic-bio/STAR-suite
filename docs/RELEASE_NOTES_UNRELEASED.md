@@ -33,13 +33,11 @@ in all six modes.
 See [guide assignment](feature_barcodes.md#deterministic-guide-assignment)
 for mixed libraries, standalone commands, C API and reproducibility.
 
-### Optional fractional guide matrices
+### Fitted guide presence
 
-`--crAssignSoftGuideMatrix 1` (`assignBarcodes --soft_guide_matrix`,
-`star_feature_call --soft-guide-matrix`) adds a `soft/` directory beside
-the raw and filtered guide matrices with the expected count, presence,
-read support and UMI support of each guide in each cell. It is off by
-default and leaves every other output unchanged. Presence is computed from
-read shares (`identical_read_share_v1`). It is not a calibrated probability
-and can be too high where many guides share UMIs. See
-[fractional guide matrices](feature_barcodes.md#fractional-guide-matrices).
+Enable `--crAssignSoftGuideMatrix 1`, `--soft_guide_matrix` or
+`--soft-guide-matrix` to fit called cells separately in each guide
+library. The [guide](feature_barcodes.md#fractional-guide-matrices)
+covers the probability and exposure matrices in `filtered/soft/`,
+the seed, iterations and small-library behaviour. Integer counts
+and defaults are unchanged.

@@ -60,9 +60,9 @@ static void print_usage(const char *prog){
     fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy, unique, quality, quality-drop or weighted\n");
     fprintf(stderr, "      --umi_seed          <N>       Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
-    fprintf(stderr, "      --soft_guide_matrix           Also write fractional guide matrices in soft/ beside the integer matrix\n");
-    fprintf(stderr, "                                    presence.mtx comes from read shares (identical_read_share_v1). It is not a\n");
-    fprintf(stderr, "                                    calibrated probability and can be too high where many guides share UMIs.\n");
+    fprintf(stderr, "      --soft_guide_matrix          Fit called guide cells in filtered/soft (off by default)\n");
+    fprintf(stderr, "      --guide_fit_seed N           Unsigned fit seed (default 1)\n");
+    fprintf(stderr, "      --guide_fit_iterations N     Fit iterations (default 50)\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
     fprintf(stderr, "      --max_barcode_mismatches <int> Candidate limit at one substitution (default 3)\n");
@@ -155,6 +155,8 @@ int main(int argc, char *argv[])
     uint16_t stringency=1;
     pf_umi_policy umi_policy = {PF_UMI_CONNECTED, 0};
     int soft_guide_matrix = 0;
+    uint64_t fit_seed = 1;
+    int fit_iterations = PF_GUIDE_ITERATIONS;
     int exact_guide_anchor=0;
     uint16_t min_counts=0;
     const char *stringency_arg = "1", *min_counts_arg = "0";
@@ -219,6 +221,8 @@ int main(int argc, char *argv[])
         {"search_threads", required_argument, 0, 'S'},
         {"umi_dedup", required_argument, 0, 56},
         {"soft_guide_matrix", no_argument, 0, 1100},
+        {"guide_fit_seed", required_argument, 0, 1101},
+        {"guide_fit_iterations", required_argument, 0, 1102},
         {"umi_seed", required_argument, 0, 60},
         {"guide_anchor", required_argument, 0, 57},
         {"barcode_prior", required_argument, 0, 58},
@@ -369,6 +373,19 @@ int main(int argc, char *argv[])
             case 's': stringency_arg=optarg; break;
             case 'S': set_search_threads_per_consumer=atoi(optarg); break;
             case 'i': min_counts_arg=optarg; break;
+            case 1101:
+                if (pf_parse_umi_seed(optarg, &fit_seed)) {
+                    fprintf(stderr, "Invalid guide fit seed\n"); return 1;
+                }
+                break;
+            case 1102: {
+                uint64_t n;
+                if (pf_parse_umi_seed(optarg, &n) || !n || n > 100000) {
+                    fprintf(stderr, "Guide fit iterations must be in [1, 100000]\n"); return 1;
+                }
+                fit_iterations = (int)n;
+                break;
+            }
             case 1100: soft_guide_matrix = 1; break;
             case 'd': strcpy(directory, optarg); if (directory[strlen(directory)-1] != '/'){ strcat(directory, "/"); } break;
             case 'o': feature_constant_offset=atoi(optarg); feature_constant_offset_explicit=1; break;
@@ -896,6 +913,8 @@ int main(int argc, char *argv[])
             args.umi_policy = umi_policy;
             args.min_counts = min_counts;
             args.soft_guide_matrix = soft_guide_matrix;
+            args.soft_deferred = 0;
+            args.guide_options = (pf_guide_options){fit_seed, fit_iterations, consumer_threads_per_set, umi_length};
             args.barcode_constant_offset = barcode_constant_offset;
             args.feature_constant_offset = feature_constant_offset;
             args.read_buffer_lines = read_buffer_lines;

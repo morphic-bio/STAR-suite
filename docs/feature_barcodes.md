@@ -298,68 +298,57 @@ are needed across libraries with shared barcodes and UMIs.
 
 ### Fractional guide matrices
 
-An optional second output keeps the read evidence of UMIs shared by
-several guides. It is off by default and is written in addition to the
-integer matrix. The integer matrix, guide calls and every other file do
-not change under any `--crAssignUmiDedup` mode.
+The opt-in fit estimates guide presence separately in each read-based
+CRISPR Guide Capture library. The integer counter and guide caller keep
+their settings. Use an explicit filtered barcode list in standalone runs
+or the RNA cell calls in STAR. An empty or missing list is an error.
+The complete sorted cell list includes cells without guide reads.
 
-| Interface | Option |
+| Interface | Enable | Seed | Iterations |
+|---|---|---|---|
+| STAR | --crAssignSoftGuideMatrix 1 | --crAssignGuideFitSeed | --crAssignGuideFitIterations |
+| assignBarcodes | --soft_guide_matrix | --guide_fit_seed | --guide_fit_iterations |
+| star_feature_call | --soft-guide-matrix | --guide-fit-seed | --guide-fit-iterations |
+| C API before pf_init | pf_config_set_soft_guide_matrix(cfg, 1) | pf_config_set_guide_fit(cfg, seed, iterations) | same call |
+
+The default seed is 1. The fit uses 50 Monte Carlo EM iterations (allowed
+range 1 to 100,000) and averages 100 final Gibbs sweeps after burn-in.
+The model combines guide abundance and cell uptake, negative binomial
+molecule capture, Poisson background and a depth-dependent distribution
+of read support within a UMI. It uses every observed UMI, even below
+the integer read floor. Inside the fit, directional merging follows
+one-base UMI neighbours within each cell. A source with n reads across
+guides can join a neighbour with at least 2n − 1 reads. The integer
+UMI policy has no effect on the fit.
+
+Files in `filtered/soft/` use one-based Matrix Market indices, guides
+as rows and called cells as columns. Use the accompanying features and
+barcodes files to align them with other matrices.
+
+| File | Contents |
 |---|---|
-| STAR | `--crAssignSoftGuideMatrix 1` |
-| assignBarcodes | `--soft_guide_matrix` |
-| star_feature_call extraction | `--soft-guide-matrix` |
-| C API before `pf_init` | `pf_config_set_soft_guide_matrix(cfg, 1)` |
+| probability.mtx | Fitted probability q for every observed cell and guide. A binary call uses q ≥ 0.5. |
+| presence.mtx | Fractional exposure for RapidGLM. With u the model probability at zero molecules, keep (q − u) / (1 − u) strictly above 0.01 before rounding. |
+| guide_model.tsv | Model parameters, including the capture grid and per-guide abundances. |
+| expected.mtx | Sum of the guide's within-UMI read fractions. |
+| reads.mtx, umis.mtx | Supporting reads and number of contributing raw UMIs. |
+| soft_summary.tsv | Rule fitted_presence_v1, fit status, settings, counts, upper capture mass, and changes in shape and background over the last five iterations or available interval. |
 
-Reads are always grouped by corrected cell barcode and **identical raw
-UMI**, whichever integer mode is selected. Barcode rescue, guide matching
-and the minimum read support are those of the run. A group qualifies when
-its total reads exceed the minimum. Guide `g` with `n` of the `N` reads
-of a UMI has the share `p = n / N`.
+The three support matrices group identical raw UMIs only and require
+total reads strictly above the configured minimum. They remain available
+when fewer than 2,000 cells are called or no guide is observed. In those
+cases the counter removes old fit files and records why it skipped fitting.
+A library with more than 61.44 merged UMIs per observed cell–guide pair
+on average exceeds the capture grid. A sampled count above 160 molecules
+per cell and guide exceeds the count table. Both conditions halt the fit.
+Use the ordinary integer caller for deep, low-multiplicity libraries.
 
-| File | Value for a guide and cell | Matrix Market type |
-|---|---|---|
-| `expected.mtx` | sum of `p` over the cell's UMIs; can exceed 1 | real |
-| `presence.mtx` | `1 - product of (1 - p)` over the same UMIs; in (0, 1] | real |
-| `reads.mtx` | reads for the guide on those UMIs | integer |
-| `umis.mtx` | those UMIs with any read for the guide | integer |
+A fit owns its parameters and scratch space. Barcode and UMI sorting,
+per-cell streams and 256 fixed reduction blocks give reproducible results
+for a given machine and build across worker counts. Other math libraries
+can change the last digits and therefore some draws. Use fresh output
+directories when turning the option off.
 
-For two UMIs that each give a guide half their reads, the expected count
-is 1.0, presence 0.75 and the UMI count 2.
-
-**`presence.mtx` is computed from read shares under the rule
-`identical_read_share_v1`. It is not a calibrated probability that the
-guide is present, and it can be too high where many guides share UMIs.**
-A guide with a few stray reads on many shared UMIs can reach a high value.
-`reads.mtx` and `umis.mtx` give the support behind each value.
-
-The files are guides by cells with the features in reference order and
-only nonzero entries. Barcodes are sorted by byte value and entries are
-column major, so the bytes do not depend on thread count, worker
-scheduling or read order. This order differs from that of the integer
-`barcodes.txt`; join the two matrices by barcode. The cell set can also
-differ, because a UMI without an integer winner still gives shares. Real
-values have 17 significant digits and read back as the same doubles.
-
-`soft/` sits beside the raw matrix and, when a filtered matrix is written,
-in `filtered/soft/`. The filtered files hold the cells of the filter list,
-including cells that have shares and no integer count. Each directory has
-`barcodes.txt`, `features.txt`, the four matrices and `soft_summary.tsv`
-with the rule, minimum read support, number of cells and entries, number
-of qualified UMIs and total expected count. The last two agree to
-rounding. STAR adds `barcodes.tsv` and `features.tsv` in the namespace of
-the integer MEX. STAR writes these files in each guide library's assignment
-directory under `outs/cr_assign`; they are not merged into the combined
-raw and filtered feature-barcode matrices. A rerun without the option
-leaves an earlier `soft/` directory in place.
-
-STAR applies the option to read-based CRISPR Guide Capture libraries only.
-RNA, antibody, hashtag and imported matrices are unaffected. The
-standalone tools apply it to the whole supplied panel, so give them a
-guide reference. `assignBarcodes --output-mode adt_mex` refuses it.
-
-If several guides target one element, combining their presence values as
-`1 - product of (1 - presence)` is exact only when the guides share no
-UMI. Two guides that split one UMI give 0.75.
 
 ### Selecting a mode in recipes
 

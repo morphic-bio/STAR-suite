@@ -40,7 +40,7 @@ static bool isValidBarcodeSeq(const string& seq) {
     return true;
 }
 
-static bool parseWhitelistOutputMap(const string& whitelistPath, std::unordered_map<string, string>& outMap) {
+bool parseWhitelistOutputMap(const string& whitelistPath, std::unordered_map<string, string>& outMap) {
     outMap.clear();
     if (whitelistPath.empty()) {
         return false;

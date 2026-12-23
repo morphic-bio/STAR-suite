@@ -811,6 +811,8 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar<double>(-1, -1, "crAssignMinPosterior", &pfMulti.crAssignMinPosterior));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignLegacyCbRescue", &pfMulti.crAssignLegacyCbRescue));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignSkipQcOutputs", &pfMulti.crAssignSkipQcOutputs));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignGuideFitSeed", &pfMulti.crAssignGuideFitSeedInput));
+    parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignGuideFitIterations", &pfMulti.crAssignGuideFitIterations));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignSoftGuideMatrix", &pfMulti.crAssignSoftGuideMatrix));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignFilteredBarcodes", &pfMulti.crAssignFilteredBarcodes));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignAllowUnionWhitelist", &pfMulti.crAssignAllowUnionWhitelist));
@@ -2231,6 +2233,11 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
         }
     }
 
+    if (pf_parse_umi_seed(pfMulti.crAssignGuideFitSeedInput.c_str(), &pfMulti.crAssignGuideFitSeed)
+        || pfMulti.crAssignGuideFitIterations < 1 || pfMulti.crAssignGuideFitIterations > 100000) {
+        exitWithError("ERROR: guide fitting requires an unsigned 64-bit seed and 1 to 100000 iterations\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
     if (pfMulti.crAssignSoftGuideMatrix != 0 && pfMulti.crAssignSoftGuideMatrix != 1) {
         exitWithError("ERROR: --crAssignSoftGuideMatrix must be 0 or 1\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);

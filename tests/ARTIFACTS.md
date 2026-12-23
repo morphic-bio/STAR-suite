@@ -2459,3 +2459,11 @@ generated artifacts must not be committed.
 The identical-UMI quality tests create synthetic FASTQs, panels, MEX files
 and receipts in temporary directories with prefixes `pf-quality-`, `pf-barcode-prior-`
 and `star-feature-umi-`. The tests remove them on exit.
+
+## Fitted guide presence
+
+Run `test_soft_guides.py PATH_TO_ASSIGNBARCODES` from the feature
+counter tests. The synthetic reads and fit matrices live in a temporary
+directory. Link `test_guide_contexts.c` with the counter and pass the
+two-guide reference, a 2,000-cell whitelist including the test barcode,
+and two fresh directories. Keep all outputs outside the source tree.
