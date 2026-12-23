@@ -361,9 +361,10 @@ The three support matrices group identical raw UMIs only and require
 total reads strictly above the configured minimum. They remain available
 when fewer than 2,000 cells are called or no guide is observed. In those
 cases the counter removes old fit files and records why it skipped fitting.
-A library with more than 61.44 merged UMIs per observed cell–guide pair
-on average exceeds the capture grid. A sampled count above 160 molecules
-per cell and guide exceeds the count table. Both conditions halt the fit.
+The fit sizes each guide's likelihood table from the most merged UMIs
+supporting it in any one cell. It stops with a diagnostic if this exceeds
+1,024, or if the library averages more than 61.44 merged UMIs per observed
+cell–guide pair, which exceeds the capture grid. No counts are clipped.
 Use the ordinary integer caller for deep, low-multiplicity libraries.
 
 A fit owns its parameters and scratch space. Barcode and UMI sorting,

@@ -44,7 +44,7 @@ namespace {
 using namespace std;
 typedef uint64_t U;
 typedef vector<double> V;
-constexpr int S = 12, M = 12, D = 6, NMAX = 160, NT = 10, BLOCKS = 256;
+constexpr int S = 12, M = 12, D = 6, MAX_MOLECULES = 1024, NT = 10, BLOCKS = 256;
 const double RHO[] = {0, .02, .05, .1, .15, .2, .3, .4, .5, .6, .7, .8, .9, .97, .999};
 const int R = 15;
 const double CONC[] = {2, 4, 8, 16, 32, 64, 128, 256, 1024, 8192};
@@ -119,29 +119,28 @@ class GuideFit {
         V a, b, w, conc, gs, gm, prior;
         double phi, kappa;
     } P; // w: D x R; prior: S x M
+    // A guide can win at most one vote per merged UMI that mentions it.
+    // Pack each guide separately so a single deep pair does not expand
+    // every guide's tables. Allow n + 1 for the predictive ratio.
+    int molecule_max = 0;
+    vector<size_t> starts;
     // NB and Poisson tables, per s and guide
     vector<double> P1, P0,
-        EA;            // [s][g][n], n <= NMAX+1; EA: expected background molecules given presence
+        EA;            // [s][g][n], n <= guide limit + 1; EA: expected background molecules given presence
     V PI, T0, Q0, LF0; // PI[m][g]; per (s,m): sums over guides at n = 0
-    inline size_t at(int s, int g, int n) { return (size_t(s) * G + g) * (NMAX + 2) + n; }
+    inline size_t at(int s, int g, int n) { return s * starts.back() + starts[g] + n; }
     inline double f(int s, int m, int g, int n) {
-        if (n > NMAX)
-            throw range_error("guide molecule count exceeds the fitted range (160)");
         const double p = PI[m * G + g];
         return p * P1[at(s, g, n)] + (1 - p) * P0[at(s, g, n)];
     }
     inline double weight(int s, int m, int g, int n) {
-        if (n > NMAX)
-            throw range_error("guide molecule count exceeds the fitted range (160)");
-        return n == NMAX ? n : (n + 1) * f(s, m, g, n + 1) / f(s, m, g, n);
+        return (n + 1) * f(s, m, g, n + 1) / f(s, m, g, n);
     }
     inline double present(int s, int m, int g, int n) {
-        if (n > NMAX)
-            throw range_error("guide molecule count exceeds the fitted range (160)");
         return PI[m * G + g] * P1[at(s, g, n)] / f(s, m, g, n);
     }
     void tables() {
-        P1.assign(size_t(S) * G * (NMAX + 2), 0);
+        P1.assign(S * starts.back(), 0);
         P0 = P1;
         EA = P1;
         PI.assign(M * G, 0);
@@ -149,18 +148,19 @@ class GuideFit {
             for (int g = 0; g < G; ++g)
                 PI[m * G + g] = -expm1(-P.gm[m] * P.a[g] / G);
         parallel(S, [&](int s, int) {
-            V nb(NMAX + 2);
+            V nb(molecule_max + 2);
             const double mu = P.gs[s], ph = P.phi;
-            for (int n = 0; n <= NMAX + 1; ++n)
+            for (int n = 0; n <= molecule_max + 1; ++n)
                 nb[n] = exp(log_gamma(n + ph) - log_gamma(ph) - log_gamma(n + 1.) +
                             ph * log(ph / (ph + mu)) + n * log(mu / (ph + mu)));
             for (int g = 0; g < G; ++g) {
                 const double l = mu * P.kappa * G * P.b[g];
-                V po(NMAX + 2);
+                const int length = int(starts[g + 1] - starts[g]);
+                V po(length);
                 po[0] = exp(-l);
-                for (int n = 1; n <= NMAX + 1; ++n)
+                for (int n = 1; n < length; ++n)
                     po[n] = po[n - 1] * l / n;
-                for (int n = 0; n <= NMAX + 1; ++n) {
+                for (int n = 0; n < length; ++n) {
                     double t = 0, e = 0;
                     for (int i = 0; i <= n && i <= 30; ++i) {
                         t += nb[n - i] * po[i];
@@ -384,7 +384,8 @@ class GuideFit {
         offsets[0] = 0;
         C.assign(nc, Cell{0, 0, S / 2, M / 2});
         size_t p = 0, supported = 0;
-        vector<int> last_cell(G, -1);
+        vector<int> last_cell(G, -1), mentions(G, 0);
+        starts.assign(G + 1, 0);
         vector<int> count(G, 0), touched;
         for (int c = 0; c < nc; ++c) {
             struct Raw {
@@ -447,6 +448,10 @@ class GuideFit {
                     int top = 0;
                     sort(touched.begin(), touched.end());
                     for (int g : touched) {
+                        if (++mentions[g] > MAX_MOLECULES)
+                            throw range_error("more than 1024 merged UMIs support one guide in a cell");
+                        starts[g + 1] = max(starts[g + 1], size_t(mentions[g]) + 2);
+                        molecule_max = max(molecule_max, mentions[g]);
                         E.push_back({g, count[g], 1});
                         ++u.count;
                         offsets[g + 1] = max(offsets[g + 1], size_t(count[g]) + 1);
@@ -461,7 +466,12 @@ class GuideFit {
                     L.push_back(u);
                 }
             C[c].last = L.size();
+            for (size_t i = C[c].first; i < C[c].last; ++i)
+                for (int j = 0; j < L[i].count; ++j)
+                    mentions[E[L[i].first + j].g] = 0;
         }
+        for (int g = 0; g < G; ++g)
+            starts[g + 1] = starts[g] + max<size_t>(2, starts[g + 1]);
         // Even assigning a distinct origin to every observed cell/guide pair
         // would require capture beyond the fitted grid in this library.
         if (L.size() > 61.44 * supported)
@@ -515,7 +525,7 @@ class GuideFit {
                 s.other.assign(G, 0);
                 s.w.assign(D * R, 0);
                 s.prior.assign(S * M, 0);
-                s.nb.assign(S * (NMAX + 1), 0);
+                s.nb.assign(S * (molecule_max + 1), 0);
                 s.amb = s.cap = 0;
             }
             vector<vector<int>> ns(threads, vector<int>(G, 0)), ts(threads);
@@ -542,9 +552,9 @@ class GuideFit {
                                   s.present[g] += y - pz;
                                   s.amb += (1 - y) * v + y * amb;
                                   const int real = max(0, int(lround(v - amb)));
-                                  s.nb[q.s * (NMAX + 1) + real] += y;
+                                  s.nb[q.s * (molecule_max + 1) + real] += y;
                               }
-                              s.nb[q.s * (NMAX + 1)] += zero;
+                              s.nb[q.s * (molecule_max + 1)] += zero;
                           });
                     double per[R];
                     for (size_t u = C[c].first; u < C[c].last; ++u) {
@@ -632,8 +642,8 @@ class GuideFit {
                     const double ph = exp(lp);
                     double t = 0;
                     for (int i = 0; i < S; ++i)
-                        for (int n = 0; n <= NMAX; ++n)
-                            if (const double h = s.nb[i * (NMAX + 1) + n]; h > 0)
+                        for (int n = 0; n <= molecule_max; ++n)
+                            if (const double h = s.nb[i * (molecule_max + 1) + n]; h > 0)
                                 t -= h * (log_gamma(n + ph) - log_gamma(ph) +
                                           ph * log(ph / (ph + P.gs[i])) +
                                           n * log(P.gs[i] / (ph + P.gs[i])));

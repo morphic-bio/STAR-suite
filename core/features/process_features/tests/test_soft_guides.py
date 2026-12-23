@@ -168,6 +168,34 @@ def main(exe, tmp):
     print("PASS fitted guide outputs, empty cells, integer isolation, support and stale cleanup")
 
 
+
+def deep_counts(exe, tmp):
+    bars = dict(enumerate(barcodes(2000)))
+    # Equal depth, four reads per UMI. No two such UMIs are merged.
+    def deep(name, depth, extra):
+        reads = []
+        for j in range(depth + extra):
+            barcode = bars[max(0, j - depth + 1)]
+            umi = "".join("ACGT"[(j >> k) & 3] for k in range(0, 24, 2))
+            reads.extend([(barcode + umi, "GGACGT" + GUIDES[0] + "TAGCAA")] * 4)
+        return run(exe, tmp / name, bars, reads, 2, "unique", keep=sorted(bars.values()))
+
+    for n in (215, 1024):
+        out = deep(f"deep{n}", n, 100) / "filtered/soft"
+        columns = sorted(bars.values())
+        assert matrix(out / "umis.mtx", columns)[bars[0], 0] == n
+        q = matrix(out / "probability.mtx", columns)
+        assert len(q) == 101 and all(0 <= p <= 1 for p in q.values())
+    for n, extra, message in [(1025, 100, "1024 merged UMIs"), (161, 0, "61.44")]:
+        try:
+            deep(f"outside{n}", n, extra)
+        except AssertionError as error:
+            assert message in str(error), error
+        else:
+            raise AssertionError("fit should have reported " + message)
+    print("PASS per-guide table bounds, absent guides and capture limit")
+
+
 def draws(exe, tmp):
     """The mean of 200 weighted draws approaches the expected count."""
     observations = case((U1, {0: 4, 1: 3, 2: 2}), (U2, {0: 1, 2: 1}), (U3, {1: 7, 3: 1}))
@@ -198,4 +226,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pf-soft-") as folder:
         exe, tmp = Path(sys.argv[1]).resolve(), Path(folder)
         main(exe, tmp)
+        deep_counts(exe, tmp)
         draws(exe, tmp)
