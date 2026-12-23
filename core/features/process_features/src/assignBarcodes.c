@@ -2496,15 +2496,37 @@ static void update_umi_evidence(unsigned char *code, char *umi, uint32_t feature
     if (quality) pf_quality_add(hashes, key, feature_index, quality);
 }
 
-static char accumulate_umi(feature_umi_counts *entry, uint32_t *counts) {
+/* Traversal may reach a feature through several raw UMIs. Keep membership
+ * separate from the uint32_t sum, so even wraparound cannot append twice. */
+typedef struct pf_touched_features {
+    size_t size;
+    uint32_t *ids;
+    unsigned char *seen;
+} pf_touched_features;
+
+static inline void add_support(uint32_t *counts, pf_touched_features *active,
+                               uint32_t feature, uint32_t reads) {
+    if (active && !active->seen[feature] && reads) {
+        active->seen[feature] = 1;
+        active->ids[active->size++] = feature;
+    }
+    counts[feature] += reads;
+}
+
+static int compare_feature_ids(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return (x > y) - (x < y);
+}
+
+static char accumulate_umi(feature_umi_counts *entry, uint32_t *counts, data_structures *hashes) {
     if (!entry || entry->visited) return 0;
     if (entry->counts) {
         for (khint_t j = kh_begin(entry->counts); j != kh_end(entry->counts); ++j) {
             if (kh_exist(entry->counts, j) && kh_key(entry->counts, j) > 0)
-                counts[kh_key(entry->counts, j)] += kh_val(entry->counts, j);
+                add_support(counts, hashes->touched, kh_key(entry->counts, j), kh_val(entry->counts, j));
         }
     } else if (entry->inline_feature > 0) {
-        counts[entry->inline_feature] += entry->inline_count;
+        add_support(counts, hashes->touched, entry->inline_feature, entry->inline_count);
     }
     entry->visited = 1;
     return 1;
@@ -2513,7 +2535,7 @@ static char accumulate_umi(feature_umi_counts *entry, uint32_t *counts) {
 char check_neighbor(uint64_t code64, uint32_t *counts, data_structures *hashes) {
     khint_t k = kh_get(u64ptr, hashes->sequence_umi_hash, code64);
     if (k == kh_end(hashes->sequence_umi_hash)) return 0;
-    return accumulate_umi(kh_val(hashes->sequence_umi_hash, k), counts);
+    return accumulate_umi(kh_val(hashes->sequence_umi_hash, k), counts, hashes);
 }
 
 int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_structures *hashes){
@@ -2561,6 +2583,7 @@ static khash_t(u64u32) *outright_wins(const khash_t(u64ptr) *raw, uint16_t minim
 }
 
 static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
+                              const pf_touched_features *active,
                               uint16_t stringency, uint16_t min_counts, pf_umi_policy policy,
                               uint64_t key, const struct pf_quality_table *quality,
                               const khash_t(u64u32) *wins);
@@ -2586,11 +2609,22 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
     }
     pf_umi_groups groups = {0};
     int status = 0;
-    uint32_t clique_counts[number_of_features+1];
+    const size_t slots = (size_t)number_of_features + 1;
+    uint32_t *clique_counts = calloc(slots, sizeof(*clique_counts));
+    pf_touched_features active = {0, calloc(slots, sizeof(uint32_t)), calloc(slots, 1)};
     uint64_t multi_feature_umis = 0;
     
     // Create tracking set for barcodes that might need cleanup (empty after deduping)
     khash_t(u32ptr) *empty_candidates = kh_init(u32ptr);
+    if (!clique_counts || !active.ids || !active.seen || !empty_candidates) {
+        kh_destroy(u64u32, wins);
+        free(clique_counts);
+        free(active.ids);
+        free(active.seen);
+        kh_destroy(u32ptr, empty_candidates);
+        return -1;
+    }
+    hashes->touched = &active;
     pf_trace_dedup_init_once();
     pf_trace_dedup_count_init_once();
     if (pf_trace_dedup_count_enabled) {
@@ -2639,21 +2673,23 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
             // All destinations in this component have the same cell barcode.
             // Connected casts one pooled vote. Legacy votes once per occupied UMI.
             for (size_t i = 1; i <= (legacy ? groups.size : 1); ++i) {
-                memset(clique_counts, 0, sizeof(clique_counts));
                 if (legacy) {
                     const pf_umi_destination *dest = &groups.nodes[i];
                     if (!dest->head) continue;
                     lookup_key = kh_key(hashes->sequence_umi_hash, dest->bucket);
                     for (size_t j = dest->head; j; j = groups.votes[j].next) {
                         const pf_umi_vote *vote = &groups.votes[j];
-                        clique_counts[vote->feature] += vote->reads;
+                        add_support(clique_counts, &active, vote->feature, vote->reads);
                     }
                 } else if (pf_umi_uses_raw(policy.mode)) {
                     // Only the current raw UMI contributes, including all its guides.
-                    accumulate_umi(umi_counts, clique_counts);
+                    accumulate_umi(umi_counts, clique_counts, hashes);
                 } else {
                     find_connected_component(lookup_key, clique_counts, hashes);
                 }
+                // Match the dense scan's insertion and trace order.
+                if (active.size > 1 && (!stringency || pf_trace_dedup_enabled))
+                    qsort(active.ids, active.size, sizeof(*active.ids), compare_feature_ids);
                 int trace = 0;
                 char bcode_str[FEATURE_LABEL_SIZE(barcode_code_length)];
                 char umi_str[4 * umi_code_length + 1];
@@ -2677,7 +2713,8 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
                                 "DEDUP clique bc=%s umi=%s\n",
                                 bcode_str, umi_str);
                         fprintf(pf_trace_dedup_fp, "  counts:");
-                        for (int i = 1; i < number_of_features + 1; i++) {
+                        for (size_t j = 0; j < active.size; ++j) {
+                            int i = (int)active.ids[j];
                             if (clique_counts[i]) {
                                 fprintf(pf_trace_dedup_fp, " %d:%u", i, clique_counts[i]);
                             }
@@ -2695,8 +2732,14 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
                     pf_trace_dedup_umi = NULL;
                 }
                 pf_current_dedup_barcode_key = s_key;
-                status = add_deduped_count(temp_deduped_hash, clique_counts, stringency, min_counts,
+                status = add_deduped_count(temp_deduped_hash, clique_counts, &active, stringency, min_counts,
                                            policy, lookup_key, hashes->quality, wins);
+                for (size_t j = 0; j < active.size; ++j) {
+                    const uint32_t id = active.ids[j];
+                    clique_counts[id] = 0;
+                    active.seen[id] = 0;
+                }
+                active.size = 0;
                 pf_current_dedup_barcode_key = 0;
                 if (trace) {
                     pf_trace_dedup_active = 0;
@@ -2717,6 +2760,10 @@ int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_ded
     }
     
     kh_destroy(u64u32, wins);
+    hashes->touched = NULL;
+    free(active.ids);
+    free(active.seen);
+    free(clique_counts);
     if (legacy) pf_free_umi_groups(&groups);
     if (status) {
         reset_umi_visits(hashes->sequence_umi_hash);
@@ -2781,6 +2828,7 @@ void find_connected_component(uint64_t start_key, uint32_t *counts, data_structu
  * @param min_counts The minimum count threshold.
  */
 static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *clique_counts,
+                              const pf_touched_features *active,
                               uint16_t stringency, uint16_t min_counts, pf_umi_policy policy,
                               uint64_t key, const struct pf_quality_table *quality,
                               const khash_t(u64u32) *wins) {
@@ -2788,7 +2836,8 @@ static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *cliqu
     if (!stringency) {
         // RNA-seq strategy: any feature with enough counts gets a single deduped count.
         // This is a special case as it can increment multiple features.
-        for (int i = 1; i < number_of_features + 1; i++) {
+        for (size_t j = 0; j < active->size; ++j) {
+            const uint32_t i = active->ids[j];
             if (clique_counts[i] > min_counts) {
                 khint_t k = kh_get(u32u32, temp_deduped_hash, i);
                 uint32_t count = 1;
@@ -2804,7 +2853,8 @@ static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *cliqu
         }
         if (pf_trace_dedup_active) {
             uint32_t total_counts = 0;
-            for (int i = 1; i < number_of_features + 1; i++) {
+            for (size_t j = 0; j < active->size; ++j) {
+                const uint32_t i = active->ids[j];
                 total_counts += clique_counts[i];
             }
             fprintf(pf_trace_dedup_fp,
@@ -2819,7 +2869,8 @@ static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *cliqu
     uint32_t max_counts = 0, feature_index = 0;
     uint64_t total_counts = 0;
     int unique = 0;
-    for (int i = 1; i <= number_of_features; ++i) {
+    for (size_t j = 0; j < active->size; ++j) {
+        const uint32_t i = active->ids[j];
         uint32_t reads = clique_counts[i];
         if (!reads) continue;
         total_counts += reads;
@@ -2853,7 +2904,8 @@ static int add_deduped_count(khash_t(u32u32)* temp_deduped_hash, uint32_t *cliqu
         } else if (wins && !unique) {
             const uint64_t cell = pf_current_dedup_barcode_key;
             uint32_t best = 0;
-            for (int i = 1; i <= number_of_features; ++i) {
+            for (size_t j = 0; j < active->size; ++j) {
+                const uint32_t i = active->ids[j];
                 if (clique_counts[i] != max_counts) continue;
                 khint_t k = kh_get(u64u32, wins, (cell << 32) | (uint32_t)i);
                 if (k == kh_end(wins)) continue;
@@ -7269,6 +7321,7 @@ void process_files_in_sample(sample_args *args) {
 }
 
 void initialize_data_structures(data_structures *hashes){
+    hashes->touched = NULL;
     hashes->quality = NULL;
     hashes->quality_failed = 0;
     hashes->exact_barcodes = NULL;

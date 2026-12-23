@@ -237,6 +237,7 @@ typedef struct statistics {
 
 
 typedef struct data_structures {
+    struct pf_touched_features *touched; /* Borrowed only during UMI traversal. */
     khash_t(u32ptr) *filtered_hash;
     khash_t(u64ptr) *sequence_umi_hash;
     khash_t(strptr) *unique_features_match;

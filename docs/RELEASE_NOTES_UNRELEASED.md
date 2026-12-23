@@ -46,3 +46,7 @@ library. The [guide](feature_barcodes.md#fractional-guide-matrices)
 covers the probability and exposure matrices in `filtered/soft/`,
 the seed, iterations and small-library behaviour. Integer counts
 and defaults are unchanged.
+
+### Large feature libraries
+
+- Feature UMI correction now clears and scans only features present in a group. Connected and legacy counting rules, trace order and output formats are unchanged.

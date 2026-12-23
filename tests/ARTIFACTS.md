@@ -2473,3 +2473,7 @@ and two fresh directories. Keep all outputs outside the source tree.
 `test_corroborated.py PATH_TO_ASSIGNBARCODES` generates paired reads,
 references and output matrices in a temporary directory and removes them
 after checking order, ties, outright wins and a positive read floor.
+
+## Large feature libraries
+
+Run the feature counter test `test_large_feature_umi.py` with the reference and candidate binaries. Generated tags, reads, matrices and traces use a temporary directory.
