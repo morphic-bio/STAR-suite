@@ -367,6 +367,10 @@ public:
     // This ensures non-Flex runs use legacy STARsolo output (MEX format)
     string inlineHashModeStr = "";            // raw CLI value: yes|no|auto (default: auto - enabled for Flex, disabled otherwise)
     bool inlineHashMode = false;              // resolved value: true if enabled (gated behind Flex flag by default)
+    // --soloInlineHashMode yes without --flex yes. Only the direct ("bridge") path counts
+    // from the hash tables in such runs, so the option alone selects it.
+    bool nonFlexInlineHash = false;
+    string nonFlexInlineHashUnsupported() const; // Why that path cannot count this run; empty if it can
 
     // Streaming CB buckets for the fused Flex inline-hash path.
     string bucketModeStr = "auto"; // off|ram|spill|auto

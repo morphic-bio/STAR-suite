@@ -21,11 +21,6 @@ double soloElapsedSeconds(const std::chrono::steady_clock::time_point &start)
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-bool nonFlexHashBridgeEnabled()
-{
-    return std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr;
-}
-
 bool soloPhaseDebugEnabled()
 {
     return std::getenv("STAR_SOLO_PHASE_DEBUG") != nullptr;
@@ -33,7 +28,7 @@ bool soloPhaseDebugEnabled()
 
 bool nonFlexHashBridgeApplies(const SoloFeature& feat)
 {
-    if (!feat.pSolo.inlineHashMode || feat.pSolo.flexMode || !nonFlexHashBridgeEnabled()) {
+    if (!feat.pSolo.nonFlexInlineHash) {
         return false;
     }
     switch (feat.featureType) {
@@ -162,7 +157,7 @@ void SoloFeature::countCBgeneUMI()
         if (bridgeSnapIn != nullptr && bridgeSnapIn[0] != '\0' && !nonFlexBridgePath) {
             exitWithError(
                 "EXITING because of fatal PARAMETERS error: STAR_SOLO_BRIDGE_HASH_SNAPSHOT_IN is only supported on the "
-                "non-Flex direct-hash bridge Gene* path (STAR_SOLO_NONFLEX_HASH_BRIDGE + --soloInlineHashMode).\n",
+                "non-Flex direct-hash bridge Gene* path (--soloInlineHashMode yes without --flex yes).\n",
                 std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
         }
         const char *flexSnapIn = std::getenv("STAR_SOLO_FLEX_HASH_SNAPSHOT_IN");

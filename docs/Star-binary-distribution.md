@@ -4,6 +4,12 @@
 
 Ship discoverable, installable Ubuntu binaries for STAR Suite with low-friction install and clear provenance.
 
+## Prepared v1.14.2 (2026-12-25)
+
+Debian source version `1.14.2-1` makes `--soloInlineHashMode yes` work without
+an environment variable and checks its requirements before mapping.
+Existing genome indexes can be reused. [Release notes](RELEASE_NOTES_v1.14.2.md).
+
 ## Prepared v1.14.1 (2026-12-20)
 
 Debian source version `1.14.1-1` includes the legacy UMI tie correction,

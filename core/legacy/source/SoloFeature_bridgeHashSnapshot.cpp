@@ -190,9 +190,7 @@ bool replaySkipReadsEnabled(const Parameters &P)
     const bool bridgeReplay =
         nonEmptyEnv("STAR_SOLO_BRIDGE_HASH_SNAPSHOT_IN") != nullptr
         && nonEmptyEnv("STAR_SOLO_BRIDGE_HASH_SNAPSHOT_REPLAY_SKIP_READS") != nullptr
-        && P.pSolo.inlineHashMode
-        && !P.pSolo.flexMode
-        && nonEmptyEnv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr;
+        && P.pSolo.nonFlexInlineHash;
 
     const bool flexReplay =
         nonEmptyEnv("STAR_SOLO_FLEX_HASH_SNAPSHOT_IN") != nullptr

@@ -50,7 +50,6 @@ env = {k: v for k, v in os.environ.items() if not k.startswith(('STAR_', 'PF_', 
 env.update(reference['environment'])
 if args.gex_counting == 'legacy':
     command[command.index('--soloInlineHashMode') + 1] = 'no'
-    env.pop('STAR_SOLO_NONFLEX_HASH_BRIDGE', None) # The switch tests presence, not its value.
 if args.mode != 'stream':
     env['STAR_VELOCYTO_DETERMINISTIC_REPLAY'] = '1'
 if args.mode == 'buckets':

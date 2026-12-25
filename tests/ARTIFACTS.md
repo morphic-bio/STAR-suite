@@ -74,6 +74,12 @@ completion records and `PARITY.json` in the requested `--output` directory.
 The local v1.13.4 comparison used `/tmp/round-a.*/parity-labels/` and saved
 controls from `/tmp/round-a.*/parity/`.
 
+## RNA counting with --soloInlineHashMode yes
+
+`tests/test_inline_hash_mode.py` builds a tiny genome and synthetic reads
+under `$TMPDIR/star-inline-hash-*` and removes them on exit. Use `--outdir`
+to keep them.
+
 ## Feature UMI neighbor regression
 
 `tests/test_feature_umi_modes.py` builds a tiny genome and five synthetic

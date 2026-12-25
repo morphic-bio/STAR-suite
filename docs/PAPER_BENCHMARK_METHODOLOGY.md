@@ -154,7 +154,11 @@ the genes both report.
 
 ### 1.6 STAR Suite options
 
-scRNA-seq (PBMC 10K), with `STAR_SOLO_NONFLEX_HASH_BRIDGE=1` in the environment:
+The scRNA-seq and Perturb-seq runs had `STAR_SOLO_NONFLEX_HASH_BRIDGE=1` in the
+environment. `--soloInlineHashMode yes` needs it in versions before 1.14.2 and
+works without it from 1.14.2.
+
+scRNA-seq (PBMC 10K):
 
 ```
 --runThreadN 32 --readFilesBgzfMode auto --bgzfReaderThreads 0
