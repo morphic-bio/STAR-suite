@@ -17,11 +17,6 @@ double soloElapsedSeconds(const std::chrono::steady_clock::time_point &start)
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-bool nonFlexHashBridgeEnabled()
-{
-    return std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr;
-}
-
 bool soloPhaseDebugEnabled()
 {
     return std::getenv("STAR_SOLO_PHASE_DEBUG") != nullptr;
@@ -33,9 +28,6 @@ bool useDirectInlineHashOutput(const SoloFeature& feat)
         return false;
     }
     if (feat.pSolo.flexMode) {
-        return true;
-    }
-    if (!nonFlexHashBridgeEnabled()) {
         return true;
     }
     switch (feat.featureType) {

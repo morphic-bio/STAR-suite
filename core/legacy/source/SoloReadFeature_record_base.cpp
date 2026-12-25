@@ -24,9 +24,7 @@ std::vector<uint8_t> bridgeCandidateQuals(const SoloReadBarcode &soloBar);
 bool bridgeNonFlexAmbigSidecar(const SoloReadFeature *soloReadFeat, const SoloReadBarcode &soloBar)
 {
     return soloReadFeat != nullptr
-        && std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr
-        && soloBar.pSolo.inlineHashMode
-        && !soloBar.pSolo.flexMode
+        && soloBar.pSolo.nonFlexInlineHash
         && soloBar.cbMatch > 1
         && !soloBar.cbMatchInd.empty();
 }
@@ -478,7 +476,7 @@ void insertInlineHashEntry(SoloReadFeature *soloReadFeat, const SoloReadBarcode 
     const uint32_t wlIdx = soloBar.cbMatchInd[0];
     uint32_t umi24 = soloBar.umiB & 0xFFFFFF;
     uint64_t key = 0;
-    if (std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr) {
+    if (soloBar.pSolo.nonFlexInlineHash) {
         if (geneIdx > 0xFFFFu) {
             std::fprintf(stderr,
                          "FATAL ERROR: non-Flex Solo direct bridge: gene index %u exceeds 16-bit tuple field\n",
@@ -919,9 +917,7 @@ uint32 outputReadCB_base(fstream *streamOut, const uint64 iRead, const int32 fea
         case -1 : {
             // no feature, output for readInfo
             bool nonFlexHashBridge = soloReadFeat != nullptr
-                && soloReadFeat->pSolo.inlineHashMode
-                && !soloReadFeat->pSolo.flexMode
-                && std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr;
+                && soloReadFeat->pSolo.nonFlexInlineHash;
             if (nonFlexHashBridge) {
                 if (bridgeNonFlexAmbigSidecar(soloReadFeat, soloBar)) {
                     accumulateBridgeAmbigReadInfoAggregates(soloReadFeat, soloBar, readFlag);
@@ -958,9 +954,7 @@ uint32 outputReadCB_base(fstream *streamOut, const uint64 iRead, const int32 fea
         case SoloFeatureTypes::GeneFull_Ex50pAS :
         case SoloFeatureTypes::GeneFull_ExonOverIntron : {
             bool nonFlexHashBridge = soloReadFeat != nullptr
-                && soloReadFeat->pSolo.inlineHashMode
-                && !soloReadFeat->pSolo.flexMode
-                && std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr;
+                && soloReadFeat->pSolo.nonFlexInlineHash;
             if (!soloBar.cbMatchInd.empty()
                 && shouldTraceBridgeBarcodeAnyCandidate(soloBar.pSolo, soloBar.cbMatchInd)) {
                 const uint32_t umi24 = soloBar.umiB & 0xFFFFFFu;

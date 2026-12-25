@@ -365,9 +365,7 @@ void SoloFeature::sumThreads()
         decltype(rf->cbReadCountMap)().swap(rf->cbReadCountMap);
     };
 
-    const bool nonFlexDirectBridge = pSolo.inlineHashMode
-        && !pSolo.flexMode
-        && std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr;
+    const bool nonFlexDirectBridge = pSolo.nonFlexInlineHash;
 
     auto resolveThreadFeature = [&](int ii) -> SoloReadFeature* {
         if (RAchunk != nullptr) {

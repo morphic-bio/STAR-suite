@@ -2098,10 +2098,14 @@ soloInlineHashMode           auto
     string:                 no|yes|auto (default auto)
                             no           ... disable inline hash mode, use legacy Solo temp stream files (produces standard MEX output)
                             yes          ... enable inline hash mode (replaces temp streams with per-thread hash tables)
+                                             Without --flex yes it writes the standard MEX output faster and needs --outSAMtype None,
+                                             --soloMultiMappers Unique, --soloUMIfiltering MultiGeneUMI_CR, --soloUMIdedup 1MM_CR,
+                                             a barcode list, UMIs of up to 12 bases, and Gene, GeneFull* or Velocyto features.
+                                             STAR stops before mapping if one of these is not met.
                             auto         ... auto-enable when --flex yes, disabled when --flex no (default)
                             Note: Inline hash mode replaces temp solo* stream files with per-thread khash_t(cg_agg) hash tables.
                             When disabled (default for non-Flex), STARsolo uses legacy path and produces standard MEX output
-                            (matrix.mtx, barcodes.tsv, features.tsv). When enabled (default for Flex), uses inline-hash pipeline.
+                            (matrix.mtx, barcodes.tsv, features.tsv). Flex uses its own inline-hash pipeline by default.
 
 soloBucketMode              auto
     string:                 streaming cell-barcode bucket backend for the fused Flex inline-hash path
