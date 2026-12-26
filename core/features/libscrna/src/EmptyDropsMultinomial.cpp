@@ -14,7 +14,6 @@
 #include <unordered_map>
 #include <map>
 #include <random>
-#include <chrono>
 #include <iostream>
 #include <fstream>
 #include <thread>
@@ -180,66 +179,6 @@ AmbientProfile EmptyDropsMultinomial::computeAmbientProfile(
     return profile;
 }
 
-double EmptyDropsMultinomial::logMultinomialPDFsparse(
-    const vector<double>& ambProfileLogP,
-    const vector<uint32>& countCellGeneUMI,
-    uint32 stride,
-    uint32 shift,
-    int64 start,
-    uint32 nGenes,
-    const vector<double>& logFactorial
-) {
-    uint32 sumCount = 0;
-    double sumLogFac = 0.0, sumCountLogP = 0.0;
-    
-    for (uint32 ig = 0; ig < nGenes; ig++) {
-        uint64_t idx = start + ig * stride + shift;
-        if (idx >= countCellGeneUMI.size()) {
-            // Out of bounds access - return invalid value
-            return -1e10;
-        }
-        auto count1 = countCellGeneUMI[idx];
-        sumCount += count1;
-        
-        if (count1 >= logFactorial.size()) {
-            // Count exceeds logFactorial size - return invalid value
-            return -1e10;
-        }
-        sumLogFac += logFactorial[count1];
-        
-        uint64_t geneIdx = start + ig * stride;
-        if (geneIdx >= countCellGeneUMI.size()) {
-            // Out of bounds access - return invalid value
-            return -1e10;
-        }
-        uint32 geneId = countCellGeneUMI[geneIdx];
-        if (geneId >= ambProfileLogP.size()) {
-            // Gene index out of bounds for ambient profile - return invalid value
-            return -1e10;
-        }
-        sumCountLogP += ambProfileLogP[geneId] * count1;
-    }
-    
-    if (sumCount >= logFactorial.size()) {
-        // Sum count exceeds logFactorial size - return invalid value
-        return -1e10;
-    }
-    
-    return logFactorial[sumCount] - sumLogFac + sumCountLogP;
-}
-
-vector<double> EmptyDropsMultinomial::computeLogFactorial(uint32 maxCount) {
-    vector<double> logFactorial(maxCount + 1);
-    logFactorial[0] = 0.0;  // log(0!) = log(1) = 0
-    if (maxCount >= 1) {
-        logFactorial[1] = 0.0;  // log(1!) = log(1) = 0
-        for (uint32 cc = 2; cc <= maxCount; cc++) {
-            logFactorial[cc] = logFactorial[cc - 1] + log((double)cc);
-        }
-    }
-    return logFactorial;
-}
-
 vector<EmptyDropsResult> EmptyDropsMultinomial::computePValues(
     const AmbientProfile& ambProfile,
     const vector<uint32>& candidateIndices,
@@ -270,43 +209,7 @@ vector<EmptyDropsResult> EmptyDropsMultinomial::computePValues(
     // Guard: clamp nSimpleCells to prevent out-of-bounds access
     uint32 nSimple = min(nSimpleCells, static_cast<uint32>(candidateIndices.size()));
     
-    // Compute observed log probabilities for each candidate
-    // Find maximum count across tail candidates (after simple cells) for logFactorial and simulation sizing
-    uint32 maxCount = 0;
-    for (uint32 icand = nSimple; icand < candidateCounts.size(); icand++) {
-        if (candidateCounts[icand] > maxCount) {
-            maxCount = candidateCounts[icand];
-        }
-    }
-    // Also check simple cells for logFactorial sizing (needed for obsLogProb computation)
-    for (uint32 icand = 0; icand < nSimple; icand++) {
-        if (candidateCounts[icand] > maxCount) {
-            maxCount = candidateCounts[icand];
-        }
-    }
-    // Size logFactorial to handle sumCount (sum of gene counts can be up to ~2x UMI count)
-    // Add safety margin to prevent out-of-bounds access
-    uint32 logFactorialSize = maxCount * 2 + 1000;  // Safety margin for sum of counts
-    
-    // Timing: logFactorial build
-    auto t0 = chrono::high_resolution_clock::now();
-    vector<double> logFactorial = computeLogFactorial(logFactorialSize);
-    auto t1 = chrono::high_resolution_clock::now();
-    auto logFactorialTime = chrono::duration_cast<chrono::milliseconds>(t1 - t0).count();
-    
-    // Ensure ambient consistency: renormalize ambProfilePnon0 at compute time if needed
-    vector<double> ambProfilePnon0Norm = ambProfile.ambProfilePnon0;
-    vector<double> ambProfileLogPnon0Norm = ambProfile.ambProfileLogPnon0;
-    uint32 nNonZeroForSim = static_cast<uint32>(ambProfilePnon0Norm.size());
-    double normSum = accumulate(ambProfilePnon0Norm.begin(), ambProfilePnon0Norm.end(), 0.0);
-    if (normSum > 0 && fabs(normSum - 1.0) > 1e-10) {
-        for (size_t i = 0; i < ambProfilePnon0Norm.size(); i++) {
-            ambProfilePnon0Norm[i] /= normSum;
-            ambProfileLogPnon0Norm[i] = log(ambProfilePnon0Norm[i]);
-        }
-    }
-    
-    cerr << "[EmptyDrops] Ambient profile: " << nNonZeroForSim << " nonzero genes" << endl;
+    cerr << "[EmptyDrops] Ambient profile: " << ambProfile.ambProfilePnon0.size() << " nonzero genes" << endl;
     
     // Compute observed log probabilities (matrix gene IDs are already compact indices)
     vector<double> obsLogProb(candidateIndices.size());
