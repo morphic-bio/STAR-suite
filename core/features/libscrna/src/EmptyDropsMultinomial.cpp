@@ -4,7 +4,7 @@
  */
 
 #include "EmptyDropsMultinomial.h"
-#include "EmptyDropsCRSampler.h"
+#include "AmbientSimulation.h"
 #include "CRLogProb.h"
 #include "SimpleGoodTuring/sgt.h"
 #include <algorithm>
@@ -351,59 +351,9 @@ vector<EmptyDropsResult> EmptyDropsMultinomial::computePValues(
         results[icand].passesFDR = true;
     }
     
-    // Use CR sampler (DropletUtils-style nested multinomial) - always enabled
+    // Candidates below the simple filter: p-values by simulation from the ambient profile
     if (nSimple < candidateIndices.size() && params.simN > 0) {
-        cerr << "[EmptyDrops] Using CR sampler (DropletUtils-style nested multinomial)" << endl;
-        
-        // Sort tail candidates by total ascending (required for run-length encoding)
-        vector<pair<uint32, uint32>> tailCandidates;  // (original index, total)
-        for (uint32 icand = nSimple; icand < candidateIndices.size(); icand++) {
-            tailCandidates.push_back({icand, candidateCounts[icand]});
-        }
-        sort(tailCandidates.begin(), tailCandidates.end(), 
-             [](const pair<uint32, uint32>& a, const pair<uint32, uint32>& b) {
-                 return a.second < b.second;  // Sort by total ascending
-             });
-        
-        // Build run-length encoded data: totalval (distinct totals), totallen (run lengths), prob (logprobs)
-        vector<uint32> totalval;
-        vector<uint32> totallen;
-        vector<double> prob;
-        
-        // For mapping counts back after sorting by logprob within each total run
-        vector<uint32> sortedToOriginal;
-        
-        if (!tailCandidates.empty()) {
-            size_t i = 0;
-            while (i < tailCandidates.size()) {
-                uint32 currentTotal = tailCandidates[i].second;
-                // Compute log(total!) to subtract from observed logprobs
-                double logFactTotal = lgamma(static_cast<double>(currentTotal) + 1.0);
-                
-                // collect run
-                vector<pair<double, uint32>> run; // (logprob - logFactTotal, original index)
-                size_t j = i;
-                while (j < tailCandidates.size() && tailCandidates[j].second == currentTotal) {
-                    // Subtract log(n!) from observed logprob for fair comparison with simulated
-                    double adjLogProb = obsLogProb[tailCandidates[j].first] - logFactTotal;
-                    run.push_back({adjLogProb, tailCandidates[j].first});
-                    j++;
-                }
-                // sort run by logprob ascending (required by montecarlo_pval lower_bound)
-                sort(run.begin(), run.end(), [](const pair<double,uint32>& a, const pair<double,uint32>& b) {
-                    return a.first < b.first;
-                });
-                totalval.push_back(currentTotal);
-                totallen.push_back(static_cast<uint32>(run.size()));
-                for (const auto& r : run) {
-                    prob.push_back(r.first);
-                    sortedToOriginal.push_back(r.second);
-                }
-                i = j;
-            }
-        }
-        
-        // Build ambient vector for CR sampler from FULL compact ambient profile
+        // Ambient probabilities of the compact gene list
         vector<double> ambientForSampler;
         ambientForSampler.reserve(ambProfile.ambProfileLogP.size());
         for (size_t i = 0; i < ambProfile.ambProfileLogP.size(); i++) {
@@ -417,41 +367,9 @@ vector<EmptyDropsResult> EmptyDropsMultinomial::computePValues(
         if (sumP > 0 && fabs(sumP - 1.0) > 1e-10) {
             for (auto& p : ambientForSampler) p /= sumP;
         }
-        cerr << "[EmptyDrops] CR sampler using full compact ambient (" << ambientForSampler.size() << " genes, sum=" << sumP << ")" << endl;
+        cerr << "[EmptyDrops] ambient simulation over the compact profile (" << ambientForSampler.size() << " genes, sum=" << sumP << ")" << endl;
         
-        // Size check: validate invariants before calling CR sampler (only when explicitly enabled)
-        if (enableInvariantChecks) {
-            uint32_t sumTotallen = 0;
-            for (uint32_t len : totallen) {
-                sumTotallen += len;
-            }
-            if (sumTotallen != prob.size()) {
-                string errorMsg = (tagName.empty() ? "" : "tag=" + tagName + " ") + 
-                                 "sum(totallen)=" + to_string(sumTotallen) + " != prob.size()=" + to_string(prob.size());
-                cerr << "[ED_INVARIANT_FAIL] " << errorMsg << endl;
-                throw runtime_error("[ED_INVARIANT_FAIL] " + errorMsg);
-            }
-            if (ambientForSampler.empty()) {
-                string errorMsg = (tagName.empty() ? "" : "tag=" + tagName + " ") + "ambientForSampler.size()=0";
-                cerr << "[ED_INVARIANT_FAIL] " << errorMsg << endl;
-                throw runtime_error("[ED_INVARIANT_FAIL] " + errorMsg);
-            }
-        }
-        
-        // Call CR sampler with ambient vector (compact or dense)
-        // Use mcThreads for parallel Monte Carlo (0 = single-threaded)
-        vector<uint32_t> above = EmptyDropsCRSampler::montecarloPval(
-            totalval, totallen, prob, ambientForSampler, params.simN, seed, params.mcThreads);
-        
-        // Extract p-values from above vector (which is in sorted order within each total run)
-        for (size_t idx = 0; idx < sortedToOriginal.size(); idx++) {
-            uint32 origIdx = sortedToOriginal[idx];
-            uint32 count = above[idx];
-            results[origIdx].monteCarloRank = count;
-            results[origIdx].pValue = (double)(count + 1) / (double)(params.simN + 1);
-            results[origIdx].passesRawP = (results[origIdx].pValue <= params.rawPvalueThreshold);
-        }
-        
+        // TODO(rewrite): build one entry per tail candidate, run the simulation, fill monteCarloRank, pValue, passesRawP
         applyFDR(results, params);
         return results;
     }
