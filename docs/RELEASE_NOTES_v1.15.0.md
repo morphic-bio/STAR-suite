@@ -1,5 +1,30 @@
 # STAR Suite v1.15.0
 
+## Indexes built from a release name or URLs had no splice junctions
+
+**Rebuild an index if STAR Suite downloaded its reference, and map your data
+again.** This concerns `--runMode genomeGenerate` with `--autoIndex Yes` and no
+`--sjdbGTFfile`, including Flex references built that way. Every release up to
+1.14.2 left the annotated splice junctions out of these indexes. Indexes built
+with `--sjdbGTFfile` have their junctions.
+
+Without the junctions, some spliced reads align to a processed pseudogene
+instead. Ribosomal protein genes then lose counts, and genes that contain such a
+pseudogene gain them.
+
+To check an index, look in its folder. It has this fault if
+`sjdbList.fromGTF.out.tab` lists junctions and there is no `sjdbInfo.txt`. To
+repair it, repeat the command that built it and add `--forceIndex Yes`.
+Downloaded files are used again.
+
+- An index built from a release name or URLs is now the same as one built from
+  the files themselves.
+- `--faUrl` and `--gtfUrl` now work without `--autoIndex Yes`. The annotation was
+  ignored before.
+- Index building stops if annotated junctions would be left out.
+- STAR warns when it maps to an index with this fault, and when
+  `--autoIndex Yes` keeps one.
+
 ## Cell calling: a new estimate of the number of cells
 
 The first step of cell calling with `--soloCellFilter EmptyDrops_CR` needs an
@@ -117,6 +142,8 @@ with other programs were removed. No program used them.
 
 ## When to rerun
 
+- **Indexes built from a release name or URLs:** rebuild them and map the data
+  again, as described at the top.
 - **Cell calls:** no rerun is needed. To apply the new estimate to saved counts
   outside Flex, use `--runMode soloCellFiltering` with
   `--soloCellFilter EmptyDrops_CR` on the raw matrix.
@@ -124,5 +151,5 @@ with other programs were removed. No program used them.
   corrected totals. The feature counts do not change.
 - **New guide options:** count the feature library again from its reads.
 
-Gene counts and default feature counts are unchanged from 1.14.2. Genome indexes
-can be reused.
+On the same index, gene counts and default feature counts are unchanged from
+1.14.2. Indexes built with `--sjdbGTFfile` can be reused.

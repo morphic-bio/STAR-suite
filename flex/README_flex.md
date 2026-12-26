@@ -388,6 +388,10 @@ STAR --runMode genomeGenerate \
   --runThreadN 16
 ```
 
+An index built this way with version 1.14.2 or earlier lacks the annotated splice
+junctions. Rebuild it with `--forceIndex Yes`; see the
+[release notes](../docs/RELEASE_NOTES_v1.15.0.md).
+
 Key outputs and paths:
 - Formatted inputs: `${genomeDir}/cellranger_ref/genome.fa`, `${genomeDir}/cellranger_ref/genes.gtf`
 - Download cache (default): `${genomeDir}/cellranger_ref_cache` (override with `--cellrangerStyleCacheDir`)

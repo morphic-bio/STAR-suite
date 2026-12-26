@@ -128,6 +128,11 @@ for x in one_exon no_annotation transcriptome; do
   grep -q "${WARNING}" "${OUT}/map_${x}.log" && fail "${x}: unexpected warning" || pass "${x}: no warning"
 done
 
+# Rebuilding in a folder that still holds the downloaded and formatted files.
+rm "${OUT}/url_auto_50/sjdbInfo.txt" "${OUT}/url_auto_50/sjdbList.out.tab"
+expect_one "url_auto_50" "${URLS[@]}" --cellrangerStyleIndex Yes --autoIndex Yes --forceIndex Yes --sjdbOverhang 50
+same files_50 url_auto_50
+
 # An index as earlier versions built it: junctions listed, none inserted.
 cp -r "${OUT}/no_annotation" "${OUT}/old"
 cp "${OUT}/url_auto_50/sjdbList.fromGTF.out.tab" "${OUT}/old/"

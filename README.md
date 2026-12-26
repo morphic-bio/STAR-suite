@@ -7,8 +7,11 @@ Its experimental RNA-only modes quantify gene expression in fixed-layout SPLiT-s
 The integration results in **substantial speedups** (STAR Suite 1.9.4: **1.6–4.2x for bulk RNA-seq** against an external stepwise pipeline; against Cell Ranger 9.0.1, **3.9x for scRNA-seq**, **4.8–5.8x for Perturb-seq**, and **17–23x for Flex** from the delivered FASTQ, up to **42x** from CBQ input) and a simplified toolchain that can be **installed through pre-compiled binaries** for researchers and agents. **No new external dependencies** are required; the suite is built entirely with the existing STAR toolchain and vendored components. **This is a drop-in replacement for the STAR aligner.**
 
 [**STAR Suite v1.15.0**](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.15.0)
-has new code for the estimated number of cells in cell calling, which can move
-the number of called cells slightly. It adds optional guide assignment by
+puts the annotated splice junctions into indexes built with `--autoIndex Yes`
+from a release name or URLs. Earlier versions left them out: rebuild such an
+index with `--forceIndex Yes` and map the data again. The release also has new
+code for the estimated number of cells in cell calling, which can move the
+number of called cells slightly. It adds optional guide assignment by
 identical UMI and corrects the read totals of feature libraries. Defaults for
 guide assignment are unchanged. See the
 [release notes](docs/RELEASE_NOTES_v1.15.0.md).
