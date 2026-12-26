@@ -7,7 +7,7 @@ This guide describes how to test and verify error model harmonization between ou
 ## Prerequisites
 
 1. **Our CLI**: Built with `--use-error-model` support
-2. **Salmon**: Modified with trace/matrix dump support (see `SALMON_INSTRUMENTATION_GUIDE.md`)
+2. **Salmon**: a build with trace/matrix dump support (not included here)
 3. **Test data**: BAM file + transcriptome FASTA
 
 ## Test Workflow

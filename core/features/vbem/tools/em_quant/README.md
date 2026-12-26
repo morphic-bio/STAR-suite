@@ -185,4 +185,4 @@ Matches Salmon's VBEMOptimizer implementation:
 
 ## License
 
-GPL (compatible with STAR)
+MIT, as the rest of STAR Suite

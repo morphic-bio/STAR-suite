@@ -1,8 +1,10 @@
 #include "ParallelTasks.h"
-#include "EmptyDropsCRSampler.h"
+#include "AmbientSimulation.h"
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <set>
 #include <stdexcept>
 
@@ -48,24 +50,45 @@ int main() {
         require(caught && pool.available()==3, "failure joins helpers and returns every permit");
     }
     require(pool.available()==4 && !scrna::currentThreadPermitPool(), "coordinator releases its base permit and context");
-    const vector<uint32_t> totals={20,40,70}, lengths={4,4,4};
-    const vector<double> prob={-60,-53,-50,-45,-139,-126,-119,-110,-275,-254,-241,-229};
-    const vector<double> ambient={.05,.1,.15,.25,.45};
-    for (uint64_t seed:{1ULL,9137ULL}) {
-        const auto reference=EmptyDropsCRSampler::montecarloPval(totals,lengths,prob,ambient,257,seed,1);
-        bool nontrivial=false;
-        for (auto n:reference) nontrivial|=n>0 && n<257;
-        require(nontrivial, "fixture includes nontrivial Monte Carlo counts");
-        for (uint32_t workers:{2u,7u}) {
-            require(reference==EmptyDropsCRSampler::montecarloPval(totals,lengths,prob,ambient,257,seed,workers),
-                "batching preserves exact per-iteration samples and integer tallies");
+    // Exact results for 1, 2 and 7 workers and under a permit pool, with every permit returned
+    std::vector<double> ambient(60);
+    for (size_t g=0;g<ambient.size();++g) ambient[g]=1.0/(g+2.0);
+    double mass=0;
+    for (double p:ambient) mass+=p;
+    for (double& p:ambient) p/=mass;
+    std::vector<scrna::AmbientCandidate> candidates;
+    std::mt19937 cells(5);
+    std::discrete_distribution<size_t> draw(ambient.begin(), ambient.end());
+    for (uint32_t total : {40u,40u,90u,150u,150u,300u,301u,500u}) {
+        std::vector<unsigned> counts(ambient.size(),0);
+        double statistic=0;
+        for (uint32_t m=0;m<total;++m) {
+            const size_t g=draw(cells);
+            statistic+=std::log(ambient[g]);
+            statistic-=std::log((double)++counts[g]);
         }
-        scrna::ThreadPermit base(pool);
-        scrna::ScopedThreadPermits context(&pool);
-        require(reference==EmptyDropsCRSampler::montecarloPval(totals,lengths,prob,ambient,257,seed,12),
-            "permit scheduling preserves Monte Carlo results across translation units");
-        require(pool.available()==3, "sampler releases helper permits");
+        candidates.push_back({total,statistic});
+    }
+    const uint32_t simulations=1000;
+    for (uint64_t seed : {1u,9137u}) {
+        const auto expected=scrna::countSimulationsAtOrBelow(candidates,ambient,simulations,seed,1);
+        size_t intermediate=0;
+        for (auto v:expected) intermediate+=v>0 && v<simulations;
+        require(intermediate>=4, "fixture has counts strictly between none and all simulations");
+        for (uint32_t threads : {2u,7u})
+            require(scrna::countSimulationsAtOrBelow(candidates,ambient,simulations,seed,threads)==expected,
+                    "results do not depend on the number of workers");
+        {
+            scrna::ThreadPermit base(pool);
+            scrna::ScopedThreadPermits context(&pool);
+            for (uint32_t threads : {1u,2u,7u}) {
+                require(scrna::countSimulationsAtOrBelow(candidates,ambient,simulations,seed,threads)==expected,
+                        "results do not change under a permit pool");
+                require(pool.available()==3, "simulation returns its borrowed permits");
+            }
+        }
+        require(pool.available()==4, "every permit returned");
     }
     require(pool.peakUsed()<=4 && pool.available()==4, "shared budget never exceeded or leaked");
-    std::cout << "PASS: live permit borrowing, bounded concurrency, exception cleanup and exact sampler parity\n";
+    std::cout << "PASS: live permit borrowing, bounded concurrency, exception cleanup and exact simulation parity\n";
 }

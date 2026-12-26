@@ -57,8 +57,12 @@ static void print_usage(const char *prog){
 
     fprintf(stderr, "Error Correction & Thresholds:\n");
     fprintf(stderr, "  -m, --maxHammingDistance <int>    Max Hamming distance for feature match (default 1)\n");
-    fprintf(stderr, "      --umi_dedup         <mode>    connected (default) or legacy (within-feature correction)\n");
+    fprintf(stderr, "      --umi_dedup         <mode>    connected (default), legacy, unique, corroborated, quality, quality-drop or weighted\n");
+    fprintf(stderr, "      --umi_seed          <N>       Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "  -s, --stringency        <int>     UMI dedup stringency (see README, default 1)\n");
+    fprintf(stderr, "      --soft_guide_matrix          Fit called guide cells in filtered/soft (off by default)\n");
+    fprintf(stderr, "      --guide_fit_seed N           Unsigned fit seed (default 1)\n");
+    fprintf(stderr, "      --guide_fit_iterations N     Fit iterations (default 50)\n");
     fprintf(stderr, "  -i, --min_counts        <int>     Min reads in UMI clique for counting (default 0)\n");
     fprintf(stderr, "  -M, --min_posterior     <float>   Min posterior probability for barcode rescue (default 0.975)\n");
     fprintf(stderr, "      --max_barcode_mismatches <int> Candidate limit at one substitution (default 3)\n");
@@ -149,9 +153,13 @@ int main(int argc, char *argv[])
     char sample_flag=1;
     char keep_existing=0;
     uint16_t stringency=1;
-    int legacy_umi_dedup=0;
+    pf_umi_policy umi_policy = {PF_UMI_CONNECTED, 0};
+    int soft_guide_matrix = 0, fit_options = 0;
+    uint64_t fit_seed = 1;
+    int fit_iterations = PF_GUIDE_ITERATIONS;
     int exact_guide_anchor=0;
     uint16_t min_counts=0;
+    const char *stringency_arg = "1", *min_counts_arg = "0";
     int read_buffer_lines=READ_BUFFER_LINES;
     int average_read_length=AVERAGE_READ_LENGTH;
     int feature_constant_offset=-1;  /* sentinel: -1 means auto-detect */
@@ -212,6 +220,10 @@ int main(int argc, char *argv[])
         {"threads", required_argument, 0, 't'},
         {"search_threads", required_argument, 0, 'S'},
         {"umi_dedup", required_argument, 0, 56},
+        {"soft_guide_matrix", no_argument, 0, 1100},
+        {"guide_fit_seed", required_argument, 0, 1101},
+        {"guide_fit_iterations", required_argument, 0, 1102},
+        {"umi_seed", required_argument, 0, 60},
         {"guide_anchor", required_argument, 0, 57},
         {"barcode_prior", required_argument, 0, 58},
         {"barcode_pseudocount", required_argument, 0, 59},
@@ -296,6 +308,7 @@ int main(int argc, char *argv[])
     if (argc == 1) { print_usage(argv[0]); return 0; }
 
     while ((c = getopt_long(argc, argv, "w:b:f:m:s:S:i:t:T:o:d:u:c:vakrDB:R:L:M:h", long_options, &option_index)) != -1) {
+        if (c == 1101 || c == 1102) fit_options = 1;
         switch (c) {
             case 'w': strcpy(whitelist_filename, optarg); break;
             case 'b': barcode_length=atoi(optarg); barcode_code_length=FEATURE_PACKED_BYTES(barcode_length); break;
@@ -347,13 +360,34 @@ int main(int argc, char *argv[])
                 else { fprintf(stderr, "--guide_anchor must be auto or exact\n"); return 1; }
                 break;
             case 56:
-                if (!strcmp(optarg, "connected")) legacy_umi_dedup = 0;
-                else if (!strcmp(optarg, "legacy")) legacy_umi_dedup = 1;
-                else { fprintf(stderr, "--umi_dedup must be connected or legacy\n"); return 1; }
+                if (pf_parse_umi_mode(optarg, &umi_policy.mode)) {
+                    fprintf(stderr, "--umi_dedup must be connected, legacy, unique, corroborated, quality, quality-drop or weighted\n");
+                    return 1;
+                }
                 break;
-            case 's': stringency=(uint16_t)atoi(optarg); break;
+            case 60:
+                if (pf_parse_umi_seed(optarg, &umi_policy.seed)) {
+                    fprintf(stderr, "--umi_seed requires an unsigned 64-bit decimal integer\n");
+                    return 1;
+                }
+                break;
+            case 's': stringency_arg=optarg; break;
             case 'S': set_search_threads_per_consumer=atoi(optarg); break;
-            case 'i': min_counts=(uint16_t)atoi(optarg); break;
+            case 'i': min_counts_arg=optarg; break;
+            case 1101:
+                if (pf_parse_umi_seed(optarg, &fit_seed)) {
+                    fprintf(stderr, "Invalid guide fit seed\n"); return 1;
+                }
+                break;
+            case 1102: {
+                uint64_t n;
+                if (pf_parse_umi_seed(optarg, &n) || !n || n > 100000) {
+                    fprintf(stderr, "Guide fit iterations must be in [1, 100000]\n"); return 1;
+                }
+                fit_iterations = (int)n;
+                break;
+            }
+            case 1100: soft_guide_matrix = 1; break;
             case 'd': strcpy(directory, optarg); if (directory[strlen(directory)-1] != '/'){ strcat(directory, "/"); } break;
             case 'o': feature_constant_offset=atoi(optarg); feature_constant_offset_explicit=1; break;
             case 51:
@@ -512,6 +546,25 @@ int main(int argc, char *argv[])
             default: print_usage(argv[0]); return 1;
         }
     }
+    if (!pf_umi_uses_seed(umi_policy.mode) && umi_policy.seed) {
+        fprintf(stderr, "--umi_seed requires --umi_dedup weighted or quality\n");
+        return 1;
+    }
+    if (pf_umi_uses_raw(umi_policy.mode)) {
+        uint64_t value;
+        if (pf_parse_umi_seed(stringency_arg, &value) || value != 1) {
+            fprintf(stderr, "--umi_dedup %s requires --stringency 1\n", pf_umi_name(umi_policy.mode));
+            return 1;
+        }
+        if (pf_parse_umi_seed(min_counts_arg, &value) || value > UINT16_MAX) {
+            fprintf(stderr, "--min_counts must be in [0,65535] for %s assignment\n", pf_umi_name(umi_policy.mode));
+            return 1;
+        }
+        min_counts = (uint16_t)value;
+    } else {
+        stringency = (uint16_t)atoi(stringency_arg);
+        min_counts = (uint16_t)atoi(min_counts_arg);
+    }
     if (exact_barcode_prior && legacy_cb_rescue) {
         fprintf(stderr, "--barcode_prior exact cannot use --legacy-cb-rescue\n");
         return 1;
@@ -561,6 +614,14 @@ int main(int argc, char *argv[])
     feature_limited_fallback_mode = feature_limited_fallback_mode_cli;
     if (feature_prehash_memory_budget == 0) {
         feature_prehash_memory_budget = prehash_detect_memory_budget();
+    }
+    if (fit_options && !soft_guide_matrix) {
+        fprintf(stderr, "Guide fit options require --soft_guide_matrix\n");
+        return EXIT_FAILURE;
+    }
+    if (soft_guide_matrix && (adt_mex_output_cli || adt_mex_output)) {
+        fprintf(stderr, "--soft_guide_matrix applies to guide libraries, not --output-mode adt_mex\n");
+        return 1;
     }
     if (adt_mex_output_cli) {
         adt_mex_output = 1;
@@ -750,6 +811,10 @@ int main(int argc, char *argv[])
             }
         }
     }
+    if (soft_guide_matrix && (!filtered_barcodes_hash || !kh_size(filtered_barcodes_hash))) {
+        fprintf(stderr, "--soft_guide_matrix requires --filtered_barcodes with called cells\n");
+        return EXIT_FAILURE;
+    }
     int positional_arg_count = argc - optind;
     if (positional_arg_count > 0 && (barcodeFastqFilesString != NULL || forwardFastqFilesString != NULL || reverseFastqFilesString != NULL)) {
         fprintf(stderr, "Error: Cannot specify both positional arguments and --barcode_fastqs\n");
@@ -785,7 +850,7 @@ int main(int argc, char *argv[])
         }
     }
     int demux_nsamples = (sample_barcodes) ? sample_barcodes->number_of_features : 1;
-    initialize_unit_sizes();
+    initialize_unit_sizes_for_mode(umi_policy.mode);
     const int nSamples=fastq_files.nsamples;
     if (set_search_threads_per_consumer){
         search_threads_per_consumer=set_search_threads_per_consumer;
@@ -854,8 +919,11 @@ int main(int argc, char *argv[])
             args.stats = NULL;
             args.hashes = NULL;
             args.stringency = stringency;
-            args.legacy_umi_dedup = legacy_umi_dedup;
+            args.umi_policy = umi_policy;
             args.min_counts = min_counts;
+            args.soft_guide_matrix = soft_guide_matrix;
+            args.soft_deferred = 0;
+            args.guide_options = (pf_guide_options){fit_seed, fit_iterations, consumer_threads_per_set, umi_length};
             args.barcode_constant_offset = barcode_constant_offset;
             args.feature_constant_offset = feature_constant_offset;
             args.read_buffer_lines = read_buffer_lines;

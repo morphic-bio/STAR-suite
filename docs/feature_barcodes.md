@@ -115,7 +115,7 @@ boundary just above the cutoff, so some such reads are accepted.
 The exact prior applies the configured barcode offset and namespace
 translation and counts each original input once, including during
 bootstrap. It requires `--crAssignLegacyCbRescue 0`, which disables
-sequential updating. Either UMI mode can use it. The additional
+sequential updating. All seven UMI modes can use it. The additional
 exact-count table is allocated only when used.
 
 The [A375 and MSK comparison](FEATURE_GUIDE_AND_UMI_DECISIONS.md#barcode-rescue-and-guide-search)
@@ -151,7 +151,7 @@ records `barcode_prior` and `barcode_pseudocount` in
 STAR applies `--crAssignUmiDedup connected|legacy` to every read-based
 feature library in the run. The default is `connected`. Each library's
 `assignBarcodes.api_run.txt` records `umiDedup` and `umiDedupRule`.
-The rule identifies `connected_v1` or `legacy_one_hop_max_lex_v2`.
+These two modes record `connected_v1` or `legacy_one_hop_max_lex_v2`.
 The ADT summary uses `umi_dedup` and `umi_dedup_rule`. For a Multiomics experiment
 with this STAR revision, add `--crAssignUmiDedup,legacy` under
 `[processing-options]`. Imported count tables bypass UMI processing.
@@ -161,6 +161,224 @@ for standalone extraction. For the C API call
 `pf_config_set_legacy_umi_dedup(config, 1)` before initializing the context.
 See the [counting rules](../core/features/process_features/README.md#umi-de-duplication)
 and [tie decision and evidence](FEATURE_GUIDE_AND_UMI_DECISIONS.md).
+
+### Deterministic guide assignment
+
+Use `--crAssignUmiDedup unique` to count one molecule for the guide with
+the unique highest read count within each corrected cell barcode and
+identical raw UMI. No seed is needed. For 4, 3 and 2 reads, the guide
+with 4 reads wins. For 4, 4 and 2 reads, the group contributes nothing.
+The total reads across all guides must exceed `--crAssignMinCounts`
+(effective default 0). Barcode rescue and worker merging precede the vote.
+
+All five identical-UMI modes keep distinct UMI sequences separate.
+For example, two UMIs one base apart with one read each for the same
+guide give two molecules under each of these rules. Under `legacy` these two
+UMIs merge before voting and give one molecule. Guide matching remains
+independent. Set `--crAssignGuideAnchor` and `--crAssignMaxHamming`
+separately.
+
+### Quality tie rules
+
+Use `--crAssignUmiDedup quality-drop` to discard ties that survive
+both quality comparisons. Use `--crAssignUmiDedup quality --crAssignUmiSeed 20261220`
+to keep one of the remaining leaders. Both modes apply the same steps to
+each qualifying corrected cell barcode and identical raw UMI.
+
+1. Keep only the guides with the highest read count. A sole leader wins.
+2. Compare mean Phred across UMI bases in all reads supporting each
+   remaining guide. Retain the highest mean.
+3. If still tied, compare mean Phred across the matched guide bases in
+   those reads. Exclude flanks and barcode bases. Each guide's own
+   length supplies its denominator.
+4. A sole remaining guide receives one molecule. If several remain,
+   `quality-drop` gives no count and `quality` draws uniformly among them.
+
+For a 4–4–2 split only the two guides with four reads compete on quality.
+The [implementation](../core/features/process_features/src/pf_umi_quality.c)
+uses integer sums and cross multiplication, so equal means remain equal
+across worker merges. Quality scores describe base calls. Higher quality
+alone does not establish the source molecule of two competing guides.
+Both modes require Phred+33 quality data. They allocate additional storage
+for the observed barcode, UMI and guide combinations. In-memory callers
+must supply the quality spans.
+
+| Interface | Drop unresolved ties | Draw among unresolved leaders |
+|---|---|---|
+| STAR | `--crAssignUmiDedup quality-drop` | `--crAssignUmiDedup quality --crAssignUmiSeed 20261220` |
+| assignBarcodes | `--umi_dedup quality-drop` | `--umi_dedup quality --umi_seed 20261220` |
+| star_feature_call extraction | `--umi-dedup quality-drop` | `--umi-dedup quality --umi-seed 20261220` |
+| C API before `pf_init` | `pf_config_set_umi_dedup(cfg, PF_UMI_QUALITY_DROP, 0)` | `pf_config_set_umi_dedup(cfg, PF_UMI_QUALITY, 20261220)` |
+
+The respective receipt identifiers are `identical_max_phred_drop_v1`
+and `identical_max_phred_draw_v1`. A draw also records `umiSeed`.
+
+### Corroborated counts
+
+Use `--crAssignUmiDedup corroborated`, `--umi_dedup corroborated`,
+`--umi-dedup corroborated` or `PF_UMI_CORROBORATED` to record
+`identical_max_outright_v1`. Start with the identical raw UMI groups
+of `unique`. Each qualifying UMI with a sole read leader gives that
+guide one outright win in the cell. Freeze this table before breaking
+any tie. Among tied read leaders, award the UMI to the one with strictly
+more outright wins than all other leaders. Equal or absent support
+leaves the UMI unassigned. A settled tie cannot support a later one.
+The same minimum applies to both passes. No seed is used.
+
+This option affects counts and thresholds such as two UMIs. It cannot
+add a new nonzero cell–guide pair relative to `unique` because the
+winner must already have a qualifying UMI in that cell.
+
+### Weighted guide assignment
+
+Add the following options to a STAR run with `--pfMultiConfig` and guide reads.
+
+```sh
+--crAssignUmiDedup weighted --crAssignUmiSeed 20261220
+```
+
+STAR groups reads by corrected cell barcode and **identical raw UMI** within
+each read-based CRISPR Guide Capture library. Distinct UMIs stay separate,
+including one-base neighbors. A group with more total reads than
+`--crAssignMinCounts` (effective default 0) yields exactly one molecule.
+A single guide wins automatically. When several guides share the UMI, STAR
+draws one guide in proportion to each guide's read count. For 4, 3 and 2 reads
+the probabilities are 4/9, 3/9 and 2/9. Two guides with equal counts have an
+equal chance. Each matrix entry is an integer count of wins.
+
+Weighted assignment gives weaker guides a chance to win and awards one
+molecule even on a tie. This can increase both recovery and the number of
+additional detections. Compare several seeds if conclusions depend on
+low counts. The choice of UMI rule leaves barcode rescue, guide matching,
+RNA counting and guide calling unchanged. To inspect the count matrix before
+calling, use `--crGuideCaller none`. A positive matrix entry alone does not
+imply a downstream guide call.
+
+<a id="using-unique-and-weighted-modes"></a>
+
+### Using identical-UMI modes
+
+In a mixed STAR run, all five rules apply to read-based CRISPR Guide Capture
+libraries. Other read-based feature libraries use `connected`.
+STAR warns if the feature assignment phase finds no read-based guide
+library for the requested mode. Imported matrices bypass assignment.
+Check each guide library's
+`assignBarcodes.api_run.txt` for `umiDedup=unique` and
+`umiDedupRule=identical_unique_max_v1`, or `umiDedup=weighted`,
+`umiDedupRule=identical_read_weighted_v1` and `umiSeed`.
+Standalone extraction applies the rule to the entire supplied panel.
+
+| Interface | Unique maximum | Weighted assignment |
+|---|---|---|
+| STAR | `--crAssignUmiDedup unique` | `--crAssignUmiDedup weighted --crAssignUmiSeed 20261220` |
+| assignBarcodes | `--umi_dedup unique` | `--umi_dedup weighted --umi_seed 20261220` |
+| star_feature_call extraction | `--umi-dedup unique` | `--umi-dedup weighted --umi-seed 20261220` |
+| C API before `pf_init` | `pf_config_set_umi_dedup(cfg, PF_UMI_UNIQUE, 0)` | `pf_config_set_umi_dedup(cfg, PF_UMI_WEIGHTED, 20261220)` |
+
+All five modes require stringency 1. For a single-winner group the total read
+support must strictly exceed the configured minimum. The defaults below
+give the fewest reads needed to qualify. The voting rule still determines
+whether the group has a winner.
+
+| Extraction path | Connected or legacy | Unique, corroborated, quality, quality-drop or weighted |
+|---|---:|---:|
+| STAR or assignBarcodes | 1 | 1 |
+| star_feature_call without `--compat-perturb` | 2 | 1 |
+| star_feature_call with `--compat-perturb` | 1 | 1 |
+| C API with no explicit minimum | 2 | 1 |
+
+Switching from connected or legacy to an identical-UMI mode in plain
+`star_feature_call` changes the read floor
+as well as grouping and voting. That tool has no independent read-floor
+option. `--compat-perturb` also changes extraction settings. To control
+the floor separately use STAR `--crAssignMinCounts`, assignBarcodes
+`--min_counts` or the API's `pf_config_set_min_counts`. An explicit API
+value takes precedence regardless of setter order.
+
+The seed is an unsigned decimal 64-bit integer. Seed 0 is the reproducible
+default. Only weighted and quality accept nonzero seeds. All five modes
+record the rule and effective minimum in the standalone `[pf-umi]` line
+and `stats.txt`. Weighted and quality runs also record the seed. Protein JSON
+records `umi_seed` as a decimal string so readers with floating-point
+numbers retain every digit.
+
+The [sampler](../core/features/process_features/include/pf_umi_weighted.h)
+uses SplitMix64 mixing of the seed and the packed barcode and UMI, rejection
+sampling and feature reference order. Weighted draws select a uniform read
+index. Quality draws select a uniform index among the final tied leaders.
+With fixed counts, quality sums, barcode and UMI lengths, reference order
+and seed, the draw is independent of input order and worker scheduling.
+Reordering the feature reference can change the winner. The key omits the
+library name. Use different seeds in separate runs when independent draws
+are needed across libraries with shared barcodes and UMIs.
+
+### Fractional guide matrices
+
+The opt-in fit estimates guide presence separately in each read-based
+CRISPR Guide Capture library. The integer counter and guide caller keep
+their settings. Use an explicit filtered barcode list in standalone runs
+or the RNA cell calls in STAR. An empty or missing list is an error.
+The complete sorted cell list includes cells without guide reads.
+
+| Interface | Enable | Seed | Iterations |
+|---|---|---|---|
+| STAR | --crAssignSoftGuideMatrix 1 | --crAssignGuideFitSeed | --crAssignGuideFitIterations |
+| assignBarcodes | --soft_guide_matrix | --guide_fit_seed | --guide_fit_iterations |
+| star_feature_call | --soft-guide-matrix | --guide-fit-seed | --guide-fit-iterations |
+| C API before pf_init | pf_config_set_soft_guide_matrix(cfg, 1) | pf_config_set_guide_fit(cfg, seed, iterations) | same call |
+
+For an explicit called-cell list in star_feature_call, pass
+`--filtered-barcodes FILE --source-namespace TRU --target-namespace TRU`
+when both the list and the output use TRU. Set either namespace to NXT
+when appropriate. The counter translates the list at input if the two
+namespaces differ. Fitted extraction requires both settings for an
+explicit list. In assignBarcodes use the corresponding underscore options.
+
+The default seed is 1. The fit uses 50 Monte Carlo EM iterations (allowed
+range 1 to 100,000) and averages 100 final Gibbs sweeps after burn-in.
+The model combines guide abundance and cell uptake, negative binomial
+molecule capture, Poisson background and a depth-dependent distribution
+of read support within a UMI. It uses every observed UMI, even below
+the integer read floor. Inside the fit, directional merging follows
+one-base UMI neighbours within each cell. A source with n reads across
+guides can join a neighbour with at least 2n − 1 reads. The integer
+UMI policy has no effect on the fit.
+
+Files in `filtered/soft/` use one-based Matrix Market indices, guides
+as rows and called cells as columns. Use the accompanying features and
+barcodes files to align them with other matrices.
+
+| File | Contents |
+|---|---|
+| probability.mtx | Fitted probability q for every observed cell and guide. A binary call uses q ≥ 0.5. |
+| presence.mtx | Fractional exposure for RapidGLM. With u the model probability at zero molecules, keep (q − u) / (1 − u) strictly above 0.01 before rounding. |
+| guide_model.tsv | Model parameters, including the capture grid and per-guide abundances. |
+| expected.mtx | Sum of the guide's within-UMI read fractions. |
+| reads.mtx, umis.mtx | Supporting reads and number of contributing raw UMIs. |
+| soft_summary.tsv | Rule fitted_presence_v1, fit status, settings, counts, upper capture mass, and changes in shape and background over the last five iterations or available interval. |
+
+The three support matrices group identical raw UMIs only and require
+total reads strictly above the configured minimum. They remain available
+when fewer than 2,000 cells are called or no guide is observed. In those
+cases the counter removes old fit files and records why it skipped fitting.
+The fit sizes each guide's likelihood table from the most merged UMIs
+supporting it in any one cell. The counter skips the optional fit if this exceeds
+1,024, or if the library averages more than 61.44 merged UMIs per observed
+cell–guide pair, which exceeds the capture grid. No counts are clipped.
+The integer and support matrices remain available. Check the status in
+`soft_summary.tsv` before reading probabilities. A `molecule_limit` warning
+identifies the cell and guide and records their one-based column and row.
+A `capture_grid_limit` warning applies to the library. Neither condition
+produces fitted matrices. Empty lines in a called-cell file are ignored.
+Standalone fits require a readable, nonempty list even with EmptyDrops
+enabled. Fit seed and iteration options require fitting to be enabled.
+
+A fit owns its parameters and scratch space. Barcode and UMI sorting,
+per-cell streams and 256 fixed reduction blocks give reproducible results
+for a given machine and build across worker counts. Other math libraries
+can change the last digits and therefore some draws. Use fresh output
+directories when turning the option off.
+
 
 ### Selecting a mode in recipes
 

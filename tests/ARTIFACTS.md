@@ -84,8 +84,12 @@ to keep them.
 
 `tests/test_feature_umi_modes.py` builds a tiny genome and five synthetic
 libraries under `$TMPDIR/star-feature-umi-*` and removes them on exit.
-The same fixture checks guide patterns with both UMI policies. Local
-build and validation logs for the optional anchor check are under
+The fixture checks guide patterns with connected and legacy correction,
+unique-maximum votes and seeded draws on both guide layouts, and
+effective modes on other libraries. Standalone UMI tests also check
+tie handling and reversed read and panel order in `$TMPDIR/star_feature_umi_neighbors_*`.
+These temporary fixtures are removed at exit.
+Local build and validation logs for the optional anchor check are under
 `/tmp/star-guide-anchor.*/`.
 The standalone full-depth comparisons on Pikachu are under
 `~/guide-anchor-20261220-61b14c4/` (original and diagnostic replays)
@@ -2453,3 +2457,27 @@ products and external validation logs are untracked.
 SAM files, command/exit records and `COMPLETE.json` to the required `--out` path.
 Use a fresh `/tmp/` directory or untracked `tests/*_output*/` directory. These
 generated artifacts must not be committed.
+
+### Guide quality tie tests
+
+The identical-UMI quality tests create synthetic FASTQs, panels, MEX files
+and receipts in temporary directories with prefixes `pf-quality-`, `pf-barcode-prior-`
+and `star-feature-umi-`. The tests remove them on exit.
+
+## Fitted guide presence
+
+Run `test_soft_guides.py PATH_TO_ASSIGNBARCODES` from the feature
+counter tests. The synthetic reads and fit matrices live in a temporary
+directory. Link `test_guide_contexts.c` with the counter and pass the
+two-guide reference, a 2,000-cell whitelist including the test barcode,
+and two fresh directories. Keep all outputs outside the source tree.
+
+## Corroborated guide counts
+
+`test_corroborated.py PATH_TO_ASSIGNBARCODES` generates paired reads,
+references and output matrices in a temporary directory and removes them
+after checking order, ties, outright wins and a positive read floor.
+
+## Large feature libraries
+
+Run the feature counter test `test_large_feature_umi.py` with the reference and candidate binaries. Generated tags, reads, matrices and traces use a temporary directory.

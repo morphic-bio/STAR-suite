@@ -1,0 +1,6 @@
+#ifndef LIBSCRNA_AMBIENTSIMULATION_WRAPPER_H
+#define LIBSCRNA_AMBIENTSIMULATION_WRAPPER_H
+
+#include "../AmbientSimulation.h"
+
+#endif

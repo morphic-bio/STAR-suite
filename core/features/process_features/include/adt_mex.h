@@ -22,7 +22,7 @@ typedef struct {
     int feature_offset;
     int max_hamming_distance;
     int stringency;
-    int legacy_umi_dedup;
+    pf_umi_policy umi_policy;
     int exact_barcode_prior;
     double barcode_pseudocount;
     const char *command_line;

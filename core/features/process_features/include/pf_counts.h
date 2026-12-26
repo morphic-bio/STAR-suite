@@ -58,6 +58,10 @@ typedef struct pf_counts_result {
      * Total raw/barcoded counts array per feature (size: n_features + 1)
      */
     int *total_barcoded_counts;
+
+    /* Keep assignment provenance with the result for both MEX passes. */
+    pf_umi_policy umi_policy;
+    uint16_t min_counts;
     
 } pf_counts_result;
 
@@ -87,6 +91,9 @@ pf_counts_result* pf_build_deduped_counts(
     uint16_t stringency,
     uint16_t min_counts
 );
+
+pf_counts_result* pf_build_deduped_counts_policy(data_structures *hashes, int n_features,
+    uint16_t stringency, uint16_t min_counts, pf_umi_policy policy);
 
 /* Explicit mode for feature assignment. The original API uses connected components. */
 pf_counts_result* pf_build_deduped_counts_mode(data_structures *hashes, int n_features,

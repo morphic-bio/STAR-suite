@@ -27,7 +27,7 @@ DEFINES :=
 # Note: heatmap.c now uses Plotly (HTML+JSON), no external dependencies
 # pf_counts.c and mex_writer.c provide modular counts/output stages
 # nbem.c provides NB-EM feature calling (SCEPTRE-style)
-CORE_SRCS = assignBarcodes.c queue.c globals.c utils.c memory.c io.c barcode_match.c feature_packed.c pf_api.c pf_split_read.c call_features.c gmm.c nbem.c mex_10x.c adt_mex.c hash_demux.c plot_histogram.c pf_counts.c pf_umi_legacy.c mex_writer.c emptydrops_bridge.c barcode_filter.c heatmap.c
+CORE_SRCS = assignBarcodes.c queue.c globals.c utils.c memory.c io.c barcode_match.c feature_packed.c pf_api.c pf_split_read.c call_features.c gmm.c nbem.c mex_10x.c adt_mex.c hash_demux.c plot_histogram.c pf_counts.c pf_umi_legacy.c pf_umi_quality.c pf_soft_guides.c mex_writer.c emptydrops_bridge.c barcode_filter.c heatmap.c
 
 # CLI-specific sources
 MAIN_SRCS = main.c
@@ -48,7 +48,7 @@ LDFLAGS=-lm -lpthread -lz -fopenmp -lstdc++ $(HTS_LIBS)
 
 # Object files
 OBJS=$(SRCS:.c=.o)
-CORE_OBJS=$(CORE_SRCS:.c=.o) pf_bgzf_input.o pf_BgzfRangeReader.o pf_BgzfBlockReader.o
+CORE_OBJS=$(CORE_SRCS:.c=.o) pf_guide_fit.o pf_bgzf_input.o pf_BgzfRangeReader.o pf_BgzfBlockReader.o
 INTEGRATED_CORE_OBJS=$(filter-out pf_BgzfRangeReader.o pf_BgzfBlockReader.o,$(CORE_OBJS))
 BGZF_SOURCE = ../../legacy/source
 BGZF_CXXFLAGS = $(CFLAGS) -std=c++17 -I$(BGZF_SOURCE) -pthread
@@ -100,6 +100,8 @@ test-fastq-discovery: $(TEST_FASTQ_DISCOVERY_TARGET)
 .PHONY: test-umi-neighbors
 test-umi-neighbors: $(TARGET)
 	python3 tests/test_umi_neighbors.py ./$(TARGET) --legacy
+	python3 tests/test_umi_quality.py ./$(TARGET)
+	python3 tests/test_soft_guides.py ./$(TARGET)
 
 tests/test_feature_packed: tests/test_feature_packed.c feature_packed.o ../feature_packed.h
 	$(CC) $(CFLAGS) -o $@ $< feature_packed.o
@@ -178,6 +180,10 @@ $(CALL_FEATURES_TARGET): call_features_main.o $(LIB_TARGET) $(LIBSCRNA)
 # plot_histogram.o is needed by assignBarcodes but not in core lib
 plot_histogram.o: plot_histogram.c
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# Fixed arithmetic for the seeded guide fit, including combined host builds.
+pf_guide_fit.o: src/pf_guide_fit.cpp include/pf_guide_fit.h
+	$(filter-out -march=native -ffast-math -Ofast,$(CXX) $(CFLAGS)) -std=c++17 -pthread -fno-fast-math -ffp-contract=off -MMD -MP -c $< -o $@
 
 pf_bgzf_input.o: src/pf_bgzf_input.cpp include/pf_bgzf_input.h $(BGZF_SOURCE)/input/BgzfRangeReader.h
 	$(CXX) $(BGZF_CXXFLAGS) -MMD -MP -c $< -o $@

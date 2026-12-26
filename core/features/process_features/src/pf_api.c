@@ -35,7 +35,10 @@ struct pf_config {
     int umi_length;
     int max_hamming_distance;
     int stringency;
-    int legacy_umi_dedup;
+    pf_umi_policy umi_policy;
+    int soft_guide_matrix, soft_deferred;
+    pf_guide_options guide_options;
+    int min_counts_explicit;
     int min_counts;
     double min_posterior;
     double barcode_pseudocount;
@@ -229,7 +232,7 @@ static void pf_apply_context_globals(pf_context *ctx) {
         number_of_features = ctx->features->number_of_features;
         maximum_feature_length = ctx->features->max_length;
         feature_code_length = (maximum_feature_length + 3) / 4;
-        initialize_unit_sizes();
+        initialize_unit_sizes_for_mode(ctx->config->umi_policy.mode);
     } else {
         feature_offsets = NULL;
         feature_offsets_count = 0;
@@ -294,6 +297,7 @@ pf_config* pf_config_create(void) {
     if (!config) return NULL;
     
     /* Set defaults matching CLI defaults */
+    config->guide_options = (pf_guide_options){1, PF_GUIDE_ITERATIONS, 1, 12};
     config->barcode_length = 16;
     config->umi_length = 12;
     config->max_hamming_distance = 1;
@@ -397,8 +401,31 @@ void pf_config_set_max_hamming_distance(pf_config *config, int distance) {
     if (config) config->max_hamming_distance = distance;
 }
 
+int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed) {
+    if (!config || (mode != PF_UMI_CONNECTED && mode != PF_UMI_LEGACY && !pf_umi_uses_raw(mode)) ||
+        (!pf_umi_uses_seed(mode) && seed)) return -1;
+    config->umi_policy = (pf_umi_policy){mode, seed};
+    if (!config->min_counts_explicit) config->min_counts = pf_umi_uses_raw(mode) ? 0 : 1;
+    return 0;
+}
+
+int pf_config_set_guide_fit(pf_config *config, uint64_t seed, int iterations) {
+    if (!config || iterations < 1 || iterations > 100000) return -1;
+    config->guide_options.seed = seed;
+    config->guide_options.iterations = iterations;
+    return 0;
+}
+
+void pf_config_defer_guide_fit(pf_config *config) {
+    if (config) config->soft_deferred = 1;
+}
+
+void pf_config_set_soft_guide_matrix(pf_config *config, int enable) {
+    if (config) config->soft_guide_matrix = enable != 0;
+}
+
 void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled) {
-    if (config) config->legacy_umi_dedup = enabled != 0;
+    pf_config_set_umi_dedup(config, enabled ? PF_UMI_LEGACY : PF_UMI_CONNECTED, 0);
 }
 
 void pf_config_set_stringency(pf_config *config, int stringency) {
@@ -406,7 +433,10 @@ void pf_config_set_stringency(pf_config *config, int stringency) {
 }
 
 void pf_config_set_min_counts(pf_config *config, int min_counts) {
-    if (config) config->min_counts = min_counts;
+    if (config) {
+        config->min_counts = min_counts;
+        config->min_counts_explicit = 1;
+    }
 }
 
 void pf_config_set_min_posterior(pf_config *config, double min_posterior) {
@@ -735,6 +765,8 @@ void pf_global_init(void) {
 
 pf_context* pf_init(const pf_config *config) {
     if (!config || (config->exact_barcode_prior && config->legacy_cb_rescue)) return NULL;
+    if (pf_umi_uses_raw(config->umi_policy.mode) &&
+        (config->stringency != 1 || config->min_counts < 0 || config->min_counts > UINT16_MAX)) return NULL;
 
     pthread_mutex_lock(&g_pf_runtime_mutex);
 
@@ -937,7 +969,7 @@ pf_error pf_load_feature_ref(pf_context *ctx, const char *feature_csv) {
     number_of_features = ctx->features->number_of_features;
     maximum_feature_length = ctx->features->max_length;
     feature_code_length = (maximum_feature_length + 3) / 4;
-    initialize_unit_sizes();
+    initialize_unit_sizes_for_mode(ctx->config->umi_policy.mode);
 
     pthread_mutex_unlock(&g_pf_runtime_mutex);
     return PF_OK;
@@ -1017,6 +1049,11 @@ pf_error pf_load_filtered_barcodes(pf_context *ctx, const char *filtered_path) {
     
     ctx->filtered_barcodes_hash = kh_init(strptr);
     read_barcodes_into_hash(filtered_path, ctx->filtered_barcodes_hash);
+    if (ctx->config->soft_guide_matrix && !kh_size(ctx->filtered_barcodes_hash)) {
+        snprintf(ctx->error_buf, PF_ERROR_BUF_SIZE, "Filtered barcodes contain no called cells");
+        pthread_mutex_unlock(&g_pf_runtime_mutex);
+        return PF_ERR_INVALID_ARG;
+    }
 
     /* Ingress namespace normalization: if source and target are both known
      * single-namespace (NXT vs TRU) and differ, translate every barcode. */
@@ -1509,8 +1546,11 @@ static int pf_stream_initialize_queue(pf_record_stream *stream, int nreaders) {
     stream->sample_args.stats = stream->stats;
     stream->sample_args.hashes = stream->hashes;
     stream->sample_args.stringency = ctx->config->stringency;
-    stream->sample_args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
+    stream->sample_args.umi_policy = ctx->config->umi_policy;
     stream->sample_args.min_counts = ctx->config->min_counts;
+    stream->sample_args.soft_guide_matrix = ctx->config->soft_guide_matrix;
+    stream->sample_args.guide_options = ctx->config->guide_options;
+    stream->sample_args.soft_deferred = ctx->config->soft_deferred;
     stream->sample_args.read_buffer_lines =
         pf_effective_read_buffer_lines(ctx->config, stream->lines_per_block);
     stream->sample_args.average_read_length = AVERAGE_READ_LENGTH;
@@ -1584,7 +1624,7 @@ static int pf_stream_initialize_queue(pf_record_stream *stream, int nreaders) {
     return 1;
 }
 
-static int pf_record_view_reader_count(char *error_buf,
+static int pf_record_view_reader_count(char *error_buf, pf_umi_mode mode,
                                        const pf_read_record_view *record,
                                        int *nreaders_out) {
     const int has_feature2 =
@@ -1593,11 +1633,11 @@ static int pf_record_view_reader_count(char *error_buf,
     if (!pf_validate_record_view_field(error_buf, record->barcode_sequence,
                                        "barcode_sequence", 1) ||
         !pf_validate_record_view_field(error_buf, record->barcode_quality,
-                                       "barcode_quality", 0) ||
+                                       "barcode_quality", pf_umi_uses_quality(mode)) ||
         !pf_validate_record_view_field(error_buf, record->feature_sequence,
                                        "feature_sequence", 1) ||
         !pf_validate_record_view_field(error_buf, record->feature_quality,
-                                       "feature_quality", 0)) {
+                                       "feature_quality", pf_umi_uses_quality(mode))) {
         return 0;
     }
 
@@ -1605,7 +1645,7 @@ static int pf_record_view_reader_count(char *error_buf,
         if (!pf_validate_record_view_field(error_buf, record->feature_sequence2,
                                            "feature_sequence2", 1) ||
             !pf_validate_record_view_field(error_buf, record->feature_quality2,
-                                           "feature_quality2", 0)) {
+                                           "feature_quality2", pf_umi_uses_quality(mode))) {
             return 0;
         }
         *nreaders_out = 3;
@@ -1670,7 +1710,7 @@ static int pf_stream_push_record_view(pf_record_stream *stream,
                                       const pf_read_record_view *record) {
     pf_context *ctx = stream->ctx;
     int nreaders = 0;
-    if (!pf_record_view_reader_count(ctx->error_buf, record, &nreaders)) {
+    if (!pf_record_view_reader_count(ctx->error_buf, ctx->config->umi_policy.mode, record, &nreaders)) {
         return 0;
     }
     if (!pf_stream_initialize_queue(stream, nreaders)) {
@@ -1875,6 +1915,7 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
 
     double start_time = get_time_in_seconds();
     int any_failed = 0;
+    size_t total_reads = 0, matched_reads = 0, unmatched_reads = 0;
     
     for (int i = 0; i < fastq_files.nsamples; i++) {
         char sample_directory[FILENAME_LENGTH];
@@ -1900,8 +1941,11 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
         args.maxHammingDistance = ctx->config->max_hamming_distance;
         args.nThreads = ctx->config->search_threads;
         args.stringency = ctx->config->stringency;
-        args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
+        args.umi_policy = ctx->config->umi_policy;
         args.min_counts = ctx->config->min_counts;
+        args.soft_guide_matrix = ctx->config->soft_guide_matrix;
+        args.guide_options = ctx->config->guide_options;
+        args.soft_deferred = ctx->config->soft_deferred;
         args.barcode_constant_offset = ctx->config->barcode_offset;
         args.feature_constant_offset = ctx->config->feature_offset;
         args.read_buffer_lines = pf_effective_read_buffer_lines(ctx->config, 6);
@@ -1944,6 +1988,9 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
         
         /* Process the sample */
         process_files_in_sample(&args);
+        total_reads += args.total_reads;
+        matched_reads += args.matched_reads;
+        unmatched_reads += args.unmatched_reads;
         
         /* Check for errors */
         if (sample_error) {
@@ -1958,6 +2005,9 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
     if (stats_out) {
         memset(stats_out, 0, sizeof(pf_stats));
         stats_out->processing_time_sec = end_time - start_time;
+        stats_out->total_reads = total_reads;
+        stats_out->matched_reads = matched_reads;
+        stats_out->unmatched_reads = unmatched_reads;
         stats_out->total_features = ctx->features->number_of_features;
     }
     
@@ -2173,8 +2223,11 @@ pf_error pf_process_fastqs(pf_context *ctx,
     args.maxHammingDistance = ctx->config->max_hamming_distance;
     args.nThreads = ctx->config->search_threads;
     args.stringency = ctx->config->stringency;
-    args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
+    args.umi_policy = ctx->config->umi_policy;
     args.min_counts = ctx->config->min_counts;
+    args.soft_guide_matrix = ctx->config->soft_guide_matrix;
+    args.guide_options = ctx->config->guide_options;
+    args.soft_deferred = ctx->config->soft_deferred;
     args.barcode_constant_offset = ctx->config->barcode_offset;
     args.feature_constant_offset = ctx->config->feature_offset;
     args.read_buffer_lines = pf_effective_read_buffer_lines(ctx->config, 6);
@@ -2239,6 +2292,9 @@ pf_error pf_process_fastqs(pf_context *ctx,
     if (stats_out) {
         memset(stats_out, 0, sizeof(pf_stats));
         stats_out->processing_time_sec = end_time - start_time;
+        stats_out->total_reads = args.total_reads;
+        stats_out->matched_reads = args.matched_reads;
+        stats_out->unmatched_reads = args.unmatched_reads;
         stats_out->total_features = ctx->features->number_of_features;
     }
     
@@ -2483,8 +2539,11 @@ pf_error pf_direct_range_begin(pf_context *ctx,
     job->sample_args.stats = job->stats;
     job->sample_args.hashes = job->hashes;
     job->sample_args.stringency = ctx->config->stringency;
-    job->sample_args.legacy_umi_dedup = ctx->config->legacy_umi_dedup;
+    job->sample_args.umi_policy = ctx->config->umi_policy;
     job->sample_args.min_counts = ctx->config->min_counts;
+    job->sample_args.soft_guide_matrix = ctx->config->soft_guide_matrix;
+    job->sample_args.guide_options = ctx->config->guide_options;
+    job->sample_args.soft_deferred = ctx->config->soft_deferred;
     job->sample_args.read_buffer_lines =
         pf_effective_read_buffer_lines(ctx->config, 2 * nreaders);
     job->sample_args.average_read_length = AVERAGE_READ_LENGTH;
@@ -2567,7 +2626,7 @@ pf_error pf_direct_range_process_record_views(pf_direct_range_job *job,
     char error_buf[PF_ERROR_BUF_SIZE];
     for (size_t i = 0; i < n_records; ++i) {
         int nreaders = 0;
-        if (!pf_record_view_reader_count(error_buf, &records[i], &nreaders)) {
+        if (!pf_record_view_reader_count(error_buf, job->sample_args.umi_policy.mode, &records[i], &nreaders)) {
             /* Only the first failing worker publishes the shared error text. */
             if (!__atomic_exchange_n(&job->failed, 1, __ATOMIC_ACQ_REL))
                 snprintf(job->ctx->error_buf, PF_ERROR_BUF_SIZE, "%s", error_buf);
@@ -2670,7 +2729,7 @@ pf_error pf_direct_range_end(pf_direct_range_job *job,
         memset(stats_out, 0, sizeof(pf_stats));
         if (job->stats) {
             stats_out->total_reads = job->stats[0].number_of_reads;
-            stats_out->matched_reads = job->stats[0].valid;
+            stats_out->matched_reads = job->stats[0].valid + job->stats[0].pending_recovered;
             stats_out->unmatched_reads = job->stats[0].total_unmatched_features;
         }
         stats_out->total_features = ctx->features->number_of_features;
@@ -2775,7 +2834,7 @@ pf_error pf_process_records_end(pf_record_stream *stream,
         memset(stats_out, 0, sizeof(pf_stats));
         if (stream->stats) {
             stats_out->total_reads = stream->stats[0].number_of_reads;
-            stats_out->matched_reads = stream->stats[0].valid;
+            stats_out->matched_reads = stream->stats[0].valid + stream->stats[0].pending_recovered;
             stats_out->unmatched_reads = stream->stats[0].total_unmatched_features;
         }
         stats_out->total_features = ctx->features->number_of_features;
@@ -3418,6 +3477,13 @@ static pf_error pf_process_split_read_triplet_files(
                          "Uneven EOF across split-read FASTQs (%s, %s, %s)",
                          r1_path, r2_path, r3_path);
             }
+            break;
+        }
+        if (pf_umi_uses_quality(ctx->config->umi_policy.mode) &&
+            (strlen(seqs[0]) != strlen(quals[0]) || strlen(seqs[1]) != strlen(quals[1]) ||
+             strlen(seqs[2]) != strlen(quals[2]))) {
+            err = PF_ERR_PARSE_ERROR;
+            snprintf(ctx->error_buf, PF_ERROR_BUF_SIZE, "Missing or incomplete split-read qualities");
             break;
         }
         if (!pf_split_headers_compatible(headers[0], headers[1], headers[2])) {

@@ -7,9 +7,10 @@ CXXFLAGS := -std=c++11 -O3 -Wall -Wextra -fPIC
 INCLUDES := -I./include
 
 # Source files
-SRCS := src/EmptyDropsCRSampler.cpp \
+SRCS := src/AmbientSimulation.cpp \
         src/EmptyDropsMultinomial.cpp \
         src/OrdMagStage.cpp \
+        src/CellNumberEstimate.cpp \
         src/SimpleEDCaller.cpp \
         src/OccupancyGuard.cpp \
         src/scrna_api.cpp
@@ -25,9 +26,10 @@ PUBLIC_HEADERS := include/scrna_types.h \
                   include/SampleMatrixData.h \
                   include/AdaptiveAmbientWindow.h \
                   include/FlexTagGroup.h \
-                  include/EmptyDropsCRSampler.h \
+                  include/AmbientSimulation.h \
                   include/EmptyDropsMultinomial.h \
                   include/OrdMagStage.h \
+                  include/CellNumberEstimate.h \
                   include/ParallelTasks.h \
                   include/ThreadPermits.h \
                   include/OrdMagRank.h \
@@ -69,10 +71,11 @@ clean:
 	rm -f $(SIMPLEED_TOOL)
 
 # Dependency on headers
-src/EmptyDropsCRSampler.o src/OrdMagStage.o src/OccupancyGuard.o: include/pcg_extras.hpp include/pcg_uint128.hpp
-src/EmptyDropsCRSampler.o: include/EmptyDropsCRSampler.h include/scrna_types.h include/pcg_random.hpp include/ParallelTasks.h include/ThreadPermits.h
-src/EmptyDropsMultinomial.o: include/SparseCountView.h include/EmptyDropsMultinomial.h include/EmptyDropsCRSampler.h include/CRLogProb.h include/scrna_types.h include/SimpleGoodTuring/sgt.h
-src/OrdMagStage.o: include/OrdMagStage.h include/OrdMagRank.h include/ParallelTasks.h include/ThreadPermits.h include/scrna_types.h include/pcg_random.hpp
+src/AmbientSimulation.o src/CellNumberEstimate.o src/OccupancyGuard.o: include/pcg_extras.hpp include/pcg_uint128.hpp
+src/AmbientSimulation.o: include/AmbientSimulation.h include/pcg_random.hpp include/ParallelTasks.h include/ThreadPermits.h
+src/CellNumberEstimate.o: include/CellNumberEstimate.h include/OrdMagRank.h include/ParallelTasks.h include/ThreadPermits.h include/scrna_types.h include/pcg_random.hpp
+src/EmptyDropsMultinomial.o: include/SparseCountView.h include/EmptyDropsMultinomial.h include/AmbientSimulation.h include/CRLogProb.h include/scrna_types.h include/SimpleGoodTuring/sgt.h
+src/OrdMagStage.o: include/OrdMagStage.h include/CellNumberEstimate.h include/OrdMagRank.h include/scrna_types.h
 src/scrna_api.o: include/ScrnaTrace.h include/SparseCountView.h include/scrna_api.h include/OrdMagStage.h include/OrdMagRank.h include/EmptyDropsMultinomial.h include/scrna_types.h
 src/OccupancyGuard.o: include/OccupancyGuard.h include/scrna_types.h include/pcg_random.hpp
 

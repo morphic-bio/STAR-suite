@@ -36,6 +36,25 @@ HTSlib, so the executable has one HTSlib ABI. The `STAR` executable itself is
 built by `make core` exactly as before; `STARmain.cpp` is
 `return star::host::runMain(argc, argv, nullptr);`.
 
+### Without bulk transcript quantification
+
+```bash
+make -C core/legacy/source TRANSCRIPTVB=no libstar_suite
+```
+
+`TRANSCRIPTVB` is `yes` by default. With `no`, the archive leaves out the code
+behind `--quantMode TranscriptVB`, and `libstar_suite.link` does not name
+`libem`; the SLAM SNP model, the one part of `libem` still needed, is in the
+archive as `slam_snp_em.o`. A run that asks for `--quantMode TranscriptVB`
+(also through `--defaultVbem yes`), a `--quantVBSidecar*` input, output or mode,
+or `--slamDumpWeightsMode vbGene` stops during the parameter checks, before
+mapping, and says that the `STAR` program of STAR Suite has it. The
+`compute_expected_gc` helper is not built either. Genome generation runs the
+helper if it finds one. Otherwise it logs a warning and writes no
+`expected_gc.tsv`, which mapping does not use.
+
+`tests/test_transcriptvb_switch.py` checks such an archive.
+
 ## Entry point
 
 ```cpp

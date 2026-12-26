@@ -125,10 +125,25 @@ with open(sys.argv[1], encoding="utf-8") as fh:
     summary = json.load(fh)
 assert summary["umi_dedup"] == "connected"
 assert summary["umi_dedup_rule"] == "connected_v1"
+assert "umi_seed" not in summary
 assert summary["barcode_prior"] == "matched" and summary["barcode_pseudocount"] == 1
 print("json ok")
 PY
 pass "protein_quant_summary.json is valid JSON"
+
+# Standalone extraction applies its policy to the supplied panel.
+"$ASSIGN" -w "$INPUT/whitelist.txt" -f "$INPUT/feature_ref.csv" \
+    -d "$WORK_DIR/weighted" --umi_dedup weighted --umi_seed 18446744073709551615 \
+    --output-mode adt_mex --skip_empty_drops --skip_qc_outputs \
+    "$INPUT" -b 16 -u 12 > "$WORK_DIR/weighted.log" 2>&1
+python3 - <<'END' "$WORK_DIR/weighted/input/protein_quant_summary.json"
+import json, sys
+summary = json.load(open(sys.argv[1], encoding="utf-8"))
+assert summary["umi_dedup"] == "weighted"
+assert summary["umi_dedup_rule"] == "identical_read_weighted_v1"
+assert summary["umi_seed"] == "18446744073709551615"
+END
+pass "weighted provenance records rule and seed"
 
 # Provenance escapes quotes/backslashes in paths, commands, and feature names.
 cat > "${INPUT}/escape_ref.csv" <<'EOF'
@@ -151,6 +166,7 @@ import json, sys
 summary = json.load(open(sys.argv[1], encoding="utf-8"))
 assert summary["umi_dedup"] == "legacy"
 assert summary["umi_dedup_rule"] == "legacy_one_hop_max_lex_v2"
+assert "umi_seed" not in summary
 assert summary["barcode_prior"] == "exact" and summary["barcode_pseudocount"] == 0.5
 keys = list(summary["per_feature_assigned_umis"])
 assert keys, "expected per-feature UMI keys"

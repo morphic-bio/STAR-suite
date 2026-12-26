@@ -2,6 +2,8 @@
 #define COMMON_H
 
 #include "../../feature_packed.h"
+#include "pf_umi_rule.h"
+#include "pf_guide_fit.h"
 #include <ctype.h>
 #include <getopt.h>
 #include "khash_wrapper.h"
@@ -235,12 +237,15 @@ typedef struct statistics {
 
 
 typedef struct data_structures {
+    struct pf_touched_features *touched; /* Borrowed only during UMI traversal. */
     khash_t(u32ptr) *filtered_hash;
     khash_t(u64ptr) *sequence_umi_hash;
     khash_t(strptr) *unique_features_match;
     Queue *neighbors_queue;
     khash_t(u64u64) *exact_barcodes; /* optional per-worker R1 evidence */
     int prior_failed;
+    struct pf_quality_table *quality; /* allocated only for Phred tie resolution */
+    int quality_failed;
 } data_structures;
 
 typedef struct fastq_files_collection {
@@ -290,8 +295,10 @@ typedef struct sample_args {
     statistics *stats;
     data_structures *hashes;
     uint16_t stringency;
-    int legacy_umi_dedup;
+    pf_umi_policy umi_policy;
     uint16_t min_counts;
+    int soft_guide_matrix, soft_deferred;
+    pf_guide_options guide_options;
     int read_buffer_lines;
     int average_read_length;
     int barcode_constant_offset;
@@ -356,6 +363,11 @@ typedef struct sample_args {
 
     /* Error propagation */
     int *error_out;                  /* Set to non-zero if fatal error occurred */
+
+    /* Set by process_files_in_sample(): reads of the sample, over all threads */
+    size_t total_reads;
+    size_t matched_reads;
+    size_t unmatched_reads;
 } sample_args;
 
 typedef struct fastq_reader {

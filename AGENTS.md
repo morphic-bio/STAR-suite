@@ -247,8 +247,9 @@ Before a preprint is posted or a manuscript submitted, check every statement abo
 
 ### OrdMag Cell Calling (Bootstrap)
 
-- Non-Flex libscrna path uses CR9-style bootstrapped `recovered_cells`
-  estimation (100 samples) instead of hardcoded `nExpectedCells=3000`.
+- Non-Flex libscrna path estimates the expected cell number from the data
+  (STARsolo's simple filter and the published loss, averaged over 100
+  resamples) instead of using `nExpectedCells=3000`.
 - Flex legacy path keeps fixed `nExpectedCells=3000` (CR 7.1 defaults).
 - EmptyDrops MC simulations: 100K for non-Flex and tag-aware Flex, 10K for
   legacy Flex. Explicit simulation settings override these defaults.

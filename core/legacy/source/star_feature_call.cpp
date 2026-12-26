@@ -54,8 +54,13 @@ struct Config {
     // Feature extraction params
     int barcode_length = 16;
     int umi_length = 12;
-    bool legacy_umi_dedup = false;
+    pf_umi_policy umi_policy = {PF_UMI_CONNECTED, 0};
     bool exact_guide_anchor = false;
+    pf_namespace_t source_namespace = PF_NS_UNKNOWN;
+    pf_namespace_t target_namespace = PF_NS_UNKNOWN;
+    bool soft_guide_matrix = false, fit_options = false;
+    uint64_t fit_seed = 1;
+    int fit_iterations = PF_GUIDE_ITERATIONS;
     std::string barcode_prior = "matched";
     double barcode_pseudocount = 1.0;
     int barcode_candidates = 3;
@@ -134,8 +139,16 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "\n");
     fprintf(stderr, "  Extraction parameters:\n");
     fprintf(stderr, "    --barcode-length N      Barcode length (default: 16)\n");
-    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default) or legacy\n");
+    fprintf(stderr, "    --umi-dedup MODE       Feature UMI correction, connected (default), legacy, unique, corroborated, quality, quality-drop or weighted\n");
+    fprintf(stderr, "                           Minimum reads per group: 2 for connected/legacy, 1 for unique/corroborated/quality/quality-drop/weighted\n");
+    fprintf(stderr, "                           --compat-perturb includes single reads in every mode\n");
+    fprintf(stderr, "    --umi-seed N           Seed for quality or weighted draws (default 0)\n");
     fprintf(stderr, "    --guide-anchor MODE    Scan flanks before guide Hamming matching with exact (default auto)\n");
+    fprintf(stderr, "      --source-namespace TRU|NXT   Namespace of the filtered barcodes\n");
+    fprintf(stderr, "      --target-namespace TRU|NXT   Namespace of the assignment output\n");
+    fprintf(stderr, "      --soft-guide-matrix          Fit called guide cells in filtered/soft (off by default)\n");
+    fprintf(stderr, "      --guide-fit-seed N           Unsigned fit seed (default 1)\n");
+    fprintf(stderr, "      --guide-fit-iterations N     Fit iterations (default 50)\n");
     fprintf(stderr, "    --barcode-prior MODE   matched (default) or exact, before feature matching\n");
     fprintf(stderr, "    --barcode-pseudocount N  Nonnegative support per candidate (default 1)\n");
     fprintf(stderr, "    --max-barcode-mismatches N  Candidate limit at one substitution (default 3)\n");
@@ -188,8 +201,18 @@ static int run_extraction(const Config &cfg) {
     pf_config_set_max_barcode_mismatches(pf_cfg, cfg.barcode_candidates);
     pf_config_set_barcode_length(pf_cfg, cfg.barcode_length);
     pf_config_set_umi_length(pf_cfg, cfg.umi_length);
-    pf_config_set_legacy_umi_dedup(pf_cfg, cfg.legacy_umi_dedup);
+    if (pf_config_set_umi_dedup(pf_cfg, cfg.umi_policy.mode, cfg.umi_policy.seed)) {
+        pf_config_destroy(pf_cfg);
+        return -1;
+    }
     pf_config_set_exact_guide_anchor(pf_cfg, cfg.exact_guide_anchor);
+    pf_config_set_source_namespace(pf_cfg, cfg.source_namespace);
+    pf_config_set_target_namespace(pf_cfg, cfg.target_namespace);
+    pf_config_set_soft_guide_matrix(pf_cfg, cfg.soft_guide_matrix);
+    if (pf_config_set_guide_fit(pf_cfg, cfg.fit_seed, cfg.fit_iterations)) {
+        pf_config_destroy(pf_cfg);
+        return -1;
+    }
     if (cfg.exact_guide_anchor) fprintf(stderr, "guideAnchor=exact guideAnchorRule=anchor_first_hamming_v1\n");
     pf_config_set_max_hamming_distance(pf_cfg, cfg.max_hamming);
     pf_config_set_threads(pf_cfg, cfg.threads);
@@ -241,8 +264,9 @@ static int run_extraction(const Config &cfg) {
     if (!cfg.filtered_barcodes.empty()) {
         fprintf(stderr, "Loading filtered barcodes: %s\n", cfg.filtered_barcodes.c_str());
         if (pf_load_filtered_barcodes(ctx, cfg.filtered_barcodes.c_str()) != PF_OK) {
-            fprintf(stderr, "Warning: Failed to load filtered barcodes: %s\n", pf_get_error(ctx));
-            // Continue without filtered barcodes
+            fprintf(stderr, "%s: Failed to load filtered barcodes: %s\n",
+                    cfg.soft_guide_matrix ? "Error" : "Warning", pf_get_error(ctx));
+            if (cfg.soft_guide_matrix) { pf_destroy(ctx); return -1; }
         }
     }
     
@@ -573,7 +597,13 @@ int main(int argc, char *argv[]) {
         {"guide-caller",        required_argument, 0, 1014},
         {"barcode-length",      required_argument, 0, 1001},
         {"umi-dedup",           required_argument, 0, 1018},
+        {"umi-seed",            required_argument, 0, 1023},
         {"guide-anchor",        required_argument, 0, 1019},
+        {"soft-guide-matrix",   no_argument,       0, 1024},
+        {"source-namespace", required_argument, 0, 1103},
+        {"target-namespace", required_argument, 0, 1104},
+        {"guide-fit-seed", required_argument, 0, 1101},
+        {"guide-fit-iterations", required_argument, 0, 1102},
         {"barcode-prior",       required_argument, 0, 1020},
         {"barcode-pseudocount", required_argument, 0, 1021},
         {"max-barcode-mismatches", required_argument, 0, 1022},
@@ -666,10 +696,46 @@ int main(int argc, char *argv[]) {
                 else if (!strcmp(optarg, "auto")) cfg.exact_guide_anchor = false;
                 else { fprintf(stderr, "--guide-anchor must be auto or exact\n"); return 1; }
                 break;
+            case 1103:
+            case 1104: {
+                pf_namespace_t ns = pf_namespace_from_string(optarg);
+                if (ns != PF_NS_NXT && ns != PF_NS_TRU) {
+                    fprintf(stderr, "Barcode namespace must be TRU or NXT\n");
+                    return 1;
+                }
+                if (opt == 1103) cfg.source_namespace = ns;
+                else cfg.target_namespace = ns;
+                break;
+            }
+            case 1101:
+                cfg.fit_options = true;
+                if (pf_parse_umi_seed(optarg, &cfg.fit_seed)) {
+                    fprintf(stderr, "Invalid guide fit seed\n"); return 1;
+                }
+                break;
+            case 1102: {
+                cfg.fit_options = true;
+                uint64_t n;
+                if (pf_parse_umi_seed(optarg, &n) || !n || n > 100000) {
+                    fprintf(stderr, "Guide fit iterations must be in [1, 100000]\n"); return 1;
+                }
+                cfg.fit_iterations = (int)n;
+                break;
+            }
+            case 1024:
+                cfg.soft_guide_matrix = true;
+                break;
             case 1018:
-                if (!strcmp(optarg, "legacy")) cfg.legacy_umi_dedup = true;
-                else if (!strcmp(optarg, "connected")) cfg.legacy_umi_dedup = false;
-                else { fprintf(stderr, "--umi-dedup must be connected or legacy\n"); return 1; }
+                if (pf_parse_umi_mode(optarg, &cfg.umi_policy.mode)) {
+                    fprintf(stderr, "--umi-dedup must be connected, legacy, unique, corroborated, quality, quality-drop or weighted\n");
+                    return 1;
+                }
+                break;
+            case 1023:
+                if (pf_parse_umi_seed(optarg, &cfg.umi_policy.seed)) {
+                    fprintf(stderr, "--umi-seed requires an unsigned 64-bit decimal integer\n");
+                    return 1;
+                }
                 break;
             case 1002: cfg.umi_length = atoi(optarg); break;
             case 1003: cfg.max_hamming = atoi(optarg); break;
@@ -704,9 +770,34 @@ int main(int argc, char *argv[]) {
     }
     
     // Validate required arguments
+    if (!pf_umi_uses_seed(cfg.umi_policy.mode) && cfg.umi_policy.seed) {
+        fprintf(stderr, "--umi-seed requires --umi-dedup weighted or quality\n");
+        return 1;
+    }
+    if (!cfg.extract_mode && pf_umi_uses_raw(cfg.umi_policy.mode)) {
+        fprintf(stderr, "--umi-dedup %s requires extraction\n", pf_umi_name(cfg.umi_policy.mode));
+        return 1;
+    }
     if (!cfg.extract_mode && cfg.barcode_options) {
         fprintf(stderr, "Barcode rescue options require read extraction\n");
         return 1;
+    }
+    if (cfg.fit_options && !cfg.soft_guide_matrix) {
+        fprintf(stderr, "Guide fit options require --soft-guide-matrix\n");
+        return 1;
+    }
+    if (!cfg.extract_mode && cfg.soft_guide_matrix) {
+        fprintf(stderr, "--soft-guide-matrix requires read extraction\n");
+        return 1;
+    }
+    if (cfg.source_namespace != PF_NS_UNKNOWN || cfg.target_namespace != PF_NS_UNKNOWN ||
+        cfg.soft_guide_matrix) {
+        if (!cfg.extract_mode || cfg.filtered_barcodes.empty() ||
+            cfg.source_namespace == PF_NS_UNKNOWN || cfg.target_namespace == PF_NS_UNKNOWN) {
+            fprintf(stderr, "For filtered guide extraction specify --filtered-barcodes, "
+                            "--source-namespace and --target-namespace together\n");
+            return 1;
+        }
     }
     if (!cfg.extract_mode && cfg.exact_guide_anchor) {
         fprintf(stderr, "--guide-anchor exact requires read extraction\n");

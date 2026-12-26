@@ -110,14 +110,14 @@ void SoloFeature::emptyDrops_libscrna(const vector<uint32>* selected, const stri
     config->umi_min_frac_median = pSolo.cellFilter.eDcr.umiMinFracMedian;
     config->cand_max_n = pSolo.cellFilter.eDcr.candMaxN;
     config->fdr = pSolo.cellFilter.eDcr.FDR;
-    config->sim_n = 100000; // match CR9: 100K MC simulations for better p-value resolution
+    config->sim_n = 100000; // 100,000 simulations, for finer p-values
     config->use_fdr_gate = 1;
-    config->apply_bh_correction = 1; // scRNA-seq: proper BH-corrected FDR (matches CR9)
+    config->apply_bh_correction = 1; // scRNA-seq: Benjamini-Hochberg false discovery rate
     config->mc_threads = static_cast<uint32_t>(std::max(1, P.runThreadN));
     config->disable_occupancy_filter = 1;
 
     if (bootstrapEnabled) {
-        config->n_expected_cells = 0;  // triggers bootstrap estimation (CR9 style)
+        config->n_expected_cells = 0;  // estimate the number of cells from the data
         config->use_bootstrap = 1;
     } else {
         config->n_expected_cells = pSolo.cellFilter.knee.nExpectedCells;

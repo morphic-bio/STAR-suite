@@ -86,6 +86,12 @@ jobs:
           fixture="$(mktemp -d)/tag-aware"
           OMP_NUM_THREADS=2 tests/emptydrops/test_flex_tag_aware "$fixture"
           python3 tests/emptydrops/check_flex_tag_aware.py --fixture "$fixture" --caller "$PWD/core/features/libscrna/bin/scrna_simpleed"
+      - name: Build the host library without bulk transcript quantification
+        if: matrix.target == 'host-api'
+        working-directory: ${{ runner.temp }}/partial-build/host-api/source
+        run: |
+          make -C core/legacy/source -j4 TRANSCRIPTVB=no libstar_suite STAR
+          python3 tests/test_transcriptvb_switch.py core/legacy/source/libstar_suite.a --star core/legacy/source/STAR
       - name: Check combined guide publication through star_feature_call
         if: matrix.target == 'star-feature-call'
         working-directory: ${{ runner.temp }}/partial-build/star-feature-call/source

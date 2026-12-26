@@ -14,6 +14,7 @@
 #include "PfMultiFeatureSpecs.h"
 #include <sys/stat.h>
 #include <dirent.h>
+#include <functional>
 #include <stdexcept>
 #include <iostream>
 #include <fstream>
@@ -182,6 +183,7 @@ struct PfMultiFeatureRun {
     bool explicitChem = false;
     bool adtMexOutput = false;
     bool tableBacked = false;
+    bool softGuideMatrix = false;
     string starInputFormat;
     string hashFeatureSelector;
     string hashDemuxMethod;
@@ -2181,11 +2183,84 @@ static string stripBarcodeSuffix(const string& barcode) {
     return barcode;
 }
 
+static vector<string> readSoftLines(const string& path) {
+    std::ifstream in(path.c_str());
+    if (!in.is_open()) {
+        throw runtime_error("Failed to read soft guide output: " + path);
+    }
+    vector<string> lines;
+    string line;
+    while (std::getline(in, line)) {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+static void writeSoftLines(const string& path, const vector<string>& lines) {
+    std::ofstream out(path.c_str());
+    for (const auto& line : lines) {
+        out << line << "\n";
+    }
+    out.close();
+    if (!out) {
+        throw runtime_error("Failed to write soft guide output: " + path);
+    }
+}
+
+// The counter writes text axes. Add the barcodes.tsv and features.tsv that
+// sit beside the integer matrix, in the same barcode namespace.
+static void writeSoftGuideStubs(const string& mexDir, const string& whitelistPath) {
+    for (const string& dir : {mexDir + "/filtered"}) {
+        const string softDir = dir + "/soft";
+        struct stat st;
+        if (stat((softDir + "/barcodes.txt").c_str(), &st) != 0) {
+            continue;
+        }
+        if (!PfMultiMexStub::copyBarcodesTsv(softDir + "/barcodes.txt",
+                                             softDir + "/barcodes.tsv",
+                                             true, whitelistPath)) {
+            throw runtime_error("Failed to write soft guide barcodes.tsv: " + softDir);
+        }
+        writeSoftLines(softDir + "/features.tsv", readSoftLines(mexDir + "/features.tsv"));
+    }
+}
+
+// Fit after Solo. Use the complete RNA axis, including barcodes with zero guide reads.
+static void fitDeferredGuides(const string& mexDir, const vector<string>& called,
+                              const string& featureNamespace, const string& whitelistPath) {
+    const string dir = mexDir + "/filtered/soft";
+    if (mkdir(dir.c_str(), 0777) && errno != EEXIST)
+        throw runtime_error("Cannot create " + dir);
+    vector<string> cells;
+    std::unordered_map<string, string> mapped, reverse;
+    if (PfMultiMexStub::parseWhitelistOutputMap(whitelistPath, mapped)) {
+        for (const auto& kv : mapped)
+            if (!reverse.emplace(kv.second, kv.first).second)
+                throw runtime_error("Nonunique output barcode for guide fitting");
+    }
+    for (const auto& value : called) {
+        const string bc = stripBarcodeSuffix(upperCopy(value));
+        const auto it = reverse.find(bc);
+        // Complementing the two namespace bases is its own inverse.
+        cells.push_back(it == reverse.end() ? normalizeBarcodeToTru(bc, featureNamespace) : it->second);
+    }
+    vector<const char*> barcodes, names;
+    auto features = readSoftLines(mexDir + "/features.txt");
+    for (const auto& x : cells) barcodes.push_back(x.c_str());
+    for (const auto& x : features) names.push_back(x.c_str());
+    const string votes = mexDir + "/" PF_GUIDE_TEMP;
+    if (pf_finish_guides(votes.c_str(), dir.c_str(), barcodes.data(), barcodes.size(),
+                         names.data(), (int)names.size()))
+        throw runtime_error("Failed to fit guides in " + mexDir);
+    writeSoftGuideStubs(mexDir, whitelistPath);
+}
+
 static void writeDeferredFilteredAssignOutputForMexDir(const string& mexDir,
                                                        const string& assignOut,
                                                        const vector<string>& filteredGexBarcodes,
                                                        const string& featureBarcodeNamespace,
                                                        const string& whitelistPath,
+                                                       bool softGuideMatrix,
                                                        ofstream& logStream) {
     PfMultiMerge::MexData rawData = PfMultiMerge::readMex(mexDir);
     vector<string> nativeBarcodes;
@@ -2236,6 +2311,8 @@ static void writeDeferredFilteredAssignOutputForMexDir(const string& mexDir,
     if (system(resetCmd.c_str()) != 0) {
         throw runtime_error("Failed to reset deferred filtered assign output dir: " + filteredDir);
     }
+    if (softGuideMatrix)
+        fitDeferredGuides(mexDir, filteredGexBarcodes, featureBarcodeNamespace, whitelistPath);
     if (subsetBarcodes.empty()) {
         logStream << "WARNING: deferred filtered assign output for " << mexDir
                   << " matched zero GEX barcodes\n";
@@ -2369,6 +2446,7 @@ static void writeDeferredFilteredAssignOutput(const string& assignOut,
                                               const vector<string>& filteredGexBarcodes,
                                               const string& featureBarcodeNamespace,
                                               const string& whitelistPath,
+                                              bool softGuideMatrix,
                                               ofstream& logStream) {
     if (filteredGexBarcodes.empty()) {
         return;
@@ -2382,7 +2460,8 @@ static void writeDeferredFilteredAssignOutput(const string& assignOut,
     }
     for (const auto& source : sources) {
         writeDeferredFilteredAssignOutputForMexDir(source.mexDir, assignOut, filteredGexBarcodes,
-                                                   featureBarcodeNamespace, whitelistPath, logStream);
+                                                   featureBarcodeNamespace, whitelistPath,
+                                                   softGuideMatrix, logStream);
     }
 }
 
@@ -2443,7 +2522,33 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
         assignOpts.featureConstantOffset = P.pfMulti.crAssignFeatureOffset;
         assignOpts.limitSearch = P.pfMulti.crAssignLimitSearch;
         assignOpts.minCounts = P.pfMulti.crAssignMinCounts;
-        assignOpts.umiDedup = P.pfMulti.crAssignUmiDedup;
+        if (pf_parse_umi_mode(P.pfMulti.crAssignUmiDedup.c_str(), &assignOpts.umiPolicy.mode))
+            throw std::runtime_error("Invalid feature UMI mode");
+        assignOpts.umiPolicy.seed = P.pfMulti.crAssignUmiSeed;
+        assignOpts.guideFitSeed = P.pfMulti.crAssignGuideFitSeed;
+        assignOpts.guideFitIterations = P.pfMulti.crAssignGuideFitIterations;
+        if (pf_umi_uses_raw(assignOpts.umiPolicy.mode) &&
+            std::none_of(prepared.featureLibraries.begin(), prepared.featureLibraries.end(),
+                         [](const PfPreparedFeatureLibrary& lib) {
+                             return !lib.tableBacked && lib.featureRefType == "CRISPR Guide Capture";
+                         })) {
+            const string warning = "WARNING: --crAssignUmiDedup " + P.pfMulti.crAssignUmiDedup +
+                " has no read-based CRISPR Guide Capture library to process. Other feature reads use connected.\n";
+            P.inOut->logMain << warning;
+            cerr << warning;
+        }
+        const bool softGuideMatrix = P.pfMulti.crAssignSoftGuideMatrix != 0;
+        if (softGuideMatrix &&
+            std::none_of(prepared.featureLibraries.begin(), prepared.featureLibraries.end(),
+                         [](const PfPreparedFeatureLibrary& lib) {
+                             return !lib.tableBacked && !lib.adtMexOutput &&
+                                    lib.featureRefType == "CRISPR Guide Capture";
+                         })) {
+            const string warning = "WARNING: --crAssignSoftGuideMatrix has no read-based CRISPR Guide Capture "
+                                   "library to process. No soft matrix is written.\n";
+            P.inOut->logMain << warning;
+            cerr << warning;
+        }
         assignOpts.maxBarcodeMismatches = P.pfMulti.crAssignMaxBarcodeMismatches;
         assignOpts.featureN = P.pfMulti.crAssignFeatureN;
         assignOpts.barcodeN = P.pfMulti.crAssignBarcodeN;
@@ -2629,8 +2734,13 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
             runAssignOpts.filteredBarcodesPath.clear();
 
             const bool splitReadLayout = preparedLib.useSplitReadLayout;
+            runAssignOpts.softGuideMatrix = softGuideMatrix && !tableBacked &&
+                !preparedLib.adtMexOutput && featureRefType == "CRISPR Guide Capture";
             if (!tableBacked && featureRefType == "CRISPR Guide Capture") {
                 runAssignOpts.guideAnchor = P.pfMulti.crAssignGuideAnchor;
+            } else if (pf_umi_uses_raw(runAssignOpts.umiPolicy.mode)) {
+                // Only guide libraries opt in to raw UMI voting in a mixed experiment.
+                runAssignOpts.umiPolicy = {PF_UMI_CONNECTED, 0};
             }
             if (splitReadLayout) {
                 runAssignOpts.useSplitReadLayout = true;
@@ -3363,6 +3473,7 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
             run.explicitChem = preparedLib.explicitChem;
             run.adtMexOutput = preparedLib.adtMexOutput;
             run.tableBacked = tableBacked;
+            run.softGuideMatrix = runAssignOpts.softGuideMatrix;
             run.starInputFormat = preparedLib.starInputFormat;
             run.hashFeatureSelector = runAssignOpts.hashFeatureSelector;
             run.hashDemuxMethod = runAssignOpts.hashDemuxMethod.empty()
@@ -3446,6 +3557,11 @@ std::shared_ptr<PfMultiAssignPhaseResult> runPfMultiAssignPhase(
                     throw runtime_error("Failed to generate MEX stub for library: type="
                         + run.featureType + ", library_id=" + run.libraryId
                         + ", assign_out=" + source.mexDir);
+                }
+            }
+            if (run.softGuideMatrix && phase->usedExplicitAssignFilteredBarcodes) {
+                for (const auto& source : mexSources) {
+                    writeSoftGuideStubs(source.mexDir, whitelistPath);
                 }
             }
             // With the namespace refactor, the whitelist is pre-normalized to
@@ -3910,11 +4026,14 @@ int finalizePfMultiConfig(Parameters& P,
 
         if (!assignPhase->usedExplicitAssignFilteredBarcodes) {
             for (const auto& run : featureRuns) {
+                if (run.softGuideMatrix && (!useFilteredGex || filteredGexBarcodes.empty()))
+                    throw runtime_error("Fitted guides require called RNA cells or explicit filtered barcodes");
                 writeDeferredFilteredAssignOutput(
                     run.assignOut, filteredGexBarcodes, run.featureMexOutputNamespace,
                     run.barcodeOutputMapPath.empty()
                         ? (run.whitelistNormalization.normalizedHasOutputMap ? run.whitelistPath : "")
                         : run.barcodeOutputMapPath,
+                    run.softGuideMatrix,
                     P.inOut->logMain);
             }
         }

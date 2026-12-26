@@ -819,7 +819,9 @@ class Parameters {
             int crAssignMaxHamming;         // Optional: pass --maxHammingDistance to assignBarcodes (default: unset)
             int crAssignFeatureOffset;      // Optional: pass --feature_constant_offset to assignBarcodes (default: unset)
             int crAssignLimitSearch;        // Optional: pass --limit_search to assignBarcodes; -2 means unset
-            string crAssignUmiDedup;        // Feature UMI grouping and vote (connected or legacy)
+            string crAssignUmiDedup;        // connected, legacy, unique, quality, quality-drop or weighted
+            string crAssignUmiSeedInput;
+            uint64_t crAssignUmiSeed;
             string crAssignGuideAnchor;     // Optional per-read guide pattern check
             int crAssignMinCounts;          // Optional: pass --min_counts to assignBarcodes (default: unset)
             int crAssignMaxBarcodeMismatches; // Optional: pass --max_barcode_mismatches (default: unset)
@@ -835,6 +837,10 @@ class Parameters {
             double crAssignBarcodePseudocount;
             double crAssignMinPosterior;    // Optional: pass --min_posterior (default: unset)
             int crAssignLegacyCbRescue;     // Optional: pass legacy order-dependent pending CB rescue mode
+            string crAssignGuideFitSeedInput;
+            uint64_t crAssignGuideFitSeed;
+            int crAssignGuideFitIterations;
+            int crAssignSoftGuideMatrix;    // Fractional guide matrices beside CRISPR guide matrices
             int crAssignSkipQcOutputs;      // Skip feature histograms/heatmaps in assignBarcodes outputs
             string crAssignFilteredBarcodes;// Optional filtered barcode file for assignBarcodes
             int crAssignAllowUnionWhitelist; // Accept mixed NXT+TRU filtered barcode sets

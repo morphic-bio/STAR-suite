@@ -64,13 +64,11 @@ All 6,609 previously called cells are retained (proper superset).
 ## Technical Details
 
 ### Bootstrap OrdMag Algorithm
-Matches CR9's `filter_cellular_barcodes_ordmag()`:
-1. Generate log2-spaced range of candidate `recovered_cells` (1 to `maxExpectedCells`)
-2. For each candidate, compute baseline UMI at rank `round(recovered * 0.01)`
-3. Count cells within order of magnitude (UMI >= baseline/10)
-4. Minimize loss `(filtered - recovered)^2 / recovered`
-5. Bootstrap 100 samples for robustness; take mean of estimates
-6. Second bootstrap pass: sample top-N with variance for final cell count
+The code used for these results was replaced in STAR Suite 1.15.0. The current
+estimate applies STARsolo's simple filter at every whole expected cell number
+and takes the one with the least loss `(kept - expected)^2 / expected`, the rule
+in 10x Genomics' published documentation. It is averaged over 100 resamples of
+the barcodes. See the [1.15.0 release notes](RELEASE_NOTES_v1.15.0.md).
 
 ### Flex Isolation
 Flex path (`FlexFilter.cpp`) is completely untouched:

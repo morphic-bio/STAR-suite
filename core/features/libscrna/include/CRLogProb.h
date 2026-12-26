@@ -1,6 +1,6 @@
 /**
  * @file CRLogProb.h
- * @brief DropletUtils-style dense multinomial log-probability computation
+ * @brief Multinomial log-probability of a barcode's counts under a dense gene profile
  */
 
 #ifndef H_CRLogProb
@@ -10,7 +10,7 @@
 #include <cmath>
 
 /**
- * DropletUtils-style dense multinomial log-probability:
+ * Multinomial log-probability from its definition:
  * logLik = logFac(total) + sum(count_i * log(p_i)) - sum(logFac(count_i))
  * 
  * @param counts Pointer to counts for this cell

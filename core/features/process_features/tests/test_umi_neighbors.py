@@ -106,6 +106,33 @@ def legacy_cases(length):
     yield "strongest neighbor", [(a, u)] * 2 + [(a, v)] + [(a, w)] * 3 + [(b, w)] * 3, {a: 2}
 
 
+def unique_cases(length):
+    yield from vote_cases(length)
+    a, b, c = GUIDES
+    u = "TGCAGTACGATC"
+    neighbor = "A" + u[1:]
+    yield "adjacent singletons", [(a, u), (a, neighbor)], {a: 2}
+    yield "separate votes", [(a, u), (b, u), (a, neighbor)], {a: 1}
+    yield "last wins after tie", [(a, u), (b, u), (c, u), (c, u)], {c: 1}
+
+
+def weighted_cases(length, reverse, minimum):
+    # The fixture uses fixed barcodes in generation order. With seed 20261220
+    # the same UMI with 4/3/2 reads draws 7, 1 and 5 in three different cells.
+    a, b, c = GUIDES
+    u = "TGCAGTACGATC"
+    votes = [(a, u)] * 4 + [(b, u)] * 3 + [(c, u)] * 2
+    tie = [(a, u), (b, u)]
+    if reverse:
+        votes.reverse()
+        tie.reverse()
+    yield "minority", votes, {c: 1}
+    yield "tie", tie, {b: 1} if minimum < 2 else {}
+    yield "strongest", votes, {a: 1}
+    yield "middle", votes, {b: 1}
+    yield "neighbors", [(a, u), (a, "A" + u[1:])], {a: 2} if minimum == 0 else {}
+
+
 def run(binary, root, length, cb_length=16, *, inputs_for=cases, flags=(), reverse=False):
     inputs = root / "reads"
     inputs.mkdir(parents=True)
@@ -144,6 +171,15 @@ def run(binary, root, length, cb_length=16, *, inputs_for=cases, flags=(), rever
     guides = (mex / "features.txt").read_text().splitlines()
     assert set(guides) == GUIDES.keys() and set(barcodes) <= expected.keys()
     stats = (mex / "stats.txt").read_text().splitlines()
+    if "weighted" in flags:
+        assert "umiDedup weighted" in stats and "umiDedupRule identical_read_weighted_v1" in stats
+        assert "umiSeed 20261220" in stats
+        assert "umiMinCounts " + flags[flags.index("-i") + 1] in stats
+    else:
+        assert not any(line.startswith("umiSeed ") for line in stats)
+        if "unique" in flags:
+            assert "umiDedup unique" in stats and "umiDedupRule identical_unique_max_v1" in stats
+            assert "umiMinCounts 0" in stats
     assert f"Total feature counts {read_count}" in stats, "Reads lost before UMI correction"
     rows = [line.split() for line in (mex / "matrix.mtx").read_text().splitlines()
             if not line.startswith("%")]
@@ -186,6 +222,26 @@ if __name__ == "__main__":
                 errors.extend(run(binary, Path(tmp) / f"threshold-legacy-{cutoff}", 12,
                                   inputs_for=lambda n: threshold_cases(n, cutoff),
                                   flags=("--umi_dedup", "legacy", "-s", str(cutoff))))
+            for reverse, threads in [(False, 1), (True, 2)]:
+                errors.extend(run(binary, Path(tmp) / f"unique-{threads}", 12,
+                                  inputs_for=unique_cases, reverse=reverse,
+                                  flags=("--umi_dedup", "unique", "-c", str(threads), "-S", "1")))
+            for option, value in [("--umi_seed", "1"), ("--stringency", "0"),
+                                  ("--stringency", "500"), ("--min_counts", "65536")]:
+                invalid = subprocess.run([binary, "--umi_dedup", "unique", option, value],
+                                         capture_output=True, text=True)
+                assert invalid.returncode and option in invalid.stderr, invalid.stderr
+            for reverse, threads, minimum in [(False, 1, 0), (True, 2, 0), (False, 1, 2)]:
+                errors.extend(run(binary, Path(tmp) / f"weighted-{threads}-{minimum}", 12,
+                                  inputs_for=lambda n: weighted_cases(n, reverse, minimum),
+                                  flags=("--umi_dedup", "weighted", "--umi_seed", "20261220",
+                                         "-c", str(threads), "-S", "1", "-i", str(minimum))))
+            for option, value in [("--umi_seed", "-1"), ("--umi_seed", "18446744073709551616"),
+                                  ("--umi_seed", "5.0"), ("--stringency", "500"),
+                                  ("--stringency", "65537"), ("--min_counts", "65536")]:
+                invalid = subprocess.run([binary, "--umi_dedup", "weighted", option, value],
+                                         capture_output=True, text=True)
+                assert invalid.returncode and option in invalid.stderr, invalid.stderr
             invalid = subprocess.run([binary, "--umi_dedup", "unknown"], capture_output=True, text=True)
             assert invalid.returncode and "--umi_dedup" in invalid.stderr
     if errors:

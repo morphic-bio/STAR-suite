@@ -17,7 +17,8 @@ double get_time_in_seconds();
 void lowerCaseDifferences(char *ref, char *query, int length);
 int compare_feature_sequences(const void *a, const void *b);
 void free_feature_arrays(feature_arrays *features);
-void initialize_unit_sizes();
+void initialize_unit_sizes(void);
+void initialize_unit_sizes_for_mode(pf_umi_mode mode);
 int pf_is_directory(const char *path);
 void read_unmatched_barcodes_features_block(unmatched_barcodes_features_block *entry_block, unmatched_barcodes_features *entry);
 int insert_feature_sequence(char *sequence, uint32_t feature_index, unsigned char hamming_distance, uint16_t match_position, data_structures *hashes, memory_pool_collection *pools);
@@ -46,7 +47,7 @@ void update_umi_counts(unsigned char *code, char *umi,  uint32_t feature_index,d
 char check_neighbor(uint64_t code64,uint32_t *counts, data_structures *hashes);
 int find_neighbors(uint64_t key64, uint64_t *neighbors, uint32_t *counts, data_structures *hashes);
 int find_deduped_counts(data_structures *hashes, khash_t(u32ptr)* barcode_to_deduped_counts,
-                        uint16_t stringency, uint16_t min_counts, int legacy);
+                        uint16_t stringency, uint16_t min_counts, pf_umi_policy policy);
 void find_connected_component(uint64_t start_key, uint32_t *counts, data_structures *hashes);
 void printFeatureCounts(feature_arrays *features, int *deduped_counts, int *barcoded_counts, vec_u32_t **feature_hist, char *directory, data_structures *hashes, statistics *stats, khash_t(u32ptr)* barcode_to_deduped_hash, khash_t(strptr)* filtered_barcodes_hash);
 int find_closest_barcodes(unsigned char* code,unsigned char *corrected_codes, unsigned char *indices);
@@ -91,7 +92,7 @@ void initialize_data_structures(data_structures *hashes);
 void destroy_data_structures(data_structures *hashes);
 int existing_output_skip(char keep_existing, char *directory);
 void process_feature_sequence(char *sequence, feature_arrays *features, int maxHammingDistance, int nThreads, int feature_constant_offset, int max_feature_n, uint32_t *feature_index, int *hamming_distance, char *matching_sequence, uint16_t *match_position, statistics *stats);
-void process_multiple_feature_sequences(int nsequences, char **sequences, int *orientations, feature_arrays *features, int maxHammingDistance, int nThreads, int feature_constant_offset, int max_feature_n, uint32_t *feature_index, int *hamming_distance, char *matching_sequence, uint16_t *match_position, statistics *stats);
+int process_multiple_feature_sequences(int nsequences, char **sequences, int *orientations, feature_arrays *features, int maxHammingDistance, int nThreads, int feature_constant_offset, int max_feature_n, uint32_t *feature_index, int *hamming_distance, char *matching_sequence, uint16_t *match_position, statistics *stats);
 void feature_mode_search_offsets_reset(void);
 void reverse_in_place(char *str);
 char complement(char base);

@@ -4,7 +4,9 @@
 #include "ReadAlign.h"
 #include "SampleDetector.h"
 #include "GlobalVariables.h"
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
 #include "TranscriptQuantEC.h"
+#endif
 #include "ErrorWarning.h"
 
 ReadAlign::ReadAlign (Parameters& Pin, Genome &genomeIn, Transcriptome *TrIn, int iChunk,
@@ -76,6 +78,7 @@ ReadAlign::ReadAlign (Parameters& Pin, Genome &genomeIn, Transcriptome *TrIn, in
         alignTrAll=new Transcript [P.alignTranscriptsPerReadNmax];
     };
     
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
     // Initialize EC table for transcript quantification
     if (P.quant.transcriptVB.yes && chunkTr != nullptr && chunkTr->nTr > 0) {
         // Create AlignmentModel per thread if error model is enabled
@@ -96,6 +99,7 @@ ReadAlign::ReadAlign (Parameters& Pin, Genome &genomeIn, Transcriptome *TrIn, in
         }
         quantEC->setTranscriptLengths(lens);
     }
+#endif
 
     if (P.pGe.gType==101) {//SuperTranscriptome
         splGraph = new SpliceGraph(*mapGen.superTr, P, this);
@@ -254,8 +258,10 @@ ReadAlign::~ReadAlign() {
     }
     chunkOutChimJunction = nullptr;
 
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
     delete quantEC;
     quantEC = nullptr;
+#endif
 
     delete splGraph;
     splGraph = nullptr;

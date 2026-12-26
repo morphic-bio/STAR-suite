@@ -70,7 +70,7 @@ extern "C" scrna_ed_config* scrna_ed_config_create(void) {
     scrna_ed_config *config = (scrna_ed_config*)calloc(1, sizeof(scrna_ed_config));
     if (!config) return nullptr;
     
-    // Set defaults matching CR/Flex (from FlexFilter::getExternalEmptyDropsDefaults)
+    // Default values (as in FlexFilter::getExternalEmptyDropsDefaults)
     config->n_expected_cells = 3000;
     config->max_percentile = 0.99;
     config->max_min_ratio = 10.0;
@@ -288,7 +288,7 @@ int scrnaEmptyDropsTrace(const scrna_matrix_input* input, const scrna_ed_config*
         simpleParams.nExpectedCells = 0;  // triggers bootstrap estimation
         simpleParams.maxExpectedCells = min(config->ind_min / 2, (uint32_t)262144);
         if (simpleParams.maxExpectedCells < 1000) simpleParams.maxExpectedCells = 90000;
-        cerr << "[scrna_api] Using bootstrap OrdMag (CR9 style), maxExpectedCells="
+        cerr << "[scrna_api] Using OrdMag with resampled cell number estimate, maxExpectedCells="
              << simpleParams.maxExpectedCells << endl;
         simpleResult = SimpleEmptyDropsStage::runCRSimpleFilterBootstrap(
             retainUMI, retainIndices.size(), simpleParams, retainGenes, retainBarcodes, retainNonMitoUMIs);

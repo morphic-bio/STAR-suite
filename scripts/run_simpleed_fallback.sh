@@ -18,7 +18,7 @@ Options:
   --ed-retain-count N       Limit retained cells for ED (0 = all)
   --lower-testing-bound N   EmptyDrops lower testing bound override
   --ambient-umi-max N       Ambient profile max UMI override
-  --use-bootstrap           Enable CR9-style bootstrap recovered-cells estimation
+  --use-bootstrap           Estimate the expected number of cells from the counts
   --use-fdr-gate            Use FDR gate instead of raw p-value (default)
   --apply-bh-correction     Apply BH correction before the FDR gate
   --use-raw-pvalue          Use raw p-value gate

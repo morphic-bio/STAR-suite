@@ -1,5 +1,6 @@
 #include "IncludeDefine.h"
 #include "Parameters.h"
+#include "pf_umi_rule.h"
 #include "SpatialGex.h"
 #include "ErrorWarning.h"
 #include "SequenceFuns.h"
@@ -794,6 +795,7 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignFeatureOffset", &pfMulti.crAssignFeatureOffset));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignLimitSearch", &pfMulti.crAssignLimitSearch));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignUmiDedup", &pfMulti.crAssignUmiDedup));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignUmiSeed", &pfMulti.crAssignUmiSeedInput));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignGuideAnchor", &pfMulti.crAssignGuideAnchor));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignMinCounts", &pfMulti.crAssignMinCounts));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignMaxBarcodeMismatches", &pfMulti.crAssignMaxBarcodeMismatches));
@@ -809,6 +811,9 @@ Parameters::Parameters() {//initalize parameters info
     parArray.push_back(new ParameterInfoScalar<double>(-1, -1, "crAssignMinPosterior", &pfMulti.crAssignMinPosterior));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignLegacyCbRescue", &pfMulti.crAssignLegacyCbRescue));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignSkipQcOutputs", &pfMulti.crAssignSkipQcOutputs));
+    parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignGuideFitSeed", &pfMulti.crAssignGuideFitSeedInput));
+    parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignGuideFitIterations", &pfMulti.crAssignGuideFitIterations));
+    parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignSoftGuideMatrix", &pfMulti.crAssignSoftGuideMatrix));
     parArray.push_back(new ParameterInfoScalar<string>(-1, -1, "crAssignFilteredBarcodes", &pfMulti.crAssignFilteredBarcodes));
     parArray.push_back(new ParameterInfoScalar<int>(-1, -1, "crAssignAllowUnionWhitelist", &pfMulti.crAssignAllowUnionWhitelist));
     parArray.push_back(new ParameterInfoScalar<uint64>(-1, -1, "ocmCellCallMaxMemory", &pfMulti.ocmCellCallMaxMemory));
@@ -955,6 +960,10 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
         }
         if (p->nameString == "crAssignLegacyCbRescue" && p->inputLevel < 0) {
             pfMulti.crAssignLegacyCbRescue = 0;
+            p->inputLevel = 0;
+        }
+        if (p->nameString == "crAssignSoftGuideMatrix" && p->inputLevel < 0) {
+            pfMulti.crAssignSoftGuideMatrix = 0;
             p->inputLevel = 0;
         }
         if (p->nameString == "crAssignSkipQcOutputs" && p->inputLevel < 0) {
@@ -2159,6 +2168,35 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
             readFilesIn.push_back("/dev/null");
         }
     }
+#ifdef STAR_SUITE_NO_TRANSCRIPTVB
+    {   // refuse what needs bulk transcript quantification, before any input is read
+        const char *asked = nullptr;
+        if (std::find(quant.mode.begin(), quant.mode.end(), "TranscriptVB") != quant.mode.end()) {
+            asked = "--quantMode TranscriptVB (also set by --defaultVbem yes)";
+        } else if (quant.transcriptVB.sidecarOut != "-" && quant.transcriptVB.sidecarOut != "None") {
+            asked = "--quantVBSidecarOut";
+        } else if (std::any_of(quant.transcriptVB.sidecarIn.begin(), quant.transcriptVB.sidecarIn.end(),
+                               [](const string &v) { return !v.empty() && v != "-" && v != "None"; })) {
+            asked = "--quantVBSidecarIn";
+        } else if (quant.transcriptVB.sidecarRoundTripInt != 0) {
+            asked = "--quantVBSidecarRoundTrip";
+        } else if (quant.transcriptVB.sidecarOnlyInt != 0) {
+            asked = "--quantVBSidecarOnly";
+        }
+        string weights = quant.slam.dumpWeightsModeStr;
+        for (auto &c : weights) c = std::tolower(c);
+        if (asked == nullptr && (weights == "vbgene" || weights == "vb" || weights == "gene")) {
+            asked = "--slamDumpWeightsMode vbGene";
+        }
+        if (asked != nullptr) {
+            ostringstream errOut;
+            errOut << "EXITING because of FATAL PARAMETER ERROR: " << asked
+                   << " needs bulk transcript quantification, and this program was built without bulk transcript quantification\n"
+                   << "SOLUTION: run it with the STAR program of STAR Suite, which has it\n";
+            exitWithError(errOut.str(), std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+        }
+    }
+#endif
     readFilesInit();
 
     //two-pass
@@ -2224,8 +2262,36 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
         }
     }
 
-    if (pfMulti.crAssignUmiDedup != "connected" && pfMulti.crAssignUmiDedup != "legacy") {
-        exitWithError("ERROR: --crAssignUmiDedup must be connected or legacy\n",
+    if (pf_parse_umi_seed(pfMulti.crAssignGuideFitSeedInput.c_str(), &pfMulti.crAssignGuideFitSeed)
+        || pfMulti.crAssignGuideFitIterations < 1 || pfMulti.crAssignGuideFitIterations > 100000) {
+        exitWithError("ERROR: guide fitting requires an unsigned 64-bit seed and 1 to 100000 iterations\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+    if (pfMulti.crAssignSoftGuideMatrix != 0 && pfMulti.crAssignSoftGuideMatrix != 1) {
+        exitWithError("ERROR: --crAssignSoftGuideMatrix must be 0 or 1\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+    if (!pfMulti.crAssignSoftGuideMatrix) {
+        for (const auto *p : parArray)
+            if (p->inputLevel > 0 && (p->nameString == "crAssignGuideFitSeed" ||
+                                      p->nameString == "crAssignGuideFitIterations"))
+                exitWithError("ERROR: guide fit options require --crAssignSoftGuideMatrix 1\n",
+                              std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+    pf_umi_mode umiMode = PF_UMI_CONNECTED;
+    if (pf_parse_umi_mode(pfMulti.crAssignUmiDedup.c_str(), &umiMode)) {
+        exitWithError("ERROR: --crAssignUmiDedup must be connected, legacy, unique, corroborated, quality, quality-drop or weighted\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+    if (pf_parse_umi_seed(pfMulti.crAssignUmiSeedInput.c_str(), &pfMulti.crAssignUmiSeed) ||
+        (pfMulti.crAssignUmiSeed && !pf_umi_uses_seed(umiMode))) {
+        exitWithError("ERROR: --crAssignUmiSeed requires an unsigned 64-bit integer and a nonzero seed requires --crAssignUmiDedup weighted or quality\n",
+                      std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+    }
+
+    if (pf_umi_uses_raw(umiMode) &&
+        (pfMulti.crAssignMinCounts < -1 || pfMulti.crAssignMinCounts > UINT16_MAX)) {
+        exitWithError("ERROR: --crAssignMinCounts must be -1 (default) or in [0,65535] for identical-UMI assignment\n",
                       std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
     }
 

@@ -24,6 +24,7 @@
 #include "FlexProbeIndex.h"
 #include "CellRangerFormatter.h"
 #include "TranscriptomeFasta.h"
+#include "annotatedJunctions.h"
 #include <fstream>
 #include <cstdlib>
 #include <sys/stat.h>
@@ -206,6 +207,11 @@ void Genome::genomeGenerate() {
 	        P.inOut->logMain << "Index already exists in " << pGe.gDir << ". Skipping index generation.\n";
 	        P.inOut->logMain << "Use --forceIndex Yes to rebuild the index, or --forceAllIndex Yes to re-download and rebuild everything.\n";
 	        *(P.inOut->logStdOut) << "Index already exists in " << pGe.gDir << ". Skipping index generation.\n";
+	        if (pGe.gTypeString=="Full" && genomeDirMissesAnnotatedJunctions(pGe.gDir)) {
+	            warningMessage("the existing index in " + pGe.gDir + " does not contain the splice junctions of its annotation, which changes alignments and gene counts.\n"
+	                           "SOLUTION: rebuild it with --forceIndex Yes",
+	                           std::cerr, P.inOut->logMain, P);
+	        }
 	        exit(0);
 	    }
 	    
@@ -302,12 +308,12 @@ void Genome::genomeGenerate() {
 	    }
 	}
 	
-    // AutoIndex may set URLs without populating sjdbGTFfile yet; treat URL as annotation input.
+    // The annotation can also come from a URL (given, or set above by --autoIndex) and is
+    // downloaded below, when sjdbGTFfile is set.
     bool hasGtfInput = (pGe.sjdbGTFfile != "-");
-    if (!hasGtfInput && pGe.autoIndexWorkflow.autoIndexBool) {
-        if (!pGe.cellrangerStyle.gtfUrl.empty() && pGe.cellrangerStyle.gtfUrl != "-") {
-            hasGtfInput = true;
-        }
+    if (!hasGtfInput) {
+        hasGtfInput = !pGe.cellrangerStyle.faUrl.empty() && pGe.cellrangerStyle.faUrl != "-" &&
+                      !pGe.cellrangerStyle.gtfUrl.empty() && pGe.cellrangerStyle.gtfUrl != "-";
     }
     bool hasAnnoInput = (pGe.sjdbFileChrStartEnd.at(0)!="-" || hasGtfInput);
 
@@ -539,6 +545,14 @@ void Genome::genomeGenerate() {
         }
     }
     
+    // Junction insertion is switched on with the command line, before the steps above
+    // download, format or rewrite the annotation. Switch it on for an annotation set there.
+    // GTF::superTranscript switches it off again for --genomeType Transcriptome.
+    if (pGe.sjdbGTFfile != "-" && sjdbOverhang > 0) {
+        P.sjdbInsert.pass1=true;
+        P.sjdbInsert.yes=true;
+    }
+    
     //time
     time_t rawTime;
     string timeString;
@@ -635,6 +649,13 @@ void Genome::genomeGenerate() {
         warningMessage(warnOut.str(),P.inOut->logMain,std::cerr,P);
     };    
     
+    if (sjdbLoci.chr.size()>0 && !P.sjdbInsert.yes && pGe.gTypeString!="Transcriptome") {
+        ostringstream errOut;
+        errOut << "EXITING because of FATAL ERROR: the annotation has " << sjdbLoci.chr.size() << " splice junctions, but they would not be inserted into the genome\n";
+        errOut << "SOLUTION: specify the annotation with --sjdbGTFfile and a non-zero --sjdbOverhang, and report this error to the STAR Suite developers\n";
+        exitWithError(errOut.str(),std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
+    };
+
     //output genome metadata
     writeChrInfo(pGe.gDir);
 

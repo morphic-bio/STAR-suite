@@ -388,9 +388,9 @@ source/htslib/vcfutils.c
 source/insertSeqSA.cpp
 source/insertSeqSA.h
 source/klib/khash.h
+source/libflex/AmbientSimulation.cpp
+source/libflex/AmbientSimulation.h
 source/libflex/CRLogProb.h
-source/libflex/EmptyDropsCRSampler.cpp
-source/libflex/EmptyDropsCRSampler.h
 source/libflex/EmptyDropsMultinomial.cpp
 source/libflex/EmptyDropsMultinomial.h
 source/libflex/FlexFilter.cpp

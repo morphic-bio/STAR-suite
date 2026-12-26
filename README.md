@@ -6,14 +6,21 @@ Its experimental RNA-only modes quantify gene expression in fixed-layout SPLiT-s
 
 The integration results in **substantial speedups** (STAR Suite 1.9.4: **1.6–4.2x for bulk RNA-seq** against an external stepwise pipeline; against Cell Ranger 9.0.1, **3.9x for scRNA-seq**, **4.8–5.8x for Perturb-seq**, and **17–23x for Flex** from the delivered FASTQ, up to **42x** from CBQ input) and a simplified toolchain that can be **installed through pre-compiled binaries** for researchers and agents. **No new external dependencies** are required; the suite is built entirely with the existing STAR toolchain and vendored components. **This is a drop-in replacement for the STAR aligner.**
 
-[**STAR Suite v1.14.2**](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.14.2)
-fixes `--soloInlineHashMode yes` for RNA counting outside Flex. Earlier versions
-wrote no RNA matrix unless an environment variable was also set. See the
-[release notes](docs/RELEASE_NOTES_v1.14.2.md).
-Version 1.14.1 changed the optional legacy UMI tie rule and added independent controls for
-guide anchors and cell barcode evidence. Connected counting and automatic
-guide search remain the defaults. Reprocess legacy feature reads to adopt
-the new rule. See its [release notes](docs/RELEASE_NOTES_v1.14.1.md)
+[**STAR Suite v1.15.0**](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.15.0)
+puts the annotated splice junctions into indexes built with `--autoIndex Yes`
+from a release name or URLs. Earlier versions left them out: rebuild such an
+index with `--forceIndex Yes` and map the data again. The release also has new
+code for the estimated number of cells in cell calling, which can move the
+number of called cells slightly. It adds optional guide assignment by
+identical UMI and corrects the read totals of feature libraries. Defaults for
+guide assignment are unchanged. See the
+[release notes](docs/RELEASE_NOTES_v1.15.0.md).
+Version 1.14.2 fixed `--soloInlineHashMode yes` for RNA counting outside Flex.
+Earlier versions wrote no RNA matrix unless an environment variable was also
+set. See its [release notes](docs/RELEASE_NOTES_v1.14.2.md).
+Version 1.14.1 changed the optional legacy UMI tie rule. Reprocess legacy
+feature reads to adopt the new rule. See its
+[release notes](docs/RELEASE_NOTES_v1.14.1.md)
 and [reproduction settings](docs/feature_barcodes.md#cell-barcode-rescue).
 The benchmark results below retain their measured release identities.
 GitHub Releases also provides Ubuntu 22.04- and 24.04-built `.deb`
@@ -507,7 +514,10 @@ Key flags:
 - `--dynamicThreadConstMapPermits 32`: Start with full map-side permit budget.
 - `--crAssignConsumerThreads 32`: Provision PF worker pool to full host budget.
 - `--crAssignSearchThreads 1`: Per-consumer search-thread mode.
-- `--crAssignUmiDedup connected|legacy` selects feature UMI correction before calling. The default is `connected`, including with `--defaultCrCompat yes`. See [rules, recipes and verification](docs/feature_barcodes.md#feature-umi-correction).
+- `--crAssignUmiDedup connected|legacy|unique|corroborated|quality|quality-drop|weighted` selects feature UMI correction before calling. The default is `connected`, including with `--defaultCrCompat yes`. See [rules, recipes and verification](docs/feature_barcodes.md#feature-umi-correction).
+- With `--crAssignUmiDedup unique`, STAR keeps distinct raw guide UMIs separate. For each corrected cell barcode and identical UMI, it gives one count to the guide with the most reads and drops ties for first. See [deterministic guide assignment](docs/feature_barcodes.md#deterministic-guide-assignment).
+- Use `--crAssignUmiDedup quality-drop` to break read-count ties by mean UMI Phred and then mean guide Phred. Use `--crAssignUmiDedup quality` with `--crAssignUmiSeed` to draw among any remaining leaders. See [quality tie rules](docs/feature_barcodes.md#quality-tie-rules).
+- With `--crAssignUmiDedup weighted`, STAR draws one guide per corrected cell barcode and identical raw UMI in proportion to read support. `--crAssignUmiSeed` selects a reproducible draw (default `0`). See [weighted guide assignment](docs/feature_barcodes.md#weighted-guide-assignment).
 - `--crAssignGuideAnchor auto|exact` independently controls the [adjacent guide pattern check](docs/feature_barcodes.md#guide-anchor-matching). The default `auto` preserves the configured search.
 - `--crAssignBarcodePrior matched|exact` and `--crAssignBarcodePseudocount` control [feature-library cell barcode rescue](docs/feature_barcodes.md#cell-barcode-rescue). Defaults are `matched` and `1`.
 - `--crMinUmi`: Minimum UMI threshold for CRISPR feature calling (default `3`; `--defaultCrCompat yes` sets `10`; the A375 benchmark used `10` and the MSK LARRY library `2`).

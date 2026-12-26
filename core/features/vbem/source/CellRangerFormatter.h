@@ -8,9 +8,6 @@
  * - FASTA header transformation (chr renaming)
  * - GTF biotype filtering (two-pass)
  * - Version stripping (ENSG/ENST/ENSE)
- * 
- * Source of truth:
- * /mnt/pikachu/Bulk-RNA-seq/star_salmon_aws/widgets/star_salmon_aws/10x_format_fa_gtf/Dockerfiles/format-fa-gtf.pl
  */
 
 #include <string>

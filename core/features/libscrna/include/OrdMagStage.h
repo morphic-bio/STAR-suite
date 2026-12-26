@@ -43,7 +43,8 @@ struct SimpleEmptyDropsParams {
     uint32 indMin = 0;              // Min index for ambient cells (default: 45000)
     uint32 indMax = 0;              // Max index for ambient cells (default: 90000)
     
-    // Bootstrap parameters (Cell Ranger style)
+    // Expected cell number: STARsolo's simple filter with the number chosen by
+    // the published rule when not given, averaged over resamples
     uint32 nBootstrapSamples = 100;  // Number of bootstrap samples (default: 100)
     double recoveredCellsQuantile = 0.99;  // Quantile for baseline (default: 0.99, i.e., top 1%)
     bool useBootstrap = true;        // Whether to use bootstrap (default: true)
@@ -85,7 +86,7 @@ struct OrdMagBootstrapTrace {
 // Formerly known as OrdMag - renamed for clarity
 class SimpleEmptyDropsStage {
 public:
-    // Run Cell Ranger-style simple filtering (replicates cr_simple_filter from Python)
+    // Run STARsolo's simple filter at the configured expected cell number
     // Input:
     //   - nUMIperCB: UMI counts per cell barcode
     //   - nCB: number of cell barcodes
@@ -97,8 +98,9 @@ public:
         const SimpleEmptyDropsParams& params
     );
     
-    // Run Cell Ranger-style filtering with bootstrap. Retain the rounded
-    // bootstrap count. The matrix-aware overload resolves ties by quality.
+    // Run STARsolo's simple filter; an unset expected cell number is chosen
+    // by the published rule over resamples. Retain the rounded mean count.
+    // The matrix-aware overload resolves ties by quality.
     static SimpleEmptyDropsResult runCRSimpleFilterBootstrap(
         const vector<uint32>& nUMIperCB,
         uint32 nCB,
@@ -119,28 +121,6 @@ public:
         const vector<string>& barcodeIds,
         const vector<uint64_t>& nonMitoUMIs = vector<uint64_t>(),
         OrdMagBootstrapTrace* trace = nullptr
-    );
-    
-    // Find number of cells within order of magnitude of baseline (matches Python find_within_ordmag)
-    // Input:
-    //   - counts: UMI counts (can be bootstrap sample)
-    //   - baselineIdx: index of baseline cell (from top, 0-based)
-    // Returns: number of cells with UMI >= cutoff (where cutoff = baseline/10)
-    static uint32 findWithinOrdmag(
-        const vector<uint32>& counts,
-        uint32 baselineIdx
-    );
-    
-    // Estimate recovered cells by minimizing loss (matches Python estimate_recovered_cells_ordmag)
-    // Input:
-    //   - nonzeroCounts: non-zero UMI counts
-    //   - maxExpectedCells: maximum cells to search
-    //   - recoveredCellsQuantile: quantile for baseline (default 0.99)
-    // Returns: (estimated recovered cells, loss)
-    static std::pair<uint32, double> estimateRecoveredCellsOrdmag(
-        const vector<uint32>& nonzeroCounts,
-        uint32 maxExpectedCells,
-        double recoveredCellsQuantile = 0.99
     );
     
     // Write simple emptydrops outputs to directory

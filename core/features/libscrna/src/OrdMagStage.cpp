@@ -4,108 +4,22 @@
  */
 
 #include "OrdMagStage.h"
+#include "CellNumberEstimate.h"
 #include "OrdMagRank.h"
 #include "EmptyDropsMultinomial.h"
-#include "pcg_random.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <iomanip>
-#include <random>
 #include <numeric>
 #include <iostream>
-#include <thread>
-#include "ParallelTasks.h"
 #include <vector>
 #include <stdexcept>
 
 using namespace std;
 
-namespace {
-// The estimator evaluates many baseline indices on the same bootstrap draw.
-// Keep its rounding and inclusive threshold rule, but reuse one sorted copy.
-uint32 findWithinSortedOrdmag(const vector<uint32>& sorted, uint32 baselineIdx) {
-    if (sorted.empty()) return 0;
-    const uint32 n = sorted.size();
-    if (baselineIdx >= n) baselineIdx = n - 1;
-    const uint32 baseline = sorted[n - baselineIdx - 1];
-    const uint32 cutoff = max((uint32)1, (uint32)round(0.1 * baseline));
-    return n - (lower_bound(sorted.begin(), sorted.end(), cutoff) - sorted.begin());
-}
-}
-
-// Find number of cells within order of magnitude of baseline
-// Matches Python: find_within_ordmag(x, baseline_idx)
-uint32 SimpleEmptyDropsStage::findWithinOrdmag(
-    const vector<uint32>& counts,
-    uint32 baselineIdx
-) {
-    if (counts.empty()) return 0;
-    
-    // Sort ascending (like Python np.sort)
-    vector<uint32> sorted = counts;
-    sort(sorted.begin(), sorted.end());
-    
-    return findWithinSortedOrdmag(sorted, baselineIdx);
-}
-
-// Estimate recovered cells by minimizing loss
-// Matches Python: estimate_recovered_cells_ordmag(nonzero_bc_counts, max_expected_cells)
-// Using float precision for speed - sufficient for loss calculations
-pair<uint32, double> SimpleEmptyDropsStage::estimateRecoveredCellsOrdmag(
-    const vector<uint32>& nonzeroCounts,
-    uint32 maxExpectedCells,
-    double recoveredCellsQuantile
-) {
-    if (nonzeroCounts.empty()) return make_pair(0, 0.0);
-    
-    uint32 n = nonzeroCounts.size();
-    vector<uint32> sorted = nonzeroCounts;
-    sort(sorted.begin(), sorted.end());
-    
-    // Generate log2-spaced range of recovered_cells values (1 to maxExpectedCells)
-    // Python: recovered_cells = np.linspace(1, np.log2(max_expected_cells), 2000)
-    // Python: recovered_cells = np.unique(np.round(np.power(2, recovered_cells)).astype(int))
-    vector<uint32> recoveredCellsOptions;
-    float log2Max = log2f((float)maxExpectedCells);
-    float quantileF = (float)recoveredCellsQuantile;
-    for (int i = 0; i < 2000; i++) {
-        float log2Val = 1.0f + (log2Max - 1.0f) * i / 1999.0f;
-        uint32 val = (uint32)roundf(powf(2.0f, log2Val));
-        if (recoveredCellsOptions.empty() || val != recoveredCellsOptions.back()) {
-            recoveredCellsOptions.push_back(val);
-        }
-    }
-    
-    // Search for best recovered_cells (float precision sufficient for loss)
-    uint32 bestRecoveredCells = 1;
-    float bestLoss = 1e30f;
-    
-    for (uint32 recoveredCells : recoveredCellsOptions) {
-        // baseline_bc_idx = round(recovered_cells * (1 - quantile))
-        uint32 baselineIdx = (uint32)roundf(recoveredCells * (1.0f - quantileF));
-        if (baselineIdx >= n) baselineIdx = n - 1;
-        
-        // Get filtered cells count
-        uint32 filteredCells = findWithinSortedOrdmag(sorted, baselineIdx);
-        
-        // Loss = (filtered - recovered)^2 / recovered (float precision)
-        float diff = (float)filteredCells - (float)recoveredCells;
-        float loss = (diff * diff) / (float)recoveredCells;
-        
-        if (loss < bestLoss) {
-            bestLoss = loss;
-            bestRecoveredCells = recoveredCells;
-        }
-    }
-    
-    return make_pair(bestRecoveredCells, (double)bestLoss);
-}
-
-// Run Cell Ranger-style filtering with bootstrap
-// Matches Python: filter_cellular_barcodes_ordmag()
 OrdMagResult SimpleEmptyDropsStage::runCRSimpleFilterBootstrap(
     const vector<uint32>& nUMIperCB,
     uint32 nCB,
@@ -159,177 +73,63 @@ OrdMagResult SimpleEmptyDropsStage::runCRSimpleFilterBootstrap(
         return result;
     }
     
-    uint32 nNonzero = nonzeroCounts.size();
+    // The search stops well below the ambient window, so that a shallow library
+    // whose barcodes nearly all pass is not called whole.
+    uint32 searchLimit = params.maxExpectedCells;
+    if (searchLimit == 0) {
+        searchLimit = min(params.indMin / 2, (uint32)262144);
+        if (searchLimit < 1000) searchLimit = 90000;
+    }
 
-    // Make bootstrap samples depend on the count distribution, not the input
-    // barcode order. The external caller already supplies descending counts.
-    sort(nonzeroCounts.begin(), nonzeroCounts.end(), std::greater<uint32>());
-    
-    // Determine maxExpectedCells if not set
-    uint32 maxExpectedCells = params.maxExpectedCells;
-    if (maxExpectedCells == 0) {
-        // Default: use indMin/2 as reasonable max (like CR uses empty_drops_range[0])
-        maxExpectedCells = min(params.indMin / 2, (uint32)262144);
-        if (maxExpectedCells < 1000) maxExpectedCells = 90000;  // Fallback
-    }
-    
-    // Step 1: Estimate recovered_cells if not provided
-    uint32 recoveredCells = params.nExpectedCells;
-    
-    if (recoveredCells == 0 && params.useBootstrap) {
-        // Bootstrap to estimate recovered_cells (parallel with std::thread)
-        uint32 nBoot = params.nBootstrapSamples;
-        vector<uint32> bootRecovered(nBoot);
-        vector<double> bootLoss(nBoot);
-        
-        // Determine thread count: use maxThreads if set, else auto-detect
-        uint32 nThreads = params.maxThreads;
-        if (nThreads == 0) {
-            nThreads = thread::hardware_concurrency();
-            if (nThreads == 0) nThreads = 4;  // Fallback
-            // Respect OMP_NUM_THREADS if set
-            const char* ompEnv = getenv("OMP_NUM_THREADS");
-            if (ompEnv) {
-                int envThreads = atoi(ompEnv);
-                if (envThreads > 0) nThreads = (uint32)envThreads;
-            }
-        }
-        nThreads = min(nThreads, nBoot);
-        if (trace) trace->bootstrapThreads = nThreads;
-        
-        uint32 baseSeed = (params.bootstrapSeed > 0) ? params.bootstrapSeed : 1;
-        
-        auto bootstrapWorker = [&nonzeroCounts, nNonzero, maxExpectedCells, baseSeed, &params, &bootRecovered, &bootLoss](uint32 startIdx, uint32 endIdx) {
-            for (uint32 b = startIdx; b < endIdx; b++) {
-                // A resample owns its stream, independent of worker/chunk assignment.
-                pcg32 localRng(baseSeed, b);
-                vector<uint32> bootstrap(nNonzero);
-                for (uint32 i = 0; i < nNonzero; i++) {
-                    // Fast bounded random using PCG's optimized method
-                    bootstrap[i] = nonzeroCounts[localRng(nNonzero)];
-                }
-                pair<uint32, double> estResult = estimateRecoveredCellsOrdmag(
-                    bootstrap, maxExpectedCells, params.recoveredCellsQuantile);
-                bootRecovered[b] = estResult.first;
-                bootLoss[b] = estResult.second;
-            }
-        };
-        
-        uint32 chunkSize = (nBoot + nThreads - 1) / nThreads;
-        const uint32 workers = params.maxConcurrentThreads
-            ? std::min(params.maxConcurrentThreads, nThreads) : nThreads;
-        scrna::parallelFor(nThreads, workers, [&](size_t t, size_t) {
-            uint32 startIdx = t * chunkSize;
-            uint32 endIdx = min(startIdx + chunkSize, nBoot);
-            if (startIdx < endIdx) {
-                bootstrapWorker(startIdx, endIdx);
-            }
-        });
-        
-        // Sum results
-        double sumRecovered = 0.0, sumLoss = 0.0;
-        for (uint32 b = 0; b < nBoot; b++) {
-            sumRecovered += bootRecovered[b];
-            sumLoss += bootLoss[b];
-        }
-        
-        recoveredCells = (uint32)round(sumRecovered / nBoot);
-        recoveredCells = max(recoveredCells, params.minRecoveredCells);
-        double avgLoss = sumLoss / nBoot;
-        
-        cout << "Found recovered_cells = " << recoveredCells << " with loss = " << avgLoss << endl;
-        
-        // Update params for output
-        params.nExpectedCells = recoveredCells;
-    } else if (recoveredCells == 0) {
-        // No bootstrap, use default
-        recoveredCells = 3000;
-        params.nExpectedCells = recoveredCells;
-        cout << "Using default recovered_cells = " << recoveredCells << endl;
+    const double percentile = params.recoveredCellsQuantile;
+    const double ratio = 10.0;
+
+    scrna::CellNumberResampling resampling;
+    resampling.nResamples = params.nBootstrapSamples;
+    resampling.threads = scrna::cellNumberThreads(params.maxThreads, params.nBootstrapSamples);
+    resampling.maxWorkers = params.maxConcurrentThreads;
+
+    // Expected number of cells: given, fitted over resamples, or the default.
+    uint32 expectedCells;
+    ostringstream expectedSource;
+    if (params.nExpectedCells > 0) {
+        expectedCells = max(params.nExpectedCells, params.minRecoveredCells);
+        expectedSource << "as configured";
+    } else if (params.useBootstrap) {
+        resampling.seed = params.bootstrapSeed > 0 ? params.bootstrapSeed : 1;
+        const scrna::CellNumberFit fitted = scrna::resampledExpectedCells(
+            nonzeroCounts, searchLimit, params.minRecoveredCells, resampling, percentile, ratio);
+        expectedCells = params.nExpectedCells = fitted.expectedCells;
+        expectedSource << "estimated over " << resampling.nResamples << " resamples, mean loss "
+                       << fitted.loss;
     } else {
-        recoveredCells = max(recoveredCells, params.minRecoveredCells);
-        cout << "Using provided recovered_cells = " << recoveredCells << endl;
+        expectedCells = params.nExpectedCells = 3000;
+        expectedSource << "default";
     }
-    
-    // Step 2: Compute baseline index
-    uint32 baselineIdx = (uint32)round((double)recoveredCells * (1.0 - params.recoveredCellsQuantile));
-    if (baselineIdx >= nNonzero) baselineIdx = nNonzero - 1;
-    
-    // Step 3: Bootstrap to get top_n with variance (parallel with std::thread)
-    vector<uint32> topNBoot(params.nBootstrapSamples);
-    
+
+    // Number of barcodes kept by STARsolo's simple filter at that number.
+    scrna::ResampledCellCount kept;
     if (params.useBootstrap) {
-        uint32 nBoot = params.nBootstrapSamples;
-        // Determine thread count: use maxThreads if set, else auto-detect
-        uint32 nThreads = params.maxThreads;
-        if (nThreads == 0) {
-            nThreads = thread::hardware_concurrency();
-            if (nThreads == 0) nThreads = 4;
-            const char* ompEnv = getenv("OMP_NUM_THREADS");
-            if (ompEnv) {
-                int envThreads = atoi(ompEnv);
-                if (envThreads > 0) nThreads = (uint32)envThreads;
-            }
-        }
-        nThreads = min(nThreads, nBoot);
-        if (trace) trace->bootstrapThreads = nThreads;
-        uint32 baseSeed2 = (params.bootstrapSeed > 0) ? (params.bootstrapSeed + 10000) : 100;
-        
-        auto topNWorker = [&nonzeroCounts, nNonzero, baselineIdx, baseSeed2, &topNBoot](uint32 startIdx, uint32 endIdx) {
-            for (uint32 b = startIdx; b < endIdx; b++) {
-                // The top-N stage has its own seed/stream domain for each resample.
-                pcg32 localRng(baseSeed2, uint64_t(b) + 10000);
-                vector<uint32> bootstrap(nNonzero);
-                for (uint32 i = 0; i < nNonzero; i++) {
-                    // Fast bounded random using PCG's optimized method
-                    bootstrap[i] = nonzeroCounts[localRng(nNonzero)];
-                }
-                topNBoot[b] = findWithinOrdmag(bootstrap, baselineIdx);
-            }
-        };
-        
-        uint32 chunkSize = (nBoot + nThreads - 1) / nThreads;
-        const uint32 workers = params.maxConcurrentThreads
-            ? std::min(params.maxConcurrentThreads, nThreads) : nThreads;
-        scrna::parallelFor(nThreads, workers, [&](size_t t, size_t) {
-            uint32 startIdx = t * chunkSize;
-            uint32 endIdx = min(startIdx + chunkSize, nBoot);
-            if (startIdx < endIdx) {
-                topNWorker(startIdx, endIdx);
-            }
-        });
+        resampling.seed = params.bootstrapSeed > 0 ? (uint64_t)params.bootstrapSeed + 10000 : 100;
+        kept = scrna::resampledCellCount(nonzeroCounts, expectedCells, resampling, percentile, ratio);
     } else {
-        // No bootstrap - just run once on actual data
-        uint32 topN = findWithinOrdmag(nonzeroCounts, baselineIdx);
-        for (uint32 b = 0; b < params.nBootstrapSamples; b++) {
-            topNBoot[b] = topN;
-        }
+        kept.keptCells = scrna::simpleFilterCellCount(nonzeroCounts, expectedCells, percentile, ratio);
+        kept.meanCount = kept.keptCells;
+        kept.sdCount = 0.0;
     }
-    
-    // Step 4: Summarize bootstrap results (matches summarize_bootstrapped_top_n)
-    double sumTopN = 0.0;
-    for (uint32 t : topNBoot) sumTopN += t;
-    double meanTopN = sumTopN / params.nBootstrapSamples;
-    
-    double sumSqDiff = 0.0;
-    for (uint32 t : topNBoot) {
-        double diff = t - meanTopN;
-        sumSqDiff += diff * diff;
-    }
-    double varTopN = sumSqDiff / params.nBootstrapSamples;
-    double sdTopN = sqrt(varTopN);
+    uint32 nCellsSimple = kept.keptCells;
+
     if (trace) {
-        trace->recoveredCells = recoveredCells;
-        trace->meanRetained = meanTopN;
-        trace->sdRetained = sdTopN;
+        trace->recoveredCells = expectedCells;
+        trace->meanRetained = kept.meanCount;
+        trace->sdRetained = kept.sdCount;
+        trace->bootstrapThreads = resampling.threads;
     }
-    
-    // Round to get number of cells
-    uint32 nCellsSimple = ordMagRetainCount(nNonzero, meanTopN);
-    
-    cout << "Bootstrap mean = " << meanTopN << ", sd = " << sdTopN << ", nCellsSimple = " << nCellsSimple << endl;
-    
-    // Step 5: Get actual filtered barcodes (top nCellsSimple by UMI)
+    cout << "[OrdMag] expected cells: " << expectedCells << " (" << expectedSource.str() << ")\n"
+         << "[OrdMag] cells kept by the simple filter: mean " << kept.meanCount
+         << ", sd " << kept.sdCount << ", number kept " << nCellsSimple << endl;
+
+    // Rank the barcodes by UMI count
     // Create index array sorted by UMI count (descending)
     typedef struct {uint32 index; uint32 count;} IndCount;
     vector<IndCount> indCount(nCB);
@@ -570,7 +370,7 @@ OrdMagResult SimpleEmptyDropsStage::runCRSimpleFilter(
     candLimit = max(candLimit, ncellsSimple);
     uint32 iCandLast = min(ncellsSimple + params.candMaxN, min(candLimit, nCB));
     
-    // Extract candidate indices (simple cells + tail) - matches Python behavior
+    // Extract candidate indices (simple cells + tail)
     for (uint32 ii = 0; ii < iCandLast; ii++) {
         result.candidateIndices.push_back(indCount[ii].index);
     }

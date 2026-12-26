@@ -2,8 +2,7 @@
  * @file EmptyDropsMultinomial.h
  * @brief EmptyDrops multinomial p-value computation
  * 
- * Implements ambient profile computation and Monte Carlo p-value calculation
- * using Cell Ranger-style algorithms.
+ * Ambient profile and p-values by simulation, as in STARsolo's EmptyDrops_CR filter.
  */
 
 #ifndef H_EmptyDropsMultinomial
@@ -74,18 +73,6 @@ public:
         uint32 featDetN
     );
     
-    // Compute log multinomial PDF for sparse representation
-    // This matches the existing logMultinomialPDFsparse function
-    static double logMultinomialPDFsparse(
-        const vector<double>& ambProfileLogP,
-        const vector<uint32>& countCellGeneUMI,
-        uint32 stride,
-        uint32 shift,
-        int64 start,
-        uint32 nGenes,
-        const vector<double>& logFactorial
-    );
-    
     // Run Monte Carlo simulations and compute p-values/FDR
     // NOTE: This function expects a pre-built COMPACT matrix and ambient profile
     //       (built by FlexFilter per compact_copy_plan.md). Gene IDs in countCellGeneUMI
@@ -123,9 +110,6 @@ public:
         bool enableInvariantChecks = false,
         const SparseCountView* matrixView = nullptr
     );
-    
-    // Helper: compute log factorial table
-    static vector<double> computeLogFactorial(uint32 maxCount);
 };
 
 #endif // H_EmptyDropsMultinomial

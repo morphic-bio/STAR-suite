@@ -68,6 +68,8 @@ def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filte
             return
         matrices = [p for p in output.rglob("matrix.mtx") if p.parent.name != "filtered"]
         assert proc.returncode == 0 and len(matrices) == 1, (matrices, proc.stdout)
+        # Both reads with the ambiguous barcode are rescued, so all six are matched.
+        assert not api or "  Reads: 6\n  Matched: 6\n  Unmatched: 0\n" in proc.stdout, proc.stdout
         matrix = matrices[0]
         cells = (matrix.parent / "barcodes.txt").read_text().splitlines()
         features = (matrix.parent / "features.txt").read_text().splitlines()

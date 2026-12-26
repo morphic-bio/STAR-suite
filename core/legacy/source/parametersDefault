@@ -1859,9 +1859,9 @@ soloEmptyDropsLegacy        no
                             no          ... use libscrna EmptyDrops (default)
 
 soloEmptyDropsLegacyKnee    no
-    string:                 use legacy hardcoded nExpectedCells=3000 knee instead of bootstrap OrdMag
-                            yes         ... use fixed nExpectedCells=3000 for the simple knee filter (pre-bootstrap behavior)
-                            no          ... use CR9-style bootstrap OrdMag knee estimation (default). When nCB < indMin, bootstrap OrdMag still runs for a better knee; only MC tail rescue is skipped.
+    string:                 use 3000 expected cells for the first step of cell calling instead of the estimate
+                            yes         ... use 3000 expected cells, as in STARsolo
+                            no          ... estimate the expected number of cells from the counts (default). When nCB < indMin, only the test of the remaining barcodes is skipped.
 
 soloEmptyDropsMode          auto
     string:                 EmptyDrops_CR execution mode
@@ -2447,6 +2447,28 @@ crAssignUmiDedup           connected
     string:                 UMI deduplication for pf-multi feature libraries
                             connected ... pool one-substitution connected components (default)
                             legacy    ... correct weaker UMIs within each feature, then keep the sole read leader
+                            unique    ... in CRISPR Guide Capture, keep the sole read leader per cell and identical
+                                          raw UMI. Drop ties. Other feature libraries remain connected.
+                            corroborated ... as unique, settle ties by most outright wins on other qualifying
+                                          raw UMIs of this cell. Drop ties without a sole supported leader.
+                            quality   ... as unique, break read ties by mean UMI Phred, then mean guide Phred,
+                                          then a uniform draw among remaining leaders
+                            quality-drop ... as quality, discard groups still tied after both Phred comparisons
+                            weighted  ... in CRISPR Guide Capture, draw one guide per cell and identical raw UMI
+                                          in proportion to read support. Other feature libraries remain connected.
+
+crAssignUmiSeed            0
+    integer:                unsigned 64-bit seed for quality and weighted draws. Zero is a reproducible seed.
+
+crAssignSoftGuideMatrix    0
+    int:                    1 fits guide presence on called cells in filtered/soft/ for each read-based
+                            CRISPR Guide Capture library. Integer counts are unchanged. Default 0 (off).
+
+crAssignGuideFitSeed       1
+    integer:                unsigned 64-bit seed for the guide presence fit
+
+crAssignGuideFitIterations 50
+    int:                    number of fitting iterations, followed by 100 final sweeps
 
 crAssignGuideAnchor        auto
     string:                 guide read eligibility, independent of UMI grouping

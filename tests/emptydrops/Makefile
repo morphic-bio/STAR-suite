@@ -13,13 +13,13 @@ INCLUDES := -I$(LIBSCRNA_INC)
 LDFLAGS := -L$(LIBSCRNA_DIR) -lscrna -lpthread
 
 # Test executables
-TESTS := test_sampler_deterministic \
+TESTS := test_ambient_simulation \
          test_ambient_profile \
          test_simple_ed_threshold \
          test_ordmag_ties \
          test_ordmag_floor \
          test_ordmag_parallel \
-         test_ordmag_estimator_parity \
+         test_cell_number_estimate \
          test_thread_permits \
          test_no_tag_mode \
          test_observed_occupancy
@@ -35,7 +35,7 @@ $(LIBSCRNA):
 libscrna: $(LIBSCRNA)
 
 # Build test executables
-test_sampler_deterministic: test_sampler_deterministic.cpp $(LIBSCRNA)
+test_ambient_simulation: test_ambient_simulation.cpp $(LIBSCRNA_INC)/AmbientSimulation.h $(LIBSCRNA)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
 
 test_ambient_profile: test_ambient_profile.cpp $(LIBSCRNA)
@@ -53,7 +53,7 @@ test_ordmag_floor: test_ordmag_floor.cpp $(LIBSCRNA)
 test_ordmag_parallel: test_ordmag_parallel.cpp $(LIBSCRNA_INC)/ParallelTasks.h $(LIBSCRNA)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
 
-test_ordmag_estimator_parity: test_ordmag_estimator_parity.cpp $(LIBSCRNA)
+test_cell_number_estimate: test_cell_number_estimate.cpp $(LIBSCRNA_INC)/CellNumberEstimate.h $(LIBSCRNA)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
 
 test_thread_permits: test_thread_permits.cpp $(LIBSCRNA_INC)/ParallelTasks.h $(LIBSCRNA_INC)/ThreadPermits.h $(LIBSCRNA)

@@ -8,7 +8,9 @@
 #include "UmiCodec.h"
 #include "solo/CbCorrector.h"
 #include "solo/CbBayesianResolver.h"
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
 #include "TranscriptQuantEC.h"
+#endif
 #include "SpatialFeatureSidecar.h"
 #include "SpatialGex.h"
 #include "SoloReadFeature_record_shared.h"
@@ -875,6 +877,7 @@ void ReadAlign::outputAlignments() {
             };
         };
         
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
         // Build ECs for transcript quantification (TranscriptVB mode)
         if (P.quant.transcriptVB.yes && unmapType<0 && quantEC != nullptr && alignTrAll != nullptr && nAlignT > 0) {
             const char* qname = sanitizeQname(readNameMates, readNmates, 0);
@@ -915,6 +918,7 @@ void ReadAlign::outputAlignments() {
                                       packed_read2.empty() ? nullptr : packed_read2.data(),
                                       packed_read2_rc.empty() ? nullptr : packed_read2_rc.data(), read2_len);
         }
+#endif
         
         // Flex-specific side effects stay off for standard non-Flex STARsolo.
         if (P.pSolo.flexMode && soloRead && soloRead->readBar) {

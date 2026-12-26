@@ -50,7 +50,7 @@ Implement a standalone C++ EM/VB quantifier over transcript equivalence classes 
 
 ## Dependencies & Constraints
 - Prefer CBLAS/LAPACKE + xsimd; avoid Eigen/Armadillo.
-- License compatibility with STAR (GPL) is required.
+- License compatibility with STAR (MIT) is required.
 - Keep code self-contained; no Salmon linkage, only fixture-driven parity.
 
 ## Deliverables

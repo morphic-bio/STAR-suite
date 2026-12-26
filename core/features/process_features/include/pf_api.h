@@ -18,6 +18,8 @@
 #define PF_API_H
 
 #include "pf_bgzf_input.h"
+#include "pf_umi_rule.h"
+#include "pf_guide_fit.h"
 
 #include <stdint.h>
 #include <stddef.h>
@@ -115,8 +117,8 @@ typedef enum {
 /* Statistics structure returned after processing */
 typedef struct {
     size_t total_reads;
-    size_t matched_reads;
-    size_t unmatched_reads;
+    size_t matched_reads;      /* Accepted at first pass or recovered by barcode rescue */
+    size_t unmatched_reads;    /* No feature. A rejected cell barcode is in neither */
     size_t total_barcodes;
     size_t whitelisted_barcodes;
     size_t rescued_barcodes;
@@ -154,7 +156,17 @@ void pf_config_set_barcode_length(pf_config *config, int length);
 void pf_config_set_umi_length(pf_config *config, int length);
 void pf_config_set_max_hamming_distance(pf_config *config, int distance);
 void pf_config_set_stringency(pf_config *config, int stringency);
+/** Set the UMI mode and reproducible seed. Use seed 0 outside weighted and quality.
+ * Identical-UMI modes require stringency 1 and include single reads by default.
+ * Unique drops ties for the highest read count per identical barcode and UMI.
+ * Returns 0 on success, -1 for an invalid mode or seed. */
+int pf_config_set_umi_dedup(pf_config *config, pf_umi_mode mode, uint64_t seed);
 /** Enable legacy feature UMI correction and a unique-maximum vote (default off). */
+/* Optional per-library fit on called guide cells. The integer matrices are unchanged. */
+void pf_config_set_soft_guide_matrix(pf_config *config, int enable);
+int pf_config_set_guide_fit(pf_config *config, uint64_t seed, int iterations);
+/* STAR supplies the final RNA cells later via pf_finish_guides. */
+void pf_config_defer_guide_fit(pf_config *config);
 void pf_config_set_legacy_umi_dedup(pf_config *config, int enabled);
 void pf_config_set_min_counts(pf_config *config, int min_counts);
 void pf_config_set_min_posterior(pf_config *config, double min_posterior);
@@ -415,7 +427,8 @@ pf_error pf_process_record_batch(pf_record_stream *stream,
 
 /**
  * Process a batch of borrowed-span records through an open stream.
- * Required sequence spans must have non-NULL data. Missing quality spans are
+ * Required sequence spans must have non-NULL data. Both quality modes require actual
+ * quality spans. In other modes missing quality spans are
  * represented by data == NULL and are replaced with default qualities.
  */
 pf_error pf_process_record_views(pf_record_stream *stream,

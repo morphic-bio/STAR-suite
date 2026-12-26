@@ -412,7 +412,8 @@ static void applyAssignOptions(pf_config* cfg, const AssignOptions& options) {
         pf_config_set_bgzf_input(cfg, mode, options.bgzfThreads, options.bgzfCrcCheck) != 0) {
         throw std::runtime_error("Invalid PF BGZF reader configuration");
     }
-    pf_config_set_legacy_umi_dedup(cfg, options.umiDedup == "legacy");
+    if (pf_config_set_umi_dedup(cfg, options.umiPolicy.mode, options.umiPolicy.seed))
+        throw std::runtime_error("Invalid feature UMI policy");
     pf_config_set_exact_guide_anchor(cfg, options.guideAnchor == "exact");
     // Match assignBarcodes CLI default for min_counts.
     pf_config_set_min_counts(cfg, 0);
@@ -469,6 +470,12 @@ static void applyAssignOptions(pf_config* cfg, const AssignOptions& options) {
     }
     if (options.probeOnly) {
         pf_config_set_probe_only(cfg, 1);
+    }
+    if (options.softGuideMatrix) {
+        pf_config_set_soft_guide_matrix(cfg, 1);
+        if (pf_config_set_guide_fit(cfg, options.guideFitSeed, options.guideFitIterations))
+            throw runtime_error("Invalid guide fit settings");
+        if (options.filteredBarcodesPath.empty()) pf_config_defer_guide_fit(cfg);
     }
     if (options.skipQcOutputs) {
         pf_config_set_skip_qc_outputs(cfg, 1);
@@ -1008,8 +1015,15 @@ static void writeApiRunSummary(const string& assignOut,
     out << "maxHammingDistance=" << options.maxHammingDistance << "\n";
     out << "featureConstantOffset=" << options.featureConstantOffset << "\n";
     out << "limitSearch=" << options.limitSearch << "\n";
-    out << "umiDedup=" << options.umiDedup << "\n";
-    out << "umiDedupRule=" << pf_umi_rule(options.umiDedup == "legacy") << "\n";
+    if (options.softGuideMatrix) {
+        out << "guideFitRule=" << PF_SOFT_GUIDE_RULE << "\n";
+        out << "guideFitSeed=" << options.guideFitSeed << "\n";
+        out << "guideFitIterations=" << options.guideFitIterations << "\n";
+    }
+    out << "umiDedup=" << pf_umi_name(options.umiPolicy.mode) << "\n";
+    out << "umiDedupRule=" << pf_umi_rule(options.umiPolicy.mode) << "\n";
+    if (pf_umi_uses_seed(options.umiPolicy.mode))
+        out << "umiSeed=" << options.umiPolicy.seed << "\n";
     out << "guideAnchor=" << options.guideAnchor << "\n";
     if (options.guideAnchor == "exact") out << "guideAnchorRule=anchor_first_hamming_v1\n";
     out << "featureModeBootstrapReads=" << options.featureModeBootstrapReads << "\n";

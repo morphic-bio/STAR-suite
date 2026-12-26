@@ -4,7 +4,7 @@
  */
 
 #include "EmptyDropsMultinomial.h"
-#include "EmptyDropsCRSampler.h"
+#include "AmbientSimulation.h"
 #include "CRLogProb.h"
 #include "SimpleGoodTuring/sgt.h"
 #include <algorithm>
@@ -14,7 +14,6 @@
 #include <unordered_map>
 #include <map>
 #include <random>
-#include <chrono>
 #include <iostream>
 #include <fstream>
 #include <thread>
@@ -180,66 +179,6 @@ AmbientProfile EmptyDropsMultinomial::computeAmbientProfile(
     return profile;
 }
 
-double EmptyDropsMultinomial::logMultinomialPDFsparse(
-    const vector<double>& ambProfileLogP,
-    const vector<uint32>& countCellGeneUMI,
-    uint32 stride,
-    uint32 shift,
-    int64 start,
-    uint32 nGenes,
-    const vector<double>& logFactorial
-) {
-    uint32 sumCount = 0;
-    double sumLogFac = 0.0, sumCountLogP = 0.0;
-    
-    for (uint32 ig = 0; ig < nGenes; ig++) {
-        uint64_t idx = start + ig * stride + shift;
-        if (idx >= countCellGeneUMI.size()) {
-            // Out of bounds access - return invalid value
-            return -1e10;
-        }
-        auto count1 = countCellGeneUMI[idx];
-        sumCount += count1;
-        
-        if (count1 >= logFactorial.size()) {
-            // Count exceeds logFactorial size - return invalid value
-            return -1e10;
-        }
-        sumLogFac += logFactorial[count1];
-        
-        uint64_t geneIdx = start + ig * stride;
-        if (geneIdx >= countCellGeneUMI.size()) {
-            // Out of bounds access - return invalid value
-            return -1e10;
-        }
-        uint32 geneId = countCellGeneUMI[geneIdx];
-        if (geneId >= ambProfileLogP.size()) {
-            // Gene index out of bounds for ambient profile - return invalid value
-            return -1e10;
-        }
-        sumCountLogP += ambProfileLogP[geneId] * count1;
-    }
-    
-    if (sumCount >= logFactorial.size()) {
-        // Sum count exceeds logFactorial size - return invalid value
-        return -1e10;
-    }
-    
-    return logFactorial[sumCount] - sumLogFac + sumCountLogP;
-}
-
-vector<double> EmptyDropsMultinomial::computeLogFactorial(uint32 maxCount) {
-    vector<double> logFactorial(maxCount + 1);
-    logFactorial[0] = 0.0;  // log(0!) = log(1) = 0
-    if (maxCount >= 1) {
-        logFactorial[1] = 0.0;  // log(1!) = log(1) = 0
-        for (uint32 cc = 2; cc <= maxCount; cc++) {
-            logFactorial[cc] = logFactorial[cc - 1] + log((double)cc);
-        }
-    }
-    return logFactorial;
-}
-
 vector<EmptyDropsResult> EmptyDropsMultinomial::computePValues(
     const AmbientProfile& ambProfile,
     const vector<uint32>& candidateIndices,
@@ -270,43 +209,7 @@ vector<EmptyDropsResult> EmptyDropsMultinomial::computePValues(
     // Guard: clamp nSimpleCells to prevent out-of-bounds access
     uint32 nSimple = min(nSimpleCells, static_cast<uint32>(candidateIndices.size()));
     
-    // Compute observed log probabilities for each candidate
-    // Find maximum count across tail candidates (after simple cells) for logFactorial and simulation sizing
-    uint32 maxCount = 0;
-    for (uint32 icand = nSimple; icand < candidateCounts.size(); icand++) {
-        if (candidateCounts[icand] > maxCount) {
-            maxCount = candidateCounts[icand];
-        }
-    }
-    // Also check simple cells for logFactorial sizing (needed for obsLogProb computation)
-    for (uint32 icand = 0; icand < nSimple; icand++) {
-        if (candidateCounts[icand] > maxCount) {
-            maxCount = candidateCounts[icand];
-        }
-    }
-    // Size logFactorial to handle sumCount (sum of gene counts can be up to ~2x UMI count)
-    // Add safety margin to prevent out-of-bounds access
-    uint32 logFactorialSize = maxCount * 2 + 1000;  // Safety margin for sum of counts
-    
-    // Timing: logFactorial build
-    auto t0 = chrono::high_resolution_clock::now();
-    vector<double> logFactorial = computeLogFactorial(logFactorialSize);
-    auto t1 = chrono::high_resolution_clock::now();
-    auto logFactorialTime = chrono::duration_cast<chrono::milliseconds>(t1 - t0).count();
-    
-    // Ensure ambient consistency: renormalize ambProfilePnon0 at compute time if needed
-    vector<double> ambProfilePnon0Norm = ambProfile.ambProfilePnon0;
-    vector<double> ambProfileLogPnon0Norm = ambProfile.ambProfileLogPnon0;
-    uint32 nNonZeroForSim = static_cast<uint32>(ambProfilePnon0Norm.size());
-    double normSum = accumulate(ambProfilePnon0Norm.begin(), ambProfilePnon0Norm.end(), 0.0);
-    if (normSum > 0 && fabs(normSum - 1.0) > 1e-10) {
-        for (size_t i = 0; i < ambProfilePnon0Norm.size(); i++) {
-            ambProfilePnon0Norm[i] /= normSum;
-            ambProfileLogPnon0Norm[i] = log(ambProfilePnon0Norm[i]);
-        }
-    }
-    
-    cerr << "[EmptyDrops] Ambient profile: " << nNonZeroForSim << " nonzero genes" << endl;
+    cerr << "[EmptyDrops] Ambient profile: " << ambProfile.ambProfilePnon0.size() << " nonzero genes" << endl;
     
     // Compute observed log probabilities (matrix gene IDs are already compact indices)
     vector<double> obsLogProb(candidateIndices.size());
@@ -351,59 +254,9 @@ vector<EmptyDropsResult> EmptyDropsMultinomial::computePValues(
         results[icand].passesFDR = true;
     }
     
-    // Use CR sampler (DropletUtils-style nested multinomial) - always enabled
+    // Candidates below the simple filter: p-values by simulation from the ambient profile
     if (nSimple < candidateIndices.size() && params.simN > 0) {
-        cerr << "[EmptyDrops] Using CR sampler (DropletUtils-style nested multinomial)" << endl;
-        
-        // Sort tail candidates by total ascending (required for run-length encoding)
-        vector<pair<uint32, uint32>> tailCandidates;  // (original index, total)
-        for (uint32 icand = nSimple; icand < candidateIndices.size(); icand++) {
-            tailCandidates.push_back({icand, candidateCounts[icand]});
-        }
-        sort(tailCandidates.begin(), tailCandidates.end(), 
-             [](const pair<uint32, uint32>& a, const pair<uint32, uint32>& b) {
-                 return a.second < b.second;  // Sort by total ascending
-             });
-        
-        // Build run-length encoded data: totalval (distinct totals), totallen (run lengths), prob (logprobs)
-        vector<uint32> totalval;
-        vector<uint32> totallen;
-        vector<double> prob;
-        
-        // For mapping counts back after sorting by logprob within each total run
-        vector<uint32> sortedToOriginal;
-        
-        if (!tailCandidates.empty()) {
-            size_t i = 0;
-            while (i < tailCandidates.size()) {
-                uint32 currentTotal = tailCandidates[i].second;
-                // Compute log(total!) to subtract from observed logprobs
-                double logFactTotal = lgamma(static_cast<double>(currentTotal) + 1.0);
-                
-                // collect run
-                vector<pair<double, uint32>> run; // (logprob - logFactTotal, original index)
-                size_t j = i;
-                while (j < tailCandidates.size() && tailCandidates[j].second == currentTotal) {
-                    // Subtract log(n!) from observed logprob for fair comparison with simulated
-                    double adjLogProb = obsLogProb[tailCandidates[j].first] - logFactTotal;
-                    run.push_back({adjLogProb, tailCandidates[j].first});
-                    j++;
-                }
-                // sort run by logprob ascending (required by montecarlo_pval lower_bound)
-                sort(run.begin(), run.end(), [](const pair<double,uint32>& a, const pair<double,uint32>& b) {
-                    return a.first < b.first;
-                });
-                totalval.push_back(currentTotal);
-                totallen.push_back(static_cast<uint32>(run.size()));
-                for (const auto& r : run) {
-                    prob.push_back(r.first);
-                    sortedToOriginal.push_back(r.second);
-                }
-                i = j;
-            }
-        }
-        
-        // Build ambient vector for CR sampler from FULL compact ambient profile
+        // Ambient probabilities of the compact gene list
         vector<double> ambientForSampler;
         ambientForSampler.reserve(ambProfile.ambProfileLogP.size());
         for (size_t i = 0; i < ambProfile.ambProfileLogP.size(); i++) {
@@ -417,41 +270,31 @@ vector<EmptyDropsResult> EmptyDropsMultinomial::computePValues(
         if (sumP > 0 && fabs(sumP - 1.0) > 1e-10) {
             for (auto& p : ambientForSampler) p /= sumP;
         }
-        cerr << "[EmptyDrops] CR sampler using full compact ambient (" << ambientForSampler.size() << " genes, sum=" << sumP << ")" << endl;
+        cerr << "[EmptyDrops] ambient simulation over the compact profile (" << ambientForSampler.size() << " genes, sum=" << sumP << ")" << endl;
         
-        // Size check: validate invariants before calling CR sampler (only when explicitly enabled)
-        if (enableInvariantChecks) {
-            uint32_t sumTotallen = 0;
-            for (uint32_t len : totallen) {
-                sumTotallen += len;
-            }
-            if (sumTotallen != prob.size()) {
-                string errorMsg = (tagName.empty() ? "" : "tag=" + tagName + " ") + 
-                                 "sum(totallen)=" + to_string(sumTotallen) + " != prob.size()=" + to_string(prob.size());
-                cerr << "[ED_INVARIANT_FAIL] " << errorMsg << endl;
-                throw runtime_error("[ED_INVARIANT_FAIL] " + errorMsg);
-            }
-            if (ambientForSampler.empty()) {
-                string errorMsg = (tagName.empty() ? "" : "tag=" + tagName + " ") + "ambientForSampler.size()=0";
-                cerr << "[ED_INVARIANT_FAIL] " << errorMsg << endl;
-                throw runtime_error("[ED_INVARIANT_FAIL] " + errorMsg);
-            }
+        if (enableInvariantChecks && ambientForSampler.empty()) {
+            string message = "[ED_INVARIANT_FAIL] ";
+            if (!tagName.empty()) message += "tag=" + tagName + " ";
+            message += "ambientForSampler.size()=0";
+            cerr << message << endl;
+            throw runtime_error(message);
         }
-        
-        // Call CR sampler with ambient vector (compact or dense)
-        // Use mcThreads for parallel Monte Carlo (0 = single-threaded)
-        vector<uint32_t> above = EmptyDropsCRSampler::montecarloPval(
-            totalval, totallen, prob, ambientForSampler, params.simN, seed, params.mcThreads);
-        
-        // Extract p-values from above vector (which is in sorted order within each total run)
-        for (size_t idx = 0; idx < sortedToOriginal.size(); idx++) {
-            uint32 origIdx = sortedToOriginal[idx];
-            uint32 count = above[idx];
-            results[origIdx].monteCarloRank = count;
-            results[origIdx].pValue = (double)(count + 1) / (double)(params.simN + 1);
-            results[origIdx].passesRawP = (results[origIdx].pValue <= params.rawPvalueThreshold);
+
+        vector<scrna::AmbientCandidate> tail;
+        tail.reserve(candidateIndices.size() - nSimple);
+        for (size_t i = nSimple; i < candidateIndices.size(); i++) {
+            const uint32 total = candidateCounts[i];
+            // The simulated statistic has no total! term, so remove it from the observed value
+            tail.push_back(scrna::AmbientCandidate{total, obsLogProb[i] - lgamma((double)total + 1.0)});
         }
-        
+        const vector<uint32_t> atOrBelow = scrna::countSimulationsAtOrBelow(
+            tail, ambientForSampler, params.simN, seed, params.mcThreads);
+        for (size_t i = nSimple; i < candidateIndices.size(); i++) {
+            const uint32 count = atOrBelow[i - nSimple];
+            results[i].monteCarloRank = count;
+            results[i].pValue = (double)(count + 1) / (double)(params.simN + 1);
+            results[i].passesRawP = results[i].pValue <= params.rawPvalueThreshold;
+        }
         applyFDR(results, params);
         return results;
     }

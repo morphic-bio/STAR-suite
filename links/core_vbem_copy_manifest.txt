@@ -14,7 +14,6 @@ docs/VB_Harmonization_Summary.md
 docs/cutadapt_3.2_parity_report.md
 docs/flex_parameters.md
 docs/trimming.md
-docs/tximport_algorithm_notes.md
 new/plans/EM_plan.md
 new/plans/EM_questions.md
 scripts/compare_quant_outputs.py
@@ -130,7 +129,6 @@ tools/ec_filter_test/COUNT_PARITY_FINDINGS.md
 tools/ec_filter_test/EC_FILTER_PARITY_FINAL.md
 tools/ec_filter_test/EC_TRACING_SUMMARY.md
 tools/ec_filter_test/ERROR_MODEL_IMPLEMENTATION_SUMMARY.md
-tools/ec_filter_test/ERROR_MODEL_PARITY_STATUS.md
 tools/ec_filter_test/ERROR_MODEL_SAMPLE_SIZE_RECOMMENDATIONS.md
 tools/ec_filter_test/ERROR_MODEL_TESTING_GUIDE.md
 tools/ec_filter_test/ERROR_MODEL_TEST_RESULTS.md
@@ -141,11 +139,8 @@ tools/ec_filter_test/PARITY_TEST_SUMMARY.md
 tools/ec_filter_test/README.md
 tools/ec_filter_test/SALMON_AGENT_PROMPT.md
 tools/ec_filter_test/SALMON_AGENT_SUMMARY.md
-tools/ec_filter_test/SALMON_DETERMINISTIC_HANDOFF.md
-tools/ec_filter_test/SALMON_HANDOFF.md
 tools/ec_filter_test/SALMON_INSTRUMENTATION_COMPLETE.md
 tools/ec_filter_test/SALMON_INSTRUMENTATION_DEBUG_HANDOFF.md
-tools/ec_filter_test/SALMON_INSTRUMENTATION_GUIDE.md
 tools/ec_filter_test/STAR_AGENT_NEXT_STEPS.md
 tools/ec_filter_test/STATUS_SUMMARY.md
 tools/ec_filter_test/TEST_EXECUTION_SUMMARY.md
@@ -167,17 +162,14 @@ tools/ec_filter_test/run_error_model_test.sh
 tools/ec_filter_test/run_nfcore_parity.sh
 tools/ec_filter_test/run_salmon_parity.sh
 tools/ec_filter_test/run_trace_test.sh
-tools/ec_filter_test/salmon_trace_patch.patch
 tools/ec_filter_test/test_count_parity.sh
 tools/ec_filter_test/trace_reads_diff.py
-tools/ec_filter_test/verify_constants.md
 tools/ec_filter_test/verify_decoy_as_tags.py
 tools/ec_filter_test/verify_filtering.py
 tools/em_quant/INSTRUMENTATION_STATUS.md
 tools/em_quant/Makefile
 tools/em_quant/README.md
 tools/em_quant/README_TRACING.md
-tools/em_quant/SALMON_INSTRUMENTATION_PATCH.md
 tools/em_quant/__pycache__/compare_quant.cpython-310.pyc
 tools/em_quant/__pycache__/compare_traces.cpython-310.pyc
 tools/em_quant/compare_quant.py
@@ -207,4 +199,3 @@ tools/tximport_compat/renv/settings.json
 tools/tximport_compat/test_cli.sh
 tools/tximport_compat/tximport_compat
 tools/tximport_compat/tximport_compat.cpp
-tools/tximport_compat/tximport_source.R

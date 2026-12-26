@@ -16,7 +16,7 @@ ROOT_DIR := $(abspath ../../..)
 LIBSCRNA_INC := $(ROOT_DIR)/core/features/libscrna/include
 
 # Object files for libflex (Flex-specific orchestration only)
-# NOTE: OrdMagStage, EmptyDropsMultinomial, EmptyDropsCRSampler, OccupancyGuard
+# NOTE: OrdMagStage, EmptyDropsMultinomial, AmbientSimulation, OccupancyGuard
 #       are now provided by libscrna (linked via core/legacy/source/Makefile).
 #       Only Flex-specific orchestration code remains here.
 LIBFLEX_OBJECTS = \

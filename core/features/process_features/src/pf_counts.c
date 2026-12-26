@@ -60,12 +60,20 @@ pf_counts_result* pf_build_deduped_counts(
 
 pf_counts_result* pf_build_deduped_counts_mode(data_structures *hashes, int n_features,
     uint16_t stringency, uint16_t min_counts, int legacy) {
+    pf_umi_policy policy = {legacy ? PF_UMI_LEGACY : PF_UMI_CONNECTED, 0};
+    return pf_build_deduped_counts_policy(hashes, n_features, stringency, min_counts, policy);
+}
+
+pf_counts_result* pf_build_deduped_counts_policy(data_structures *hashes, int n_features,
+    uint16_t stringency, uint16_t min_counts, pf_umi_policy policy) {
     if (!hashes) return NULL;
     
     pf_counts_result *result = pf_counts_result_init(n_features);
     if (!result) return NULL;
     
-    if (find_deduped_counts(hashes, result->barcode_to_deduped_hash, stringency, min_counts, legacy)) {
+    result->umi_policy = policy;
+    result->min_counts = min_counts;
+    if (find_deduped_counts(hashes, result->barcode_to_deduped_hash, stringency, min_counts, policy)) {
         pf_counts_result_free(result);
         return NULL;
     }
