@@ -7,6 +7,12 @@
 
 #define VIEW(s) (pf_sequence_view){s, sizeof(s) - 1}
 
+/* The pending read on worker zero is rescued only with the exact prior. */
+static void check_read_totals(const pf_stats *stats, const char *prior) {
+    assert(stats->total_reads == 21 && stats->unmatched_reads == 19);
+    assert(stats->matched_reads == (strcmp(prior, "exact") ? 1u : 2u));
+}
+
 int main(int argc, char **argv) {
     assert(argc == 5 || argc == 6);
     int weighted = argc == 6 && !strcmp(argv[5], "weighted");
@@ -86,13 +92,16 @@ int main(int argc, char **argv) {
     assert(pf_direct_range_begin(ctx, argv[3], "direct", 2, 2, &job) == PF_OK);
     assert(pf_direct_range_process_record_views(job, 0, r, split) == PF_OK);
     assert(pf_direct_range_process_record_views(job, 1, r + split, 21 - split) == PF_OK);
-    assert(pf_direct_range_end(job, NULL) == PF_OK);
+    pf_stats stats;
+    assert(pf_direct_range_end(job, &stats) == PF_OK);
+    if (!weighted && !quality) check_read_totals(&stats, argv[4]);
 
     pf_record_stream *stream = NULL;
     assert(pf_process_records_begin(ctx, argv[3], "stream", &stream) == PF_OK);
     assert(pf_process_record_views(stream, r, split) == PF_OK);
     assert(pf_process_record_views(stream, r + split, 21 - split) == PF_OK);
-    assert(pf_process_records_end(stream, NULL) == PF_OK);
+    assert(pf_process_records_end(stream, &stats) == PF_OK);
+    if (!weighted && !quality) check_read_totals(&stats, argv[4]);
     pf_destroy(ctx);
     return 0;
 }

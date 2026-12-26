@@ -361,11 +361,11 @@ and UMI after read assignment and cell barcode correction.
   of choosing a feature is its read fraction in that group. This applies to
   ties and unequal counts alike. A single supported feature always wins.
 
-All four identical-UMI modes require `-s 1` and apply to the whole standalone
-input panel. Supply a guide panel for guide analysis. In all four modes
+All five identical-UMI modes require `-s 1` and apply to the whole standalone
+input panel. Supply a guide panel for guide analysis. In all five modes
 `stats.txt` records `umiDedup`, `umiDedupRule` and `umiMinCounts`.
 Weighted and quality also record `umiSeed`. Plain `star_feature_call` and the C API
-include single reads by default in these four modes. STAR and assignBarcodes
+include single reads by default in these five modes. STAR and assignBarcodes
 include them in all modes at the default stringency and minimum.
 See [read floors, seed and reference order](../../../docs/feature_barcodes.md#using-identical-umi-modes).
 

@@ -171,7 +171,7 @@ with 4 reads wins. For 4, 4 and 2 reads, the group contributes nothing.
 The total reads across all guides must exceed `--crAssignMinCounts`
 (effective default 0). Barcode rescue and worker merging precede the vote.
 
-All four identical-UMI modes keep distinct UMI sequences separate.
+All five identical-UMI modes keep distinct UMI sequences separate.
 For example, two UMIs one base apart with one read each for the same
 guide give two molecules under each of these rules. Under `legacy` these two
 UMIs merge before voting and give one molecule. Guide matching remains
@@ -258,7 +258,7 @@ imply a downstream guide call.
 
 ### Using identical-UMI modes
 
-In a mixed STAR run, all four rules apply to read-based CRISPR Guide Capture
+In a mixed STAR run, all five rules apply to read-based CRISPR Guide Capture
 libraries. Other read-based feature libraries use `connected`.
 STAR warns if the feature assignment phase finds no read-based guide
 library for the requested mode. Imported matrices bypass assignment.
@@ -275,12 +275,12 @@ Standalone extraction applies the rule to the entire supplied panel.
 | star_feature_call extraction | `--umi-dedup unique` | `--umi-dedup weighted --umi-seed 20261220` |
 | C API before `pf_init` | `pf_config_set_umi_dedup(cfg, PF_UMI_UNIQUE, 0)` | `pf_config_set_umi_dedup(cfg, PF_UMI_WEIGHTED, 20261220)` |
 
-All four modes require stringency 1. For a single-winner group the total read
+All five modes require stringency 1. For a single-winner group the total read
 support must strictly exceed the configured minimum. The defaults below
 give the fewest reads needed to qualify. The voting rule still determines
 whether the group has a winner.
 
-| Extraction path | Connected or legacy | Unique, quality, quality-drop or weighted |
+| Extraction path | Connected or legacy | Unique, corroborated, quality, quality-drop or weighted |
 |---|---:|---:|
 | STAR or assignBarcodes | 1 | 1 |
 | star_feature_call without `--compat-perturb` | 2 | 1 |
@@ -296,7 +296,7 @@ the floor separately use STAR `--crAssignMinCounts`, assignBarcodes
 value takes precedence regardless of setter order.
 
 The seed is an unsigned decimal 64-bit integer. Seed 0 is the reproducible
-default. Only weighted and quality accept nonzero seeds. All four modes
+default. Only weighted and quality accept nonzero seeds. All five modes
 record the rule and effective minimum in the standalone `[pf-umi]` line
 and `stats.txt`. Weighted and quality runs also record the seed. Protein JSON
 records `umi_seed` as a decimal string so readers with floating-point

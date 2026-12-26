@@ -99,6 +99,8 @@ int main(int argc, char *argv[]) {
     printf("  Time: %.2f seconds\n", stats.processing_time_sec);
     printf("  Features: %zu\n", stats.total_features);
     printf("  Reads: %zu\n", stats.total_reads);
+    printf("  Matched: %zu\n", stats.matched_reads);
+    printf("  Unmatched: %zu\n", stats.unmatched_reads);
     
     /* Cleanup */
     pf_destroy(ctx);

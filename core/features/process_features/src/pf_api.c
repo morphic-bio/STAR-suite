@@ -2729,7 +2729,7 @@ pf_error pf_direct_range_end(pf_direct_range_job *job,
         memset(stats_out, 0, sizeof(pf_stats));
         if (job->stats) {
             stats_out->total_reads = job->stats[0].number_of_reads;
-            stats_out->matched_reads = job->stats[0].valid;
+            stats_out->matched_reads = job->stats[0].valid + job->stats[0].pending_recovered;
             stats_out->unmatched_reads = job->stats[0].total_unmatched_features;
         }
         stats_out->total_features = ctx->features->number_of_features;
@@ -2834,7 +2834,7 @@ pf_error pf_process_records_end(pf_record_stream *stream,
         memset(stats_out, 0, sizeof(pf_stats));
         if (stream->stats) {
             stats_out->total_reads = stream->stats[0].number_of_reads;
-            stats_out->matched_reads = stream->stats[0].valid;
+            stats_out->matched_reads = stream->stats[0].valid + stream->stats[0].pending_recovered;
             stats_out->unmatched_reads = stream->stats[0].total_unmatched_features;
         }
         stats_out->total_features = ctx->features->number_of_features;

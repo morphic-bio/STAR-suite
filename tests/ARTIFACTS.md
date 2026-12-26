@@ -89,9 +89,7 @@ unique-maximum votes and seeded draws on both guide layouts, and
 effective modes on other libraries. Standalone UMI tests also check
 tie handling and reversed read and panel order in `$TMPDIR/star_feature_umi_neighbors_*`.
 These temporary fixtures are removed at exit.
-Local build and validation logs for weighted assignment are under
-`/tmp/star-weighted-20261220/`. Local
-build and validation logs for the optional anchor check are under
+Local build and validation logs for the optional anchor check are under
 `/tmp/star-guide-anchor.*/`.
 The standalone full-depth comparisons on Pikachu are under
 `~/guide-anchor-20261220-61b14c4/` (original and diagnostic replays)

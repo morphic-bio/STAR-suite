@@ -57,7 +57,13 @@ and defaults are unchanged.
 
 `assignBarcodes.api_run.txt` and `pf_stats` now hold the total, matched and
 unmatched reads of a library read from paired FASTQ files. These were 0 on
-that path. The counts are unchanged.
+that path.
+
+Matched reads are now the reads accepted at first pass plus those recovered
+later by cell barcode rescue, on paired FASTQ, stream and direct range input.
+Stream and direct range input reported first-pass matches only. Unmatched reads
+are those with no feature. A read with a feature whose cell barcode is not
+accepted is in neither number. The counts are unchanged.
 
 ### Licence files
 

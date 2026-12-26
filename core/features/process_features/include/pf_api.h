@@ -117,8 +117,8 @@ typedef enum {
 /* Statistics structure returned after processing */
 typedef struct {
     size_t total_reads;
-    size_t matched_reads;
-    size_t unmatched_reads;
+    size_t matched_reads;      /* Accepted at first pass or recovered by barcode rescue */
+    size_t unmatched_reads;    /* No feature. A rejected cell barcode is in neither */
     size_t total_barcodes;
     size_t whitelisted_barcodes;
     size_t rescued_barcodes;
