@@ -832,7 +832,8 @@ $(HTSLIB_DEP_STAMP):
 	@'rm' -f .depend.htslib_*
 	@touch $@
 
-# Objects whose code depends on TRANSCRIPTVB are rebuilt when it changes.
+# The dependency list and the objects whose code depends on TRANSCRIPTVB are
+# rebuilt when it changes.
 $(TRANSCRIPTVB_STAMP):
 	@'rm' -f .transcriptvb_*
 	@touch $@
@@ -856,7 +857,7 @@ check-external-htslib:
 	    exit 2; \
 	fi
 
-Depend.list: $(SOURCES) parametersDefault.xxd $(STAR_HTSLIB_DEPS) $(HTSLIB_DEP_STAMP) | $(STAR_BUILD_CHECK)
+Depend.list: $(SOURCES) parametersDefault.xxd $(STAR_HTSLIB_DEPS) $(HTSLIB_DEP_STAMP) $(TRANSCRIPTVB_STAMP) | $(STAR_BUILD_CHECK)
 	@set -eu; tmp=$$(mktemp Depend.list.XXXXXX); \
 	trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
 	$(CXX) $(CPPFLAGS) $(CXXFLAGSextra) $(CXXFLAGS_common) -MM $(SOURCES) > "$$tmp"; \
@@ -982,8 +983,8 @@ gdb : Depend.list parametersDefault.xxd $(OBJECTS) libflex libtrim $(TRANSCRIPTV
 
 gdb-long : CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_gdb) -D'COMPILE_FOR_LONG_READS' $(CXXFLAGS)
 gdb-long : LDFLAGS := $(LDFLAGSextra) $(LDFLAGS_gdb) $(LDFLAGS) $(shell pkg-config --libs glib-2.0 2>/dev/null || echo "")
-gdb-long : Depend.list parametersDefault.xxd $(OBJECTS) libflex libtrim libem
-	$(CXX) -o STARlong $(CXXFLAGS) $(OBJECTS) $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(LIBEM_LIB) $(LDFLAGS)
+gdb-long : Depend.list parametersDefault.xxd $(OBJECTS) libflex libtrim $(TRANSCRIPTVB_DEPS)
+	$(CXX) -o STARlong $(CXXFLAGS) $(OBJECTS) $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(TRANSCRIPTVB_LIBS) $(LDFLAGS)
 
 STARforMacStatic : CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_main) -D'COMPILE_FOR_MAC' $(CXXFLAGS)
 STARforMacStatic : LDFLAGS := $(LDFLAGSextra) $(LDFLAGS_Mac_static) $(LDFLAGS)

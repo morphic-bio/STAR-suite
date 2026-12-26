@@ -48,9 +48,10 @@ behind `--quantMode TranscriptVB`, and `libstar_suite.link` does not name
 archive as `slam_snp_em.o`. A run that asks for `--quantMode TranscriptVB`
 (also through `--defaultVbem yes`), a `--quantVBSidecar*` input, output or mode,
 or `--slamDumpWeightsMode vbGene` stops during the parameter checks, before
-mapping, and says that the `STAR` program of STAR Suite has it. Genome
-generation does not build the `compute_expected_gc` helper; it still runs one
-that it finds, and otherwise logs a warning and writes no `expected_gc.tsv`.
+mapping, and says that the `STAR` program of STAR Suite has it. The
+`compute_expected_gc` helper is not built either. Genome generation runs the
+helper if it finds one. Otherwise it logs a warning and writes no
+`expected_gc.tsv`, which mapping does not use.
 
 `tests/test_transcriptvb_switch.py` checks such an archive.
 
