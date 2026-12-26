@@ -369,7 +369,29 @@ vector<EmptyDropsResult> EmptyDropsMultinomial::computePValues(
         }
         cerr << "[EmptyDrops] ambient simulation over the compact profile (" << ambientForSampler.size() << " genes, sum=" << sumP << ")" << endl;
         
-        // TODO(rewrite): build one entry per tail candidate, run the simulation, fill monteCarloRank, pValue, passesRawP
+        if (enableInvariantChecks && ambientForSampler.empty()) {
+            string message = "[ED_INVARIANT_FAIL] ";
+            if (!tagName.empty()) message += "tag=" + tagName + " ";
+            message += "ambientForSampler.size()=0";
+            cerr << message << endl;
+            throw runtime_error(message);
+        }
+
+        vector<scrna::AmbientCandidate> tail;
+        tail.reserve(candidateIndices.size() - nSimple);
+        for (size_t i = nSimple; i < candidateIndices.size(); i++) {
+            const uint32 total = candidateCounts[i];
+            // The simulated statistic has no total! term, so remove it from the observed value
+            tail.push_back(scrna::AmbientCandidate{total, obsLogProb[i] - lgamma((double)total + 1.0)});
+        }
+        const vector<uint32_t> atOrBelow = scrna::countSimulationsAtOrBelow(
+            tail, ambientForSampler, params.simN, seed, params.mcThreads);
+        for (size_t i = nSimple; i < candidateIndices.size(); i++) {
+            const uint32 count = atOrBelow[i - nSimple];
+            results[i].monteCarloRank = count;
+            results[i].pValue = (double)(count + 1) / (double)(params.simN + 1);
+            results[i].passesRawP = results[i].pValue <= params.rawPvalueThreshold;
+        }
         applyFDR(results, params);
         return results;
     }

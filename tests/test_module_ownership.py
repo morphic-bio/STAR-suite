@@ -8,7 +8,7 @@ FLEX = ROOT / "flex/source"
 LIB = FLEX / "libflex"
 SCRNA = ROOT / "core/features/libscrna"
 INC = SCRNA / "include"
-STAGES = ("OrdMagStage", "EmptyDropsMultinomial", "EmptyDropsCRSampler", "OccupancyGuard")
+STAGES = ("OrdMagStage", "EmptyDropsMultinomial", "AmbientSimulation", "OccupancyGuard")
 
 
 def members(archive):

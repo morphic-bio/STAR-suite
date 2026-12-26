@@ -331,9 +331,9 @@ flex/source/htslib/vcf_sweep.c	core/legacy/source/htslib/vcf_sweep.c
 flex/source/htslib/vcfutils.c	core/legacy/source/htslib/vcfutils.c
 flex/source/insertSeqSA.cpp	core/legacy/source/insertSeqSA.cpp
 flex/source/insertSeqSA.h	core/legacy/source/insertSeqSA.h
+flex/source/libflex/AmbientSimulation.cpp	core/features/libscrna/src/AmbientSimulation.cpp
+flex/source/libflex/AmbientSimulation.h	core/features/libscrna/include/AmbientSimulation.h
 flex/source/libflex/CRLogProb.h	core/features/libscrna/include/CRLogProb.h
-flex/source/libflex/EmptyDropsCRSampler.cpp	core/features/libscrna/src/EmptyDropsCRSampler.cpp
-flex/source/libflex/EmptyDropsCRSampler.h	core/features/libscrna/include/EmptyDropsCRSampler.h
 flex/source/libflex/EmptyDropsMultinomial.cpp	core/features/libscrna/src/EmptyDropsMultinomial.cpp
 flex/source/libflex/EmptyDropsMultinomial.h	core/features/libscrna/include/EmptyDropsMultinomial.h
 flex/source/libflex/OccupancyGuard.cpp	core/features/libscrna/src/OccupancyGuard.cpp

@@ -13,7 +13,7 @@ INCLUDES := -I$(LIBSCRNA_INC)
 LDFLAGS := -L$(LIBSCRNA_DIR) -lscrna -lpthread
 
 # Test executables
-TESTS := test_sampler_deterministic \
+TESTS := test_ambient_simulation \
          test_ambient_profile \
          test_simple_ed_threshold \
          test_ordmag_ties \
@@ -35,7 +35,7 @@ $(LIBSCRNA):
 libscrna: $(LIBSCRNA)
 
 # Build test executables
-test_sampler_deterministic: test_sampler_deterministic.cpp $(LIBSCRNA)
+test_ambient_simulation: test_ambient_simulation.cpp $(LIBSCRNA_INC)/AmbientSimulation.h $(LIBSCRNA)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
 
 test_ambient_profile: test_ambient_profile.cpp $(LIBSCRNA)

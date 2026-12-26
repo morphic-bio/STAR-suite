@@ -154,7 +154,7 @@ Depend.list
 __pycache__/
 /tests/emptydrops/test_ambient_profile
 /tests/emptydrops/test_no_tag_mode
-/tests/emptydrops/test_sampler_deterministic
+/tests/emptydrops/test_ambient_simulation
 /tests/emptydrops/test_simple_ed_threshold
 /tmp/
 
