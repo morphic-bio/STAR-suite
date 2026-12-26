@@ -12,6 +12,16 @@ Without the junctions, some spliced reads align to a processed pseudogene
 instead. Ribosomal protein genes then lose counts, and genes that contain such a
 pseudogene gain them.
 
+We counted one public 10x Multiome RNA library (GSE288996, DMSO replicate 1,
+164.6 million read pairs) on both indexes. In the 13,315 cells called both times:
+
+| Molecules | Index without junctions | Index with junctions |
+| --- | ---: | ---: |
+| All genes | 68.3 million | 69.2 million |
+| Ribosomal protein genes | 6.7 million | 7.7 million |
+| *AMBRA1* | 82,268 | 6,983 |
+| *PLEKHA7* | 40,958 | 1,753 |
+
 To check an index, look in its folder. It has this fault if
 `sjdbList.fromGTF.out.tab` lists junctions and there is no `sjdbInfo.txt`. To
 repair it, repeat the command that built it and add `--forceIndex Yes`.
