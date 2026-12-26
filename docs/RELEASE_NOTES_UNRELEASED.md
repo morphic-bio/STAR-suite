@@ -58,3 +58,9 @@ and defaults are unchanged.
 `assignBarcodes.api_run.txt` and `pf_stats` now hold the total, matched and
 unmatched reads of a library read from paired FASTQ files. These were 0 on
 that path. The counts are unchanged.
+
+### Licence files
+
+The licence files name the copyright holders: Alexander Dobin for the original
+STAR, and Ling-Hong Hung for the STAR Suite extensions, `process_features` and
+`feature_barcodes`. The licence is still MIT.
