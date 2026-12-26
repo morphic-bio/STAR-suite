@@ -8,7 +8,7 @@
 #include <unordered_set>
 
 void SoloFeature::materializeRGUFromHash() {
-    // Note: non-Flex STAR_SOLO_NONFLEX_HASH_BRIDGE path no longer calls this from
+    // Note: non-Flex inline-hash path no longer calls this from
     // countCBgeneUMI (direct collapse: core/SoloFeature_collapseUMI_fromBridgeHash.cpp).
     if (!readFeatSum || !readFeatSum->inlineHash_) {
         return;
@@ -31,9 +31,7 @@ void SoloFeature::materializeRGUFromHash() {
     entries.reserve(hashSize);
     
     // Extract all entries from hash
-    bool nonFlexHashBridge = pSolo.inlineHashMode
-        && !pSolo.flexMode
-        && std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr;
+    bool nonFlexHashBridge = pSolo.nonFlexInlineHash;
     for (khiter_t iter = kh_begin(readFeatSum->inlineHash_); iter != kh_end(readFeatSum->inlineHash_); ++iter) {
         if (!kh_exist(readFeatSum->inlineHash_, iter)) continue;
         

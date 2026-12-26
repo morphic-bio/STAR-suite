@@ -298,28 +298,11 @@ void SoloFeature::collapseUMIall_fromBridgeHash()
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     };
 
-    const char *why = nullptr;
-    if (pSolo.trackReadIdsForTags)
-        why = "trackReadIdsForTags is enabled (needs per-read recordReadInfo)";
-    else if (P.outSAMtype.empty() || P.outSAMtype[0] != "None")
-        why = "--outSAMtype must be None for direct bridge collapse (or disable STAR_SOLO_NONFLEX_HASH_BRIDGE)";
-    else if (pSolo.multiMap.yes.multi)
-        why = "multimapper Solo output is not supported on this path (use --soloMultiMappers Unique)";
-    else if (!pSolo.umiFiltering.MultiGeneUMI_CR)
-        why = "--soloUMIfiltering MultiGeneUMI_CR is required";
-    else if (pSolo.umiFiltering.MultiGeneUMI || pSolo.umiFiltering.MultiGeneUMI_All)
-        why = "MultiGeneUMI / MultiGeneUMI_All cannot be combined with this path";
-    else if (!pSolo.umiDedup.yes.CR || pSolo.umiDedup.yes.N != 1u)
-        why = "exactly one --soloUMIdedup mode and it must be 1MM_CR for direct bridge collapse";
-
-    if (why != nullptr) {
-        ostringstream errOut;
-        errOut << "EXITING because of fatal PARAMETER error: non-Flex inline-hash bridge direct collapse is not "
-                  "supported for this configuration.\n"
-               << "Reason: " << why << "\n"
-               << "SOLUTION: use --soloUMIfiltering MultiGeneUMI_CR --soloUMIdedup 1MM_CR --soloMultiMappers Unique "
-                  "--outSAMtype None, do not request sorted-BAM read-id tracking, or unset STAR_SOLO_NONFLEX_HASH_BRIDGE.\n";
-        exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
+    const string why = pSolo.nonFlexInlineHashUnsupported(); // Checked before mapping, except the UMI length of complex barcodes
+    if (!why.empty()) {
+        exitWithError("EXITING because of fatal PARAMETERS error: --soloInlineHashMode yes cannot count this run: " + why
+                      + "\nSOLUTION: change that option, or use --soloInlineHashMode no.\n",
+                      std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
     }
 
     const char *hdMoleculeOutPath = std::getenv("STAR_SOLO_HD_MOLECULE_OUT");

@@ -74,6 +74,7 @@ jobs:
           make -C core/legacy/source -j4 ocm-multi-unit-tests
           python3 tests/test_ocm_mex.py
           python3 tests/test_feature_umi_modes.py core/legacy/source/STAR
+          python3 tests/test_inline_hash_mode.py core/legacy/source/STAR
       - name: Check shared Flex and PfMulti implementations and cell calls
         if: matrix.target == 'host-api'
         working-directory: ${{ runner.temp }}/partial-build/host-api/source

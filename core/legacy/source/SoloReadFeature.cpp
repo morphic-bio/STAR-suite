@@ -36,9 +36,7 @@ SoloReadFeature::SoloReadFeature(int32 feTy, Parameters &Pin, int iChunk)
         exitWithError(errOut.str(), std::cerr, P.inOut->logMain, EXIT_CODE_PARAMETER, P);
     }
 
-    const bool nonFlexHashBridge =
-        pSolo.inlineHashMode && !pSolo.flexMode
-        && std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr;
+    const bool nonFlexHashBridge = pSolo.nonFlexInlineHash;
     const bool keepLegacyVelocytoStream =
         nonFlexHashBridge && featureType == SoloFeatureTypes::Velocyto;
     const bool useInlineHashStorage =

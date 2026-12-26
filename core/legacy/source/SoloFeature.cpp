@@ -310,7 +310,7 @@ void SoloFeature::initChrGenomicFlags(ReadAlignChunk **RAchunkIn) {
 
 void SoloFeature::resolveAmbiguousCBs()
 {
-    if (!pSolo.inlineHashMode || pSolo.flexMode || std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") == nullptr) {
+    if (!pSolo.nonFlexInlineHash) {
         return;
     }
 

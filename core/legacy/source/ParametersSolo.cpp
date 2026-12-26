@@ -741,6 +741,8 @@ void ParametersSolo::initialize(Parameters *pPin)
         exitWithError(errOut.str(), std::cerr, pP->inOut->logMain, EXIT_CODE_PARAMETER, *pP);
     }
 
+    nonFlexInlineHash = inlineHashMode && !flexMode;
+
     flexDecisionSidecarEnabled = !flexDecisionSidecarPath.empty()
         && flexDecisionSidecarPath != "-" && flexDecisionSidecarPath != "None";
     if (flexDecisionSidecarEnabled
@@ -1878,7 +1880,44 @@ void ParametersSolo::initialize(Parameters *pPin)
         readIndexYes[SoloFeatureTypes::GeneFull_Ex50pAS]=true;
         readIndexYes[SoloFeatureTypes::GeneFull_ExonOverIntron]=true;
     };
+
+    // Refuse before mapping what the direct path would only reject, or leave out, afterwards.
+    if (nonFlexInlineHash && pP->runMode == "alignReads" && !skipProcessing && type != SoloTypes::CB_samTagOut) {
+        const string reason = nonFlexInlineHashUnsupported();
+        if (!reason.empty()) {
+            exitWithError("EXITING because of fatal PARAMETERS error: --soloInlineHashMode yes cannot count this run: " + reason
+                          + "\nSOLUTION: change that option, or use --soloInlineHashMode no.\n",
+                          std::cerr, pP->inOut->logMain, EXIT_CODE_PARAMETER, *pP);
+        }
+    }
 };
+
+string ParametersSolo::nonFlexInlineHashUnsupported() const
+{
+    if (type == SoloTypes::SmartSeq)
+        return "it does not support --soloType SmartSeq";
+    if (!cbWLyes)
+        return "it needs a barcode list, not --soloCBwhitelist None";
+    if (cbWLsize > (1u << 24))
+        return "it supports up to 16,777,216 barcodes in --soloCBwhitelist";
+    if (umiL > 12) // The hash key holds 24 bits of UMI. Complex barcodes set the length at the first read.
+        return "it supports UMIs of up to 12 bases (--soloUMIlen)";
+    for (uint32 ii = 0; ii < featureYes.size(); ii++) {
+        if (featureYes[ii] && ii != SoloFeatureTypes::Gene && ii != SoloFeatureTypes::GeneFull
+            && ii != SoloFeatureTypes::GeneFull_Ex50pAS && ii != SoloFeatureTypes::GeneFull_ExonOverIntron
+            && ii != SoloFeatureTypes::Velocyto)
+            return "it does not count --soloFeatures " + SoloFeatureTypes::Names[ii];
+    }
+    if (trackReadIdsForTags || pP->outSAMtype.empty() || pP->outSAMtype[0] != "None")
+        return "it needs --outSAMtype None";
+    if (multiMap.yes.multi)
+        return "it needs --soloMultiMappers Unique";
+    if (!umiFiltering.MultiGeneUMI_CR)
+        return "it needs --soloUMIfiltering MultiGeneUMI_CR";
+    if (!umiDedup.yes.CR || umiDedup.yes.N != 1u)
+        return "it needs --soloUMIdedup 1MM_CR alone";
+    return "";
+}
 
 /////////////////////////////////
 void ParametersSolo::umiSwapHalves(uint32 &umi) {

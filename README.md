@@ -6,11 +6,14 @@ Its experimental RNA-only modes quantify gene expression in fixed-layout SPLiT-s
 
 The integration results in **substantial speedups** (STAR Suite 1.9.4: **1.6–4.2x for bulk RNA-seq** against an external stepwise pipeline; against Cell Ranger 9.0.1, **3.9x for scRNA-seq**, **4.8–5.8x for Perturb-seq**, and **17–23x for Flex** from the delivered FASTQ, up to **42x** from CBQ input) and a simplified toolchain that can be **installed through pre-compiled binaries** for researchers and agents. **No new external dependencies** are required; the suite is built entirely with the existing STAR toolchain and vendored components. **This is a drop-in replacement for the STAR aligner.**
 
-[**STAR Suite v1.14.1**](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.14.1)
-changes the optional legacy UMI tie rule and adds independent controls for
+[**STAR Suite v1.14.2**](https://github.com/morphic-bio/STAR-suite/releases/tag/v1.14.2)
+fixes `--soloInlineHashMode yes` for RNA counting outside Flex. Earlier versions
+wrote no RNA matrix unless an environment variable was also set. See the
+[release notes](docs/RELEASE_NOTES_v1.14.2.md).
+Version 1.14.1 changed the optional legacy UMI tie rule and added independent controls for
 guide anchors and cell barcode evidence. Connected counting and automatic
 guide search remain the defaults. Reprocess legacy feature reads to adopt
-the new rule. See the [release notes](docs/RELEASE_NOTES_v1.14.1.md)
+the new rule. See its [release notes](docs/RELEASE_NOTES_v1.14.1.md)
 and [reproduction settings](docs/feature_barcodes.md#cell-barcode-rescue).
 The benchmark results below retain their measured release identities.
 GitHub Releases also provides Ubuntu 22.04- and 24.04-built `.deb`

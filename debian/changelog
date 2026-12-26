@@ -1,3 +1,12 @@
+star-suite (1.14.2-1) unstable; urgency=medium
+
+  * Count RNA with --soloInlineHashMode yes without an environment variable.
+    Earlier versions wrote no RNA matrix when it was missing.
+  * Stop before mapping when that mode cannot count the requested run,
+    including UMIs longer than 12 bases.
+
+ -- STAR-suite Maintainers <maintainers@biodepot.example>  Fri, 25 Dec 2026 11:00:00 +0000
+
 star-suite (1.14.1-1) unstable; urgency=medium
 
   * Resolve within-feature legacy ties by largest UMI sequence and record

@@ -620,9 +620,7 @@ void SoloReadBarcode::getCBandUMI(char **readSeq, char **readQual, uint64 *readL
             if (cbMatch==0)
                 cbReadCountExact[cbMatchInd[0]]++; //still need to count it as exact before return, even if UMI is not good
             #endif
-            const bool nonFlexHashBridge = pSolo.inlineHashMode
-                && !pSolo.flexMode
-                && std::getenv("STAR_SOLO_NONFLEX_HASH_BRIDGE") != nullptr;
+            const bool nonFlexHashBridge = pSolo.nonFlexInlineHash;
 
             // CB and UB are independent for Flex, but the experimental non-Flex
             // bridge must preserve legacy Solo's invalid-UMI rejection semantics.

@@ -13,7 +13,7 @@ caveats:
   - Index must match your STAR version (regenerate if upgrading from older STAR).
   - "Set solo_strand to match the library: Forward for 10x 3' libraries; Reverse for 10x 5' libraries sequenced from read 2 only (Cell Ranger chemistry SC5P-R2*), whose read 2 is antisense to the transcript. Unstranded counting on a 5' library drops reads where opposite-strand genes overlap and counts antisense reads."
   - "Defaults are the Cell Ranger-compatible option set used for the STAR Suite 1.9.4 scRNA-seq benchmark (10x 3' v3: 16-base barcode, 12-base UMI). Change solo_umi_len and the whitelist for other chemistries (e.g. 10 for 3' v2)."
-  - "The benchmark run also set --soloInlineHashMode yes with STAR_SOLO_NONFLEX_HASH_BRIDGE=1 in the environment (faster counting; needs --outSAMtype None). This recipe does not render them."
+  - "The benchmark run also set --soloInlineHashMode yes (faster counting; needs --outSAMtype None). This recipe does not render it. Versions before 1.14.2 also need STAR_SOLO_NONFLEX_HASH_BRIDGE=1 in the environment."
   - "Gene-level agreement with Cell Ranger is reported as spearman_all_genes and pearson_all_genes from scripts/report_additional_parity_metrics.py (all genes, zero-count genes included), not as a correlation over filtered genes."
 default_output_layout: Solo outputs under out_file_name_prefix (e.g. Solo.out/).
 
