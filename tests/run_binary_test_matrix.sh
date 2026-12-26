@@ -32,6 +32,7 @@ set -euo pipefail
 #   7. GEX BAM sorted smoke             (run_gex_binary_smoke.sh --write-bam sorted)
 #   8. GEX BAM unsorted smoke           (run_gex_binary_smoke.sh --write-bam unsorted)
 #   9. genomeGenerate validation        (run_genome_generate_validation.sh)
+#  9b. Annotated junctions by route     (run_index_junction_routes_test.sh)
 #  10. Y-removal unit tests             (unit_test_y_split.sh)
 #  11. Y-removal comprehensive          (run_y_removal_comprehensive_test.sh)
 #  12. TRU/NXT chemistry autodetect     (autodetect_nxt_tru/test_autodetect.sh)
@@ -234,6 +235,11 @@ run_tier_a() {
     bash "${SCRIPT_DIR}/run_genome_generate_validation.sh" \
       --threads "${THREADS}" \
       --outdir "${OUTDIR}/genome_generate"
+
+  # 9b. Annotated junctions in the index, for files, URLs and Flex references
+  run_test "index-junction-routes" \
+    bash "${SCRIPT_DIR}/run_index_junction_routes_test.sh" \
+      --outdir "${OUTDIR}/index_junction_routes"
 
   # 10. Y-removal unit tests
   run_test "y-removal-unit" \

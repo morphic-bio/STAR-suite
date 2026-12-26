@@ -2,6 +2,7 @@
 #include "SuffixArrayFuns.h"
 #include "PackedArray.h"
 #include "ErrorWarning.h"
+#include "annotatedJunctions.h"
 #include "streamFuns.h"
 #include "SharedMemory.h"
 #include "genomeScanFastaFiles.h"
@@ -381,6 +382,11 @@ void Genome::genomeLoad(){//allocate and load Genome
     Genome::chrBinFill();
 
     Genome::loadSJDB(pGe.gDir);
+    if (sjdbN==0 && !P.sjdbInsert.pass1 && P1.pGe.gTypeString!="Transcriptome" && genomeDirMissesAnnotatedJunctions(pGe.gDir)) {
+        warningMessage("the genome index in " + pGe.gDir + " does not contain the splice junctions of its annotation, which changes alignments and gene counts.\n"
+                       "SOLUTION: rebuild the index with this version of STAR Suite (with --autoIndex Yes, also use --forceIndex Yes)",
+                       std::cerr, P.inOut->logMain, P);
+    };
 
     //check and redefine some parameters
     //max intron size
