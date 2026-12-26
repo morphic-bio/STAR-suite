@@ -106,7 +106,7 @@ The trace file will contain:
 
 ### Salmon Trace
 
-To generate Salmon trace output, you'll need to patch Salmon to output filtering decisions. See `salmon_trace_patch.patch` for reference.
+Salmon trace output needs a Salmon build that writes its filtering decisions. No patch for it is included here.
 
 ## Example Workflow
 
