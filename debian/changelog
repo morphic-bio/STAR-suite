@@ -8,7 +8,8 @@ star-suite (1.15.0-1) unstable; urgency=medium
   * Speed up UMI correction for large feature libraries.
   * Add TRANSCRIPTVB=no to build the host library without bulk transcript
     quantification.
-  * Name the copyright holders and add missing third-party notices.
+  * Name the copyright holders, state the MIT licence in debian/copyright and
+    install the licence and third-party notices in share/star-suite/licenses.
 
  -- STAR-suite Maintainers <maintainers@biodepot.example>  Sat, 26 Dec 2026 08:00:00 +0000
 

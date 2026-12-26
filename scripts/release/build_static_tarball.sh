@@ -262,6 +262,8 @@ done
 cp scripts/release/install_binary_tarball.sh "${STAGE_DIR}/install.sh"
 mkdir -p "${STAGE_DIR}/share"
 cp -a share/star-suite "${STAGE_DIR}/share/star-suite"
+mkdir -p "${STAGE_DIR}/share/star-suite/licenses"
+cp LICENSE THIRD_PARTY_NOTICES.md "${STAGE_DIR}/share/star-suite/licenses/"
 python3 scripts/release/stage_launchpad.py --stage-root "${STAGE_DIR}"
 chmod 0755 "${STAGE_DIR}/bin/"* "${STAGE_DIR}/install.sh"
 
@@ -309,6 +311,7 @@ ${compat_note}This tarball includes:
   - share/star-suite/catalogs/official (pinned public recipe catalog)
   - share/star-suite/evidence/official (pinned public provenance evidence)
   - share/star-suite/SNAPSHOTS.json (source revisions and digests)
+  - share/star-suite/licenses (licence and third-party notices)
   - install.sh for optional local installation
   - release-metadata.env for compatibility metadata
 

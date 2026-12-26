@@ -3,8 +3,8 @@
 ## Cell calling: a new estimate of the number of cells
 
 The first step of cell calling with `--soloCellFilter EmptyDrops_CR` needs an
-expected number of cells. STAR Suite estimates it from the counts, except with
-`--flexLegacy yes`. That estimate has new code.
+expected number of cells. STAR Suite estimates it from the counts, for Flex
+samples too. That estimate has new code.
 
 For an expected number N, STARsolo's simple filter keeps F(N) barcodes. The
 estimate is the N with the least (F(N) - N)²/N, the rule in the
@@ -19,8 +19,11 @@ UMIs per barcode, too shallow to define cells: 9,065 barcodes pass instead of
 11,227. In four samples of a public Flex dataset, three lists are identical and
 the fourth has 23,001 cells instead of 23,004.
 
-`--soloEmptyDropsLegacyKnee yes` still uses 3,000 expected cells, as STARsolo
-does.
+These options do not use the estimate, as before. Outside Flex,
+`--soloEmptyDropsLegacyKnee yes`, `--soloEmptyDropsLegacy yes` and
+`--soloEmptyDropsMode simple` use the number given to `--soloCellFilter`, 3,000
+by default. For Flex, `--soloFlexCellCaller legacy` takes the number of cells
+from its own options.
 
 The simulation that tests the remaining barcodes against the ambient profile
 also has new code. It gives the same p-values as version 1.14.2.
@@ -34,8 +37,9 @@ when one base differs. This mode is deterministic and requires no seed.
 The rule identifier is `identical_unique_max_v1`.
 
 `--crAssignUmiDedup corroborated` uses each tied read leader's
-outright wins on other qualifying UMIs in the same cell. A sole
-supported leader wins. This changes counts only. The receipt records
+outright wins on other qualifying UMIs in the same cell. The leader
+with strictly the most wins gets the UMI. Otherwise the UMI is
+dropped. This changes counts only. The receipt records
 `identical_max_outright_v1`.
 
 `--crAssignUmiDedup quality-drop` breaks ties for the most reads by
@@ -50,7 +54,8 @@ and identical raw UMI, in proportion to read support. It includes ties
 and keeps one-base UMI neighbors separate. `--crAssignUmiSeed` defaults to
 0. Each weighted guide library records its seed and rule in the run receipt.
 The default remains `connected` and the legacy rule is unchanged.
-STAR warns when the feature assignment phase has no eligible guide reads.
+STAR warns when one of these modes is set and the run has no guide
+library to count from reads.
 Weighted and quality extraction save the seed in `stats.txt` and write it as a
 decimal string in protein JSON.
 
@@ -99,18 +104,22 @@ need it. The default is `yes`, and the released programs still include it.
 
 ## Licence and notices
 
-STAR Suite is under the MIT licence, as before. The licence files now name the
-copyright holders: Alexander Dobin for the original STAR, and Ling-Hong Hung for
-the STAR Suite extensions, `process_features` and `feature_barcodes`.
-[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) now includes cutadapt and
-Simple Good-Turing. Nine developer notes and scripts about comparisons with
-other programs were removed. No program used them.
+STAR Suite is under the MIT licence, as before. The Debian package's
+copyright file named the GPL and now names the MIT licence, like `LICENSE`. The
+licence files name the copyright holders: Alexander Dobin for the original STAR,
+and Ling-Hong Hung for the STAR Suite extensions, `process_features` and
+`feature_barcodes`.
+
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) collects the notices of
+other projects' code. The packages install it with the licence in
+`share/star-suite/licenses`. Nine developer notes and scripts about comparisons
+with other programs were removed. No program used them.
 
 ## When to rerun
 
-- **Cell calls:** no rerun is needed. To apply the new estimate to saved counts,
-  use `--runMode soloCellFiltering` with `--soloCellFilter EmptyDrops_CR` on the
-  raw matrix.
+- **Cell calls:** no rerun is needed. To apply the new estimate to saved counts
+  outside Flex, use `--runMode soloCellFiltering` with
+  `--soloCellFilter EmptyDrops_CR` on the raw matrix.
 - **Read totals of feature libraries:** count the library again if you need the
   corrected totals. The feature counts do not change.
 - **New guide options:** count the feature library again from its reads.
