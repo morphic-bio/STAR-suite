@@ -125,11 +125,10 @@ Non-Flex libscrna path: `umiMin` 500→100, BH FDR correction enabled.
 Rescued 8 additional cells; Flex defaults unchanged.
 
 ### Fix 3: Bootstrap OrdMag knee estimation (2026-02-21)
-Non-Flex libscrna path now uses CR9-style bootstrapped `recovered_cells`
-estimation instead of hardcoded `nExpectedCells=3000`. The bootstrap
-(100 samples) searches a log2-spaced range of candidate cell counts and
-minimizes `(filtered - recovered)^2 / recovered`, matching Cell Ranger's
-`filter_cellular_barcodes_ordmag()`.
+Non-Flex libscrna path now estimates the expected number of cells from the
+data instead of using `nExpectedCells=3000`, averaged over 100 resamples of the
+barcodes. The code was replaced in STAR Suite 1.15.0; see the
+[release notes](RELEASE_NOTES_v1.15.0.md).
 
 MC simulations bumped from 10,000 to 100,000 (matching CR9 `NUM_SIMS`).
 
