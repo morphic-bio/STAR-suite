@@ -42,17 +42,21 @@
 #include "systemFunctions.h"
 #include "ProbeListIndex.h"
 #include "FlexHashCacheGenerate.h"
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
 #include "TranscriptQuantEC.h"
 #include "TranscriptVBSidecar.h"
 #include "LibFormatDetection.h"
+#endif
 #include "TrimQcOutput.h"
 #include "TrimQcShard.h"
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
 #include "vb_engine.h"
 #include "em_engine.h"
 #include "ec_loader.h"
 #include "gc_bias.h"
 #include "fld_accumulator.h"
 #include "TranscriptQuantOutput.h"
+#endif
 #include "SlamQuant.h"
 #include "SlamDump.h"
 #include "SlamVarianceAnalysis.h"
@@ -66,10 +70,14 @@
 #include "host/StarHostInternal.h"
 // Note: effective_length.h not included due to Transcriptome class name conflict
 // Use wrapper function instead
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
 #include "effective_length_wrapper.h"
+#endif
 #include "InlineCBCorrection.h"
 #include "SoloFeature_bridgeHashSnapshot.h"
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
 #include "alignment_model.h"  // For Transcriptome and AlignmentModel
+#endif
 #include <memory>
 #include <unordered_map>
 #include <set>
@@ -267,6 +275,7 @@ bool pathIsSameOrUnderDir(const std::string& path, const std::string& dir) {
     return path[dir.size()] == '/';
 }
 
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
 void writeTranscriptVBEqDump(const std::string& path, const ECTable& ecTable, const Transcriptome& tr) {
     std::ofstream out(path.c_str());
     if (!out.is_open()) {
@@ -416,6 +425,7 @@ void writeTranscriptVBEffLenDump(const std::string& path,
         out << tr.trID[i] << "\t" << tr.trLen[i] << "\t" << effLengths[i] << "\n";
     }
 }
+#endif
 
 bool applyPfMultiGexInputFiltering(Parameters& P) {
     if (P.runMode != "alignReads") {
@@ -993,7 +1003,12 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
     twoPassRunPass1(P, genomeMain, transcriptomeMain, sjdbLoci);
 
     // Shared libem Transcriptome sequence cache for error model (read-only, shared across threads)
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
     std::unique_ptr<libem::Transcriptome> libem_transcriptome;
+#else
+    // Never set; shared_ptr accepts the incomplete type.
+    std::shared_ptr<libem::Transcriptome> libem_transcriptome;
+#endif
     
     if (P.quant.yes)
     { // load transcriptome
@@ -1337,6 +1352,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
             P.quant.slam.errorRateFromBlank = false;
         }
         
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
         // Load transcript sequences for TranscriptVB features that need sequence context.
         if (P.quant.transcriptVB.yes &&
             (P.quant.transcriptVB.errorModelMode != "off" || P.quant.transcriptVB.gcBias)) {
@@ -1370,6 +1386,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                 }
             }
         }
+#endif
     }
 
     // =========================================================================
@@ -2290,6 +2307,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         perFileMappingDone = true;
     }
 
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
     // === LIBRARY FORMAT DETECTION (single-threaded) ===
     if (!perFileMappingDone && P.quant.transcriptVB.yes && P.quant.transcriptVB.libType == "A") {
         P.inOut->logMain << "Starting library format auto-detection "
@@ -2386,6 +2404,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
         global_processed_fragments.store(0, std::memory_order_relaxed);
         Parameters::global_fld_obs_count.store(0, std::memory_order_relaxed);
     }
+#endif
 
     // prepare chunks and spawn mapping threads (skip if per-file already handled mapping).
     // TranscriptVB chunks must be constructed after auto-detection so their
@@ -2652,6 +2671,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
     bamUnsortedWithTags(P, *genomeMain.genomeOut.g, soloMain);
     P.inOut->bamStatus.check(P);
     
+#ifndef STAR_SUITE_NO_TRANSCRIPTVB
     // Transcript quantification (TranscriptVB mode)
     // TODO: Debug - check if transcriptomeMain is valid
     if (P.quant.transcriptVB.yes && transcriptomeMain != nullptr && transcriptomeMain->nTr > 0) {
@@ -3093,6 +3113,7 @@ static int starRunMain(int argInN, char *argIn[], const star::host::Hooks *hooks
                           << flush;
         P.inOut->logMain << timeMonthDayTime() << " ..... finished transcript quantification\n";
     }
+#endif
 
     // SLAM quantification (gene-level)
     if (P.quant.slam.yes && transcriptomeMain != nullptr && transcriptomeMain->nGe > 0) {

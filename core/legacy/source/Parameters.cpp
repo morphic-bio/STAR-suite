@@ -2168,6 +2168,35 @@ void Parameters::inputParameters (int argInN, char* argIn[]) {//input parameters
             readFilesIn.push_back("/dev/null");
         }
     }
+#ifdef STAR_SUITE_NO_TRANSCRIPTVB
+    {   // refuse what needs bulk transcript quantification, before any input is read
+        const char *asked = nullptr;
+        if (std::find(quant.mode.begin(), quant.mode.end(), "TranscriptVB") != quant.mode.end()) {
+            asked = "--quantMode TranscriptVB (also set by --defaultVbem yes)";
+        } else if (quant.transcriptVB.sidecarOut != "-" && quant.transcriptVB.sidecarOut != "None") {
+            asked = "--quantVBSidecarOut";
+        } else if (std::any_of(quant.transcriptVB.sidecarIn.begin(), quant.transcriptVB.sidecarIn.end(),
+                               [](const string &v) { return !v.empty() && v != "-" && v != "None"; })) {
+            asked = "--quantVBSidecarIn";
+        } else if (quant.transcriptVB.sidecarRoundTripInt != 0) {
+            asked = "--quantVBSidecarRoundTrip";
+        } else if (quant.transcriptVB.sidecarOnlyInt != 0) {
+            asked = "--quantVBSidecarOnly";
+        }
+        string weights = quant.slam.dumpWeightsModeStr;
+        for (auto &c : weights) c = std::tolower(c);
+        if (asked == nullptr && (weights == "vbgene" || weights == "vb" || weights == "gene")) {
+            asked = "--slamDumpWeightsMode vbGene";
+        }
+        if (asked != nullptr) {
+            ostringstream errOut;
+            errOut << "EXITING because of FATAL PARAMETER ERROR: " << asked
+                   << " needs bulk transcript quantification, and this program was built without bulk transcript quantification\n"
+                   << "SOLUTION: run it with the STAR program of STAR Suite, which has it\n";
+            exitWithError(errOut.str(), std::cerr, inOut->logMain, EXIT_CODE_PARAMETER, *this);
+        }
+    }
+#endif
     readFilesInit();
 
     //two-pass

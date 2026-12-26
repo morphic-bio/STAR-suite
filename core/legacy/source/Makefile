@@ -59,6 +59,25 @@ HTSLIB_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags htslib 2>/dev/null)
 HTSLIB_LIBS ?= $(shell $(PKG_CONFIG) --libs htslib 2>/dev/null || printf '%s' '-lhts')
 HTSLIB_DEP_STAMP := .depend.htslib_$(HTSLIB)
 
+# Bulk transcript quantification (--quantMode TranscriptVB).
+#   TRANSCRIPTVB=yes (default) build it.
+#   TRANSCRIPTVB=no  leave it out of the programs and of libstar_suite.a; a run
+#                    that asks for it stops during the parameter checks. Of libem,
+#                    only the SLAM SNP model (slam_snp_em.o) is built in.
+TRANSCRIPTVB ?= yes
+TRANSCRIPTVB_STAMP := .transcriptvb_$(TRANSCRIPTVB)
+ifeq ($(TRANSCRIPTVB),yes)
+TRANSCRIPTVB_OBJECTS := TranscriptQuantEC.o TranscriptVBSidecar.o LibFormatDetection.o TranscriptQuantOutput.o
+TRANSCRIPTVB_DEPS := libem compute_expected_gc
+TRANSCRIPTVB_LIBS = $(LIBEM_LIB)
+else ifeq ($(TRANSCRIPTVB),no)
+TRANSCRIPTVB_OBJECTS := slam_snp_em.o
+TRANSCRIPTVB_DEPS :=
+TRANSCRIPTVB_LIBS :=
+else
+$(error TRANSCRIPTVB must be 'yes' or 'no', got '$(TRANSCRIPTVB)')
+endif
+
 ifeq ($(HTSLIB),bundled)
 STAR_HTSLIB_CXXFLAGS := -DSTAR_EXTERNAL_HTSLIB=0
 STAR_HTSLIB_INC := -Ihtslib
@@ -159,6 +178,9 @@ endif
 # Include current directory for IncludeDefine.h and other source headers
 PROCESS_FEATURES_INC := $(ROOT_DIR)/core/features/process_features/include
 CXXFLAGS_common := -std=c++11 -fopenmp -I. $(STAR_HTSLIB_INC) -I$(FLEX_SRC_DIR) -I$(LIBFLEX_DIR) -I$(LIBSCRNA_INC) -I$(VBEM_SRC_DIR) -I$(LIBEM_DIR) -I$(SLAM_SRC_DIR) -I$(BAMSORT_SRC_DIR) -I$(PROCESS_FEATURES_INC) $(STAR_HTSLIB_CXXFLAGS) $(COMPTIMEPLACE) $(GIT_BRANCH_COMMIT_DIFF) $(STAR_SUITE_SOURCE_REVISION)
+ifeq ($(TRANSCRIPTVB),no)
+CXXFLAGS_common += -DSTAR_SUITE_NO_TRANSCRIPTVB
+endif
 CXXFLAGS_main := -O3 $(CXXFLAGS_common)
 CXXFLAGS_gdb := -O0 -g3 $(CXXFLAGS_common)
 
@@ -202,7 +224,7 @@ OBJECTS = Genome_alignExcludeRegions.o systemFunctions.o SoloMemoryProfile.o Cou
 	SpliceGraph_findSuperTr.o sjAlignSplit.o \
 	GTF.o GTF_transcriptGeneSJ.o GTF_superTranscript.o SuperTranscriptome.o TranscriptomeFasta.o \
 	ReadAlign_outputAlignments.o ReadAlign_resolveAmbiguousCBs.o ReadAlign_slamQuant.o \
-		ReadAlign.o STARmain.o STAR.o StarHost.o TranscriptQuantEC.o TranscriptVBSidecar.o LibFormatDetection.o TranscriptQuantOutput.o SlamQuant.o SlamSolver.o slam_vb_overdisp.o SlamCompat.o SlamVarianceAnalysis.o SlamReadBuffer.o SlamDump.o SlamQcOutput.o TrimQc.o TrimQcOutput.o TrimQcShard.o SnpMaskBuild.o \
+		ReadAlign.o STARmain.o STAR.o StarHost.o $(TRANSCRIPTVB_OBJECTS) SlamQuant.o SlamSolver.o slam_vb_overdisp.o SlamCompat.o SlamVarianceAnalysis.o SlamReadBuffer.o SlamDump.o SlamQcOutput.o TrimQc.o TrimQcOutput.o TrimQcShard.o SnpMaskBuild.o \
 	SharedMemory.o PackedArray.o SuffixArrayFuns.o Parameters.o Parameters_samAttributes.o InOutStreams.o SequenceFuns.o Genome.o ParametersGenome.o Stats.o \
 	Transcript.o Transcript_alignScore.o Transcript_generateCigarP.o Chain.o \
 	Transcript_variationAdjust.o Variation.o ReadAlign_waspMap.o \
@@ -778,7 +800,7 @@ solo/CbBayesianResolver.o : $(FLEX_SRC_DIR)/solo/CbBayesianResolver.cpp $(FLEX_S
 
 .PHONY: clean
 clean:
-	'rm' -f *.o opal/opal.o solo/*.o flex/*.o STAR STARstatic STARlong libstar_suite.a libstar_suite.link star_feature_call mex_integrity_harness transcriptvb_finalize trim_qc_fastq trim_qc_merge trim_qc_replay fastx_input_harness fastx_mate_reader_harness bgzf_input_harness cb_bucket_harness binseq_probe_harness cbq_reader_harness cbq_ordered_encoder cbq_star_adapter_harness cbq_pf_adapter_harness Depend.list parametersDefault.xxd .depend.htslib_*
+	'rm' -f *.o opal/opal.o solo/*.o flex/*.o STAR STARstatic STARlong libstar_suite.a libstar_suite.link star_feature_call mex_integrity_harness transcriptvb_finalize trim_qc_fastq trim_qc_merge trim_qc_replay fastx_input_harness fastx_mate_reader_harness bgzf_input_harness cb_bucket_harness binseq_probe_harness cbq_reader_harness cbq_ordered_encoder cbq_star_adapter_harness cbq_pf_adapter_harness Depend.list parametersDefault.xxd .depend.htslib_* .transcriptvb_*
 	$(MAKE) -C $(LIBFLEX_DIR) clean
 	$(MAKE) -C $(LIBTRIM_DIR) clean
 	$(MAKE) -C $(LIBEM_DIR) clean
@@ -809,6 +831,12 @@ ifneq ($(MAKECMDGOALS),STARforMacGDB)
 $(HTSLIB_DEP_STAMP):
 	@'rm' -f .depend.htslib_*
 	@touch $@
+
+# Objects whose code depends on TRANSCRIPTVB are rebuilt when it changes.
+$(TRANSCRIPTVB_STAMP):
+	@'rm' -f .transcriptvb_*
+	@touch $@
+STAR.o Parameters.o ReadAlign.o ReadAlign_outputAlignments.o: $(TRANSCRIPTVB_STAMP)
 
 # Check before regenerating the included makefile. An order-only check does
 # not invalidate cached dependencies.
@@ -892,8 +920,8 @@ $(LIBSCRNA_LIB): libscrna
 
 STAR$(SFX) : CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS)
 STAR$(SFX) : LDFLAGS := $(LDFLAGSextra) $(LDFLAGS_shared) $(LDFLAGS) $(GLIB_LIBS_SHARED)
-STAR$(SFX) : Depend.list parametersDefault.xxd $(OBJECTS) libflex libtrim libem compute_expected_gc libprocess_features_integrated $(LIBSCRNA_LIB)
-	$(CXX) -o STAR$(SFX) $(CXXFLAGS) $(OBJECTS) $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(LIBEM_LIB) $(PROCESS_FEATURES_INTEGRATED_LIB) $(LIBSCRNA_LIB) $(LDFLAGS)
+STAR$(SFX) : Depend.list parametersDefault.xxd $(OBJECTS) libflex libtrim $(TRANSCRIPTVB_DEPS) libprocess_features_integrated $(LIBSCRNA_LIB)
+	$(CXX) -o STAR$(SFX) $(CXXFLAGS) $(OBJECTS) $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(TRANSCRIPTVB_LIBS) $(PROCESS_FEATURES_INTEGRATED_LIB) $(LIBSCRNA_LIB) $(LDFLAGS)
 
 # Host library (star::host, docs/HOST_API.md). libstar_suite.a holds every
 # STAR object except STARmain.o (the executable's main); the eight OBJECTS
@@ -911,14 +939,14 @@ STAR_HOST_HTSLIB_LINK := $(abspath htslib/libhts.a)
 else
 STAR_HOST_HTSLIB_LINK := $(HTSLIB_LIBS)
 endif
-STAR_HOST_LINK_ARGS := $(abspath $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(LIBEM_LIB) $(PROCESS_FEATURES_INTEGRATED_LIB) $(LIBSCRNA_LIB)) \
+STAR_HOST_LINK_ARGS := $(abspath $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(TRANSCRIPTVB_LIBS) $(PROCESS_FEATURES_INTEGRATED_LIB) $(LIBSCRNA_LIB)) \
 	$(STAR_HOST_HTSLIB_LINK) -fopenmp -pthread -lz -lssl -lcrypto -ldl $(GLIB_LIBS_SHARED)
 
 .PHONY: libstar_suite $(STAR_HOST_LINKFILE)
 libstar_suite : $(STAR_HOST_LIB) $(STAR_HOST_LINKFILE)
 
 $(STAR_HOST_LIB) : CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS)
-$(STAR_HOST_LIB) : Depend.list parametersDefault.xxd $(STAR_HOST_OBJECTS) libflex libtrim libem compute_expected_gc libprocess_features_integrated $(LIBSCRNA_LIB)
+$(STAR_HOST_LIB) : Depend.list parametersDefault.xxd $(STAR_HOST_OBJECTS) libflex libtrim $(TRANSCRIPTVB_DEPS) libprocess_features_integrated $(LIBSCRNA_LIB)
 	'rm' -f $@
 	$(AR) rcs $@ $(STAR_HOST_OBJECTS)
 
@@ -927,8 +955,8 @@ $(STAR_HOST_LINKFILE) :
 
 STARstatic$(SFX) : CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_main) $(CXXFLAGS)
 STARstatic$(SFX) : LDFLAGS := $(LDFLAGSextra) $(LDFLAGS_static) $(LDFLAGS) $(GLIB_LIBS_STATIC)
-STARstatic$(SFX) : Depend.list parametersDefault.xxd $(OBJECTS) libflex libtrim libem compute_expected_gc libprocess_features_integrated $(LIBSCRNA_LIB)
-	$(CXX) -o STAR$(SFX) $(filter-out -fopenmp,$(CXXFLAGS)) $(OBJECTS) $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(LIBEM_LIB) $(PROCESS_FEATURES_INTEGRATED_LIB) $(LIBSCRNA_LIB) $(LDFLAGS)
+STARstatic$(SFX) : Depend.list parametersDefault.xxd $(OBJECTS) libflex libtrim $(TRANSCRIPTVB_DEPS) libprocess_features_integrated $(LIBSCRNA_LIB)
+	$(CXX) -o STAR$(SFX) $(filter-out -fopenmp,$(CXXFLAGS)) $(OBJECTS) $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(TRANSCRIPTVB_LIBS) $(PROCESS_FEATURES_INTEGRATED_LIB) $(LIBSCRNA_LIB) $(LDFLAGS)
 
 STARlong$(SFX) : CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_main) -D'COMPILE_FOR_LONG_READS' $(CXXFLAGS)
 STARlong$(SFX) : LDFLAGS := $(LDFLAGSextra) $(LDFLAGS_shared) $(LDFLAGS)
@@ -949,8 +977,8 @@ POSIXSHARED : Depend.list parametersDefault.xxd $(OBJECTS)
 
 gdb : CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_gdb) $(CXXFLAGS)
 gdb : LDFLAGS := $(LDFLAGSextra) $(LDFLAGS_gdb) $(LDFLAGS) $(shell pkg-config --libs glib-2.0 2>/dev/null || echo "")
-gdb : Depend.list parametersDefault.xxd $(OBJECTS) libflex libtrim libem compute_expected_gc libprocess_features_integrated $(LIBSCRNA_LIB)
-	$(CXX) -o STAR $(CXXFLAGS) $(OBJECTS) $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(LIBEM_LIB) $(PROCESS_FEATURES_INTEGRATED_LIB) $(LIBSCRNA_LIB) $(LDFLAGS)
+gdb : Depend.list parametersDefault.xxd $(OBJECTS) libflex libtrim $(TRANSCRIPTVB_DEPS) libprocess_features_integrated $(LIBSCRNA_LIB)
+	$(CXX) -o STAR $(CXXFLAGS) $(OBJECTS) $(LIBFLEX_LIB) $(LIBTRIM_LIB) $(TRANSCRIPTVB_LIBS) $(PROCESS_FEATURES_INTEGRATED_LIB) $(LIBSCRNA_LIB) $(LDFLAGS)
 
 gdb-long : CXXFLAGS := $(CXXFLAGSextra) $(CXXFLAGS_gdb) -D'COMPILE_FOR_LONG_READS' $(CXXFLAGS)
 gdb-long : LDFLAGS := $(LDFLAGSextra) $(LDFLAGS_gdb) $(LDFLAGS) $(shell pkg-config --libs glib-2.0 2>/dev/null || echo "")

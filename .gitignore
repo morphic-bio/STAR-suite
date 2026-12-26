@@ -43,6 +43,7 @@ Log.out
 Depend.list
 .depend.with_chromap_*
 .depend.htslib_*
+.transcriptvb_*
 /source/*.d
 /source/Depend.list
 /source/STAR
