@@ -43,7 +43,8 @@ struct SimpleEmptyDropsParams {
     uint32 indMin = 0;              // Min index for ambient cells (default: 45000)
     uint32 indMax = 0;              // Max index for ambient cells (default: 90000)
     
-    // Bootstrap parameters (Cell Ranger style)
+    // Expected cell number: STARsolo's simple filter with the number chosen by
+    // the published rule when not given, averaged over resamples
     uint32 nBootstrapSamples = 100;  // Number of bootstrap samples (default: 100)
     double recoveredCellsQuantile = 0.99;  // Quantile for baseline (default: 0.99, i.e., top 1%)
     bool useBootstrap = true;        // Whether to use bootstrap (default: true)
@@ -85,7 +86,7 @@ struct OrdMagBootstrapTrace {
 // Formerly known as OrdMag - renamed for clarity
 class SimpleEmptyDropsStage {
 public:
-    // Run Cell Ranger-style simple filtering (STARsolo's simple filter)
+    // Run STARsolo's simple filter at the configured expected cell number
     // Input:
     //   - nUMIperCB: UMI counts per cell barcode
     //   - nCB: number of cell barcodes
@@ -97,8 +98,9 @@ public:
         const SimpleEmptyDropsParams& params
     );
     
-    // Run Cell Ranger-style filtering with bootstrap. Retain the rounded
-    // bootstrap count. The matrix-aware overload resolves ties by quality.
+    // Run STARsolo's simple filter; an unset expected cell number is chosen
+    // by the published rule over resamples. Retain the rounded mean count.
+    // The matrix-aware overload resolves ties by quality.
     static SimpleEmptyDropsResult runCRSimpleFilterBootstrap(
         const vector<uint32>& nUMIperCB,
         uint32 nCB,

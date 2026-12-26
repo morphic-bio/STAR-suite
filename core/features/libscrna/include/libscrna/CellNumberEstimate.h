@@ -1,0 +1,6 @@
+#ifndef LIBSCRNA_CELLNUMBERESTIMATE_WRAPPER_H
+#define LIBSCRNA_CELLNUMBERESTIMATE_WRAPPER_H
+
+#include "../CellNumberEstimate.h"
+
+#endif

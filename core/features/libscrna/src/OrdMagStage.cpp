@@ -4,20 +4,17 @@
  */
 
 #include "OrdMagStage.h"
+#include "CellNumberEstimate.h"
 #include "OrdMagRank.h"
 #include "EmptyDropsMultinomial.h"
-#include "pcg_random.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <iomanip>
-#include <random>
 #include <numeric>
 #include <iostream>
-#include <thread>
-#include "ParallelTasks.h"
 #include <vector>
 #include <stdexcept>
 
@@ -76,14 +73,61 @@ OrdMagResult SimpleEmptyDropsStage::runCRSimpleFilterBootstrap(
         return result;
     }
     
-    uint32 nNonzero = nonzeroCounts.size();
+    // The search stops well below the ambient window, so that a shallow library
+    // whose barcodes nearly all pass is not called whole.
+    uint32 searchLimit = params.maxExpectedCells;
+    if (searchLimit == 0) {
+        searchLimit = min(params.indMin / 2, (uint32)262144);
+        if (searchLimit < 1000) searchLimit = 90000;
+    }
 
-    // Make bootstrap samples depend on the count distribution, not the input
-    // barcode order. The external caller already supplies descending counts.
-    sort(nonzeroCounts.begin(), nonzeroCounts.end(), std::greater<uint32>());
-    
-    // TODO(rewrite): search limit, cell number estimate and number of cells kept (nCellsSimple), trace fields,
-    // params.nExpectedCells for output and the two log lines
+    const double percentile = params.recoveredCellsQuantile;
+    const double ratio = 10.0;
+
+    scrna::CellNumberResampling resampling;
+    resampling.nResamples = params.nBootstrapSamples;
+    resampling.threads = scrna::cellNumberThreads(params.maxThreads, params.nBootstrapSamples);
+    resampling.maxWorkers = params.maxConcurrentThreads;
+
+    // Expected number of cells: given, fitted over resamples, or the default.
+    uint32 expectedCells;
+    ostringstream expectedSource;
+    if (params.nExpectedCells > 0) {
+        expectedCells = max(params.nExpectedCells, params.minRecoveredCells);
+        expectedSource << "as configured";
+    } else if (params.useBootstrap) {
+        resampling.seed = params.bootstrapSeed > 0 ? params.bootstrapSeed : 1;
+        const scrna::CellNumberFit fitted = scrna::resampledExpectedCells(
+            nonzeroCounts, searchLimit, params.minRecoveredCells, resampling, percentile, ratio);
+        expectedCells = params.nExpectedCells = fitted.expectedCells;
+        expectedSource << "estimated over " << resampling.nResamples << " resamples, mean loss "
+                       << fitted.loss;
+    } else {
+        expectedCells = params.nExpectedCells = 3000;
+        expectedSource << "default";
+    }
+
+    // Number of barcodes kept by STARsolo's simple filter at that number.
+    scrna::ResampledCellCount kept;
+    if (params.useBootstrap) {
+        resampling.seed = params.bootstrapSeed > 0 ? (uint64_t)params.bootstrapSeed + 10000 : 100;
+        kept = scrna::resampledCellCount(nonzeroCounts, expectedCells, resampling, percentile, ratio);
+    } else {
+        kept.keptCells = scrna::simpleFilterCellCount(nonzeroCounts, expectedCells, percentile, ratio);
+        kept.meanCount = kept.keptCells;
+        kept.sdCount = 0.0;
+    }
+    uint32 nCellsSimple = kept.keptCells;
+
+    if (trace) {
+        trace->recoveredCells = expectedCells;
+        trace->meanRetained = kept.meanCount;
+        trace->sdRetained = kept.sdCount;
+        trace->bootstrapThreads = resampling.threads;
+    }
+    cout << "[OrdMag] expected cells: " << expectedCells << " (" << expectedSource.str() << ")\n"
+         << "[OrdMag] cells kept by the simple filter: mean " << kept.meanCount
+         << ", sd " << kept.sdCount << ", number kept " << nCellsSimple << endl;
 
     // Rank the barcodes by UMI count
     // Create index array sorted by UMI count (descending)
@@ -326,7 +370,7 @@ OrdMagResult SimpleEmptyDropsStage::runCRSimpleFilter(
     candLimit = max(candLimit, ncellsSimple);
     uint32 iCandLast = min(ncellsSimple + params.candMaxN, min(candLimit, nCB));
     
-    // Extract candidate indices (simple cells + tail) - matches Python behavior
+    // Extract candidate indices (simple cells + tail)
     for (uint32 ii = 0; ii < iCandLast; ii++) {
         result.candidateIndices.push_back(indCount[ii].index);
     }

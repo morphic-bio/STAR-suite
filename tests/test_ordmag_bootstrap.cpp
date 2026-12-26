@@ -6,6 +6,7 @@
  *   g++ -O2 -std=c++17 -I../core/features/libscrna/include \
  *       tests/test_ordmag_bootstrap.cpp \
  *       core/features/libscrna/src/OrdMagStage.cpp \
+ *       core/features/libscrna/src/CellNumberEstimate.cpp \
  *       -lpthread -o tests/test_ordmag_bootstrap
  *
  * Run:

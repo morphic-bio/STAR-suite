@@ -190,6 +190,7 @@ AGENTS_local.md
 /tests/emptydrops/test_ordmag_ties
 /tests/emptydrops/test_ordmag_estimator_parity
 /tests/emptydrops/test_ordmag_parallel
+/tests/emptydrops/test_cell_number_estimate
 /tests/emptydrops/test_observed_occupancy
 /tests/emptydrops/test_thread_permits
 /tests/emptydrops/test_flex_tag_aware

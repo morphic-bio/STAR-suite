@@ -19,6 +19,7 @@ TESTS := test_ambient_simulation \
          test_ordmag_ties \
          test_ordmag_floor \
          test_ordmag_parallel \
+         test_cell_number_estimate \
          test_thread_permits \
          test_no_tag_mode \
          test_observed_occupancy
@@ -50,6 +51,9 @@ test_ordmag_floor: test_ordmag_floor.cpp $(LIBSCRNA)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
 
 test_ordmag_parallel: test_ordmag_parallel.cpp $(LIBSCRNA_INC)/ParallelTasks.h $(LIBSCRNA)
+	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
+
+test_cell_number_estimate: test_cell_number_estimate.cpp $(LIBSCRNA_INC)/CellNumberEstimate.h $(LIBSCRNA)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $< $(LDFLAGS)
 
 test_thread_permits: test_thread_permits.cpp $(LIBSCRNA_INC)/ParallelTasks.h $(LIBSCRNA_INC)/ThreadPermits.h $(LIBSCRNA)

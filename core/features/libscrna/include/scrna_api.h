@@ -51,8 +51,8 @@ typedef struct {
     int use_fdr_gate;                // If true, use FDR threshold; if false (default), use raw p-value
     int apply_bh_correction;         // If true, apply Benjamini-Hochberg correction to p-values for passesFDR
     
-    // OrdMag bootstrap (Cell Ranger 9 style)
-    int use_bootstrap;               // If true, bootstrap-estimate recovered_cells instead of fixed n_expected_cells
+    // OrdMag: STARsolo's simple filter, expected number by the published rule
+    int use_bootstrap;               // If true, estimate the cell number over resamples instead of using n_expected_cells
     
 } scrna_ed_config;
 
@@ -121,7 +121,7 @@ typedef struct {
 // ============================================================================
 
 /**
- * Create EmptyDrops config with default values (matching CR defaults).
+ * Create EmptyDrops config with default values.
  * Caller must free with scrna_ed_config_destroy().
  */
 scrna_ed_config* scrna_ed_config_create(void);
