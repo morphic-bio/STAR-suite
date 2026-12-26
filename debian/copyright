@@ -3,18 +3,9 @@ Upstream-Name: STAR-suite
 Source: https://github.com/morphic-bio/STAR-suite
 
 Files: *
-Copyright: 2024-2026 STAR-suite contributors
-License: GPL-3+
- This package follows upstream STAR-suite licensing.
-
-License: GPL-3+
- This program is free software: you can redistribute it and/or modify
- it under the terms of the GNU General Public License as published by
- the Free Software Foundation, either version 3 of the License, or
- (at your option) any later version.
- .
- On Debian systems, the complete text of the GNU General Public License
- version 3 can be found in '/usr/share/common-licenses/GPL-3'.
+Copyright: 2019 Alexander Dobin (original STAR)
+           2024-2026 Ling-Hong Hung (STAR Suite extensions)
+License: Expat
 
 Files: mcp_server/launchpad/static/vendor/alpine-3.14.3.min.js
 Copyright: 2019-2021 Caleb Porzio and contributors

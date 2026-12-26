@@ -38,8 +38,8 @@ new section immediately after the execution note.
 
 ## 0. Updated diagnosis from Salmon 1.10.3 source comparison (2026-06-26)
 
-Salmon is permissively licensed, so the parity target was checked against the
-Salmon 1.10.3 source (`COMBINE-lab/salmon` tag `v1.10.3`, commit
+Salmon 1.10.3 is under the GPL, version 3, so its code must not be copied into this
+MIT-licensed repository. The parity target was checked against the Salmon 1.10.3 source (`COMBINE-lab/salmon` tag `v1.10.3`, commit
 `a2f6912b3f9f9af91e3a4b0d74adcb3bdc4c9a32`). The gaps below are what the four-edit
 patch missed.
 
