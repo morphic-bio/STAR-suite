@@ -1,6 +1,6 @@
 /**
- * Standalone test: verify bootstrap OrdMag estimates ~7000 recovered cells
- * on the UCSF full-sample raw matrix.
+ * Prints the first step of cell calling on a raw matrix, with the default
+ * expected number of cells and with the number estimated from the data.
  *
  * Build:
  *   g++ -O2 -std=c++17 -I../core/features/libscrna/include \
@@ -110,11 +110,11 @@ int main(int argc, char* argv[]) {
              << " retainThreshold=" << result.retainThreshold << endl;
     }
 
-    // === Test 2: Bootstrap estimation (CR9 style) ===
+    // === Test 2: Expected number of cells estimated from the data ===
     {
-        cerr << "\n=== Test 2: Bootstrap OrdMag (CR9 style) ===" << endl;
+        cerr << "\n=== Test 2: Expected number of cells estimated ===" << endl;
         SimpleEmptyDropsParams params;
-        params.nExpectedCells = 0;  // trigger bootstrap estimation
+        params.nExpectedCells = 0;  // estimate from the data
         params.maxPercentile = 0.99;
         params.maxMinRatio = 10.0;
         params.umiMin = 100;
@@ -144,13 +144,6 @@ int main(int argc, char* argv[]) {
              << " nCellsSimple=" << result.nCellsSimple
              << " retainThreshold=" << result.retainThreshold << endl;
     }
-
-    // === Test 3: Cross-check with CR expected values ===
-    cerr << "\n=== Cross-check ===" << endl;
-    cerr << "CR expected: ~7325 cells, cutoff ~78-80 UMIs" << endl;
-    cerr << "UMI at rank 7325: " << (nCB > 7325 ? sorted[7324] : 0) << endl;
-    cerr << "UMI at rank 7000: " << (nCB > 7000 ? sorted[6999] : 0) << endl;
-    cerr << "UMI at rank 6601: " << (nCB > 6601 ? sorted[6600] : 0) << endl;
 
     return 0;
 }

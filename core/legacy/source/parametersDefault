@@ -1859,9 +1859,9 @@ soloEmptyDropsLegacy        no
                             no          ... use libscrna EmptyDrops (default)
 
 soloEmptyDropsLegacyKnee    no
-    string:                 use legacy hardcoded nExpectedCells=3000 knee instead of bootstrap OrdMag
-                            yes         ... use fixed nExpectedCells=3000 for the simple knee filter (pre-bootstrap behavior)
-                            no          ... use CR9-style bootstrap OrdMag knee estimation (default). When nCB < indMin, bootstrap OrdMag still runs for a better knee; only MC tail rescue is skipped.
+    string:                 use 3000 expected cells for the first step of cell calling instead of the estimate
+                            yes         ... use 3000 expected cells, as in STARsolo
+                            no          ... estimate the expected number of cells from the counts (default). When nCB < indMin, only the test of the remaining barcodes is skipped.
 
 soloEmptyDropsMode          auto
     string:                 EmptyDrops_CR execution mode

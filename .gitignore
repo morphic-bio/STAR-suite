@@ -188,7 +188,6 @@ AGENTS_local.md
 /core/legacy/source/slam_fit_reuse_tests
 /tests/emptydrops/test_ordmag_floor
 /tests/emptydrops/test_ordmag_ties
-/tests/emptydrops/test_ordmag_estimator_parity
 /tests/emptydrops/test_ordmag_parallel
 /tests/emptydrops/test_cell_number_estimate
 /tests/emptydrops/test_observed_occupancy
