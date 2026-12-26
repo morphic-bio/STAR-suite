@@ -52,3 +52,9 @@ and defaults are unchanged.
 ### Large feature libraries
 
 - Feature UMI correction now clears and scans only features present in a group. Connected and legacy counting rules, trace order and output formats are unchanged.
+
+### Read totals of feature libraries
+
+`assignBarcodes.api_run.txt` and `pf_stats` now hold the total, matched and
+unmatched reads of a library read from paired FASTQ files. These were 0 on
+that path. The counts are unchanged.

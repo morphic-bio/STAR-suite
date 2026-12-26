@@ -363,6 +363,11 @@ typedef struct sample_args {
 
     /* Error propagation */
     int *error_out;                  /* Set to non-zero if fatal error occurred */
+
+    /* Set by process_files_in_sample(): reads of the sample, over all threads */
+    size_t total_reads;
+    size_t matched_reads;
+    size_t unmatched_reads;
 } sample_args;
 
 typedef struct fastq_reader {

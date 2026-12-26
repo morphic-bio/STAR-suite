@@ -98,6 +98,7 @@ int main(int argc, char *argv[]) {
     printf("\n=== Processing Complete ===\n");
     printf("  Time: %.2f seconds\n", stats.processing_time_sec);
     printf("  Features: %zu\n", stats.total_features);
+    printf("  Reads: %zu\n", stats.total_reads);
     
     /* Cleanup */
     pf_destroy(ctx);

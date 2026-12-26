@@ -68,6 +68,7 @@ def check(binary, api, prefix, length, blocked=False, low=0, cb_length=16, filte
             return
         matrices = [p for p in output.rglob("matrix.mtx") if p.parent.name != "filtered"]
         assert proc.returncode == 0 and len(matrices) == 1, (matrices, proc.stdout)
+        assert not api or "  Reads: 6\n" in proc.stdout, proc.stdout
         matrix = matrices[0]
         cells = (matrix.parent / "barcodes.txt").read_text().splitlines()
         features = (matrix.parent / "features.txt").read_text().splitlines()

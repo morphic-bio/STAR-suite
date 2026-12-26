@@ -1915,6 +1915,7 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
 
     double start_time = get_time_in_seconds();
     int any_failed = 0;
+    size_t total_reads = 0, matched_reads = 0, unmatched_reads = 0;
     
     for (int i = 0; i < fastq_files.nsamples; i++) {
         char sample_directory[FILENAME_LENGTH];
@@ -1987,6 +1988,9 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
         
         /* Process the sample */
         process_files_in_sample(&args);
+        total_reads += args.total_reads;
+        matched_reads += args.matched_reads;
+        unmatched_reads += args.unmatched_reads;
         
         /* Check for errors */
         if (sample_error) {
@@ -2001,6 +2005,9 @@ pf_error pf_process_fastq_dir(pf_context *ctx,
     if (stats_out) {
         memset(stats_out, 0, sizeof(pf_stats));
         stats_out->processing_time_sec = end_time - start_time;
+        stats_out->total_reads = total_reads;
+        stats_out->matched_reads = matched_reads;
+        stats_out->unmatched_reads = unmatched_reads;
         stats_out->total_features = ctx->features->number_of_features;
     }
     
@@ -2285,6 +2292,9 @@ pf_error pf_process_fastqs(pf_context *ctx,
     if (stats_out) {
         memset(stats_out, 0, sizeof(pf_stats));
         stats_out->processing_time_sec = end_time - start_time;
+        stats_out->total_reads = args.total_reads;
+        stats_out->matched_reads = args.matched_reads;
+        stats_out->unmatched_reads = args.unmatched_reads;
         stats_out->total_features = ctx->features->number_of_features;
     }
     

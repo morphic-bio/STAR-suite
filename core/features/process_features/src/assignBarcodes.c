@@ -7300,6 +7300,9 @@ void process_files_in_sample(sample_args *args) {
         //[i] = NULL; // Avoid double-free in later cleanup
     }
     phase_clock = pf_phase_report("thread_hash_merge_and_cleanup", args->directory, phase_clock);
+    args->total_reads = args->stats[0].number_of_reads;
+    args->matched_reads = args->stats[0].valid;
+    args->unmatched_reads = args->stats[0].total_unmatched_features;
     if (!args->probe_only && !input_error) {
         // Since merging is not required, finalize using the first thread's data.
         finalize_processing(args->features, &args->hashes[0], args->directory, args->pools[0], &args->stats[0], args->stringency, args->min_counts, min_posterior, args->legacy_cb_rescue, args->filtered_barcodes_hash, args->skip_emptydrops, args->emptydrops_failure_fatal, args->expected_cells, args->emptydrops_use_fdr, args->skip_qc_outputs, args->error_out, args);
