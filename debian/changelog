@@ -1,3 +1,17 @@
+star-suite (1.15.0-1) unstable; urgency=medium
+
+  * Estimate the expected number of cells with new code, at every whole
+    number up to the limit.
+  * Add five ways to assign a guide to reads with an identical UMI and a
+    fitted guide presence. The defaults are unchanged.
+  * Report the read totals of feature libraries read from paired FASTQ files.
+  * Speed up UMI correction for large feature libraries.
+  * Add TRANSCRIPTVB=no to build the host library without bulk transcript
+    quantification.
+  * Name the copyright holders and add missing third-party notices.
+
+ -- STAR-suite Maintainers <maintainers@biodepot.example>  Sat, 26 Dec 2026 08:00:00 +0000
+
 star-suite (1.14.2-1) unstable; urgency=medium
 
   * Count RNA with --soloInlineHashMode yes without an environment variable.

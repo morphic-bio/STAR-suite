@@ -4,6 +4,13 @@
 
 Ship discoverable, installable Ubuntu binaries for STAR Suite with low-friction install and clear provenance.
 
+## Prepared v1.15.0 (2026-12-26)
+
+Debian source version `1.15.0-1` has a new estimate of the number of cells,
+optional guide assignment by identical UMI, corrected read totals for feature
+libraries and a build option for the host library. Existing genome indexes can
+be reused. [Release notes](RELEASE_NOTES_v1.15.0.md).
+
 ## Prepared v1.14.2 (2026-12-25)
 
 Debian source version `1.14.2-1` makes `--soloInlineHashMode yes` work without

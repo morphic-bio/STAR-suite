@@ -1,6 +1,6 @@
 # Guide matching, barcode rescue and feature UMI decisions
 
-## Identical raw guide UMIs in the planned 1.15.0 release
+## Identical raw guide UMIs (1.15.0)
 
 When two guides share an identical UMI in one corrected cell, the UMI
 sequence and its population frequency are the same for both. Guide
